@@ -398,6 +398,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			}
 		}
 	}
+	takerFillPrice := 0.0
 	if pxStr == "" {
 		// 盘口拿不到或模拟盘时，用现价往成交方向偏移 0.1%，以成交为先（taker 行为）
 		// 模拟盘不能用 GetBestBidAsk（拿实盘盘口），故走此分支用 WS 现价。
@@ -408,6 +409,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			px *= 0.999
 		}
 		pxStr = formatPrice(px)
+		takerFillPrice = px // taker 单：实际成交价≈挂单价，用于OCO立即挂保护单（跳过fills轮询）
 		log.Printf("[开仓] %s 盘口获取失败/模拟盘，回退偏移价 %s", sig.Symbol, pxStr)
 	}
 	lotSz := e.lotSzOf(sig.Symbol)
@@ -607,7 +609,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			// [2026-08-18 Fix] 确保goroutine退出时OCOManaging一定被清除，防止panic导致幽灵持仓永远清不掉
 			myPos.OCOManaging = false
 		}()
-		algoID, fillPrice := e.placeOCO(sig.Symbol, sig.Direction, size, slPct, tpPct, result.OrderID, myPos)
+		algoID, fillPrice := e.placeOCO(sig.Symbol, sig.Direction, size, slPct, tpPct, result.OrderID, myPos, takerFillPrice)
 		e.mu.Lock()
 		// [2026-08-17 修复] 正常路径不再递减 pendingCount（已移到 defer 统一处理）
 		// 身份校验：仓位还是不是我开的那一笔？
@@ -956,7 +958,31 @@ func (e *Executor) AddLayer(symbol string, addSize, newPrice, slPct, tpPct float
 //
 // myPos 是调用方那一笔的 Position 指针，用来做身份校验：这个函数最长跑 300 秒，
 // 期间同一个币的仓位可能已经换人，不能按 symbol 盲写。
-func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct float64, ordID string, myPos *Position) (string, float64) {
+func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct float64, ordID string, myPos *Position, currentPriceForSL float64) (string, float64) {
+	// [2026-08-20 P0修复] taker/模拟盘路径：currentPriceForSL>0 表示下单时已知成交价，
+	// 跳过 GetFills 轮询直接挂 OCO，不再硬等 120 秒。
+	// maker/实盘限价路径：currentPriceForSL=0 保持原有 1 秒轮询逻辑不动。
+	if currentPriceForSL > 0 {
+		fillPrice := currentPriceForSL
+		fillSize := size
+		e.mu.Lock()
+		if p, ok := e.positions[symbol]; ok && p == myPos && !p.Filled {
+			p.Filled = true
+			p.FilledAt = time.Now()
+		}
+		if p, ok := e.positions[symbol]; ok && p == myPos {
+			p.EntryPrice = fillPrice
+		}
+		e.mu.Unlock()
+		sl, tp := calcStops(fillPrice, direction, slPct, tpPct)
+		if algoID, _ := e.PlaceOCOWithPrice(symbol, direction, fillSize, sl, tp); algoID != "" {
+			log.Printf("[OCO/taker] %s 跳过轮询直接挂OCO algoId=%s SL=%s TP=%s", symbol, algoID, formatPrice(sl), formatPrice(tp))
+			return algoID, fillPrice
+		}
+		log.Printf("[OCO/taker] %s 直接挂OCO失败, 交看门狗", symbol)
+		return "", fillPrice
+	}
+
 	// [2026-08-19 P1-2修复] ordID为空防御：fills按OrderID匹配成交，空ID→永远查不到→仓位永久裸奔。
 	if ordID == "" {
 		log.Printf("[OCO防御] %s ordID为空，无法查成交，直接返回由看门狗兜底", symbol)
