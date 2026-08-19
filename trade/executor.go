@@ -309,7 +309,24 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				return out, fmt.Errorf("杠杆设置失败(59102)且降档无效: %s", sig.Symbol)
 			}
 		} else {
-			log.Printf("[开仓] 设置杠杆失败 %s: %v", sig.Symbol, err)
+			// [2026-08-19 P1-1 修复] 非59102错误（如50011限流/网络超时）静默继续=杠杆未设置就下单→51008
+			// 改为：最多3次退避重试，仍失败则终止开仓返回错误
+			levErr := err
+			for attempt := 0; attempt < 2; attempt++ {
+				time.Sleep(time.Duration(attempt+1) * time.Second)
+				retryErr := e.client.SetLeverage(sig.Symbol, fmt.Sprintf("%d", leverage), "isolated")
+				if retryErr == nil {
+					levErr = nil
+					break
+				}
+				if strings.Contains(retryErr.Error(), "59102") {
+					levErr = nil
+					break
+				}
+			}
+			if levErr != nil {
+				return out, fmt.Errorf("设置杠杆失败(%v): %s", levErr, sig.Symbol)
+			}
 		}
 	}
 
@@ -410,6 +427,11 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	result, err := e.client.PlaceOrder(sig.Symbol, ordSide, "", "limit", szStr, pxStr)
 	if err != nil {
 		return out, fmt.Errorf("下单失败: %v", err)
+	}
+	// [2026-08-19 P0修复] OKX偶发成功但OrderID为空，必须拦截：
+	// placeOCO依赖ordID匹配fills，空ID→永远查不到成交→仓位永久裸奔无OCO保护。
+	if result == nil || result.OrderID == "" {
+		return out, fmt.Errorf("下单返回空OrderID(疑似OKX异常): %s", sig.Symbol)
 	}
 	log.Printf("[开仓] %s %s 价格=%s 张数=%s 杠杆=%dx SL=%.1f%% TP=%.1f%% ordId=%s",
 		sig.Symbol, sig.Direction, pxStr, szStr, leverage, sig.SLPct, sig.TPPct, result.OrderID)
@@ -906,6 +928,11 @@ func (e *Executor) AddLayer(symbol string, addSize, newPrice, slPct, tpPct float
 // myPos 是调用方那一笔的 Position 指针，用来做身份校验：这个函数最长跑 300 秒，
 // 期间同一个币的仓位可能已经换人，不能按 symbol 盲写。
 func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct float64, ordID string, myPos *Position) (string, float64) {
+	// [2026-08-19 P1-2修复] ordID为空防御：fills按OrderID匹配成交，空ID→永远查不到→仓位永久裸奔。
+	if ordID == "" {
+		log.Printf("[OCO防御] %s ordID为空，无法查成交，直接返回由看门狗兜底", symbol)
+		return "", 0
+	}
 	// [2026-08-19 Fix] 不再预挂OCO，等限价单成交后再挂保护单。
 	// 原因：预挂OCO用信号价算SL/TP，成交价偏差大时OCO会被OKX拒(51280/51279)。
 	// 且预挂OCO在限价单未成交时可能被撤单影响，产生孤儿单。
