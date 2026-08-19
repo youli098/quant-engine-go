@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>K线图测试</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+</head>
+<body>
+    <div id="chart" style="width: 800px; height: 400px;"></div>
+    <div id="status">加载中...</div>
+    
+    <script>
+        // 测试数据
+        const testData = [
+            {"timestamp":"2026-05-19","open":76529.2,"high":77853.0,"low":76413.6,"close":77458.1,"volume":4417.05},
+            {"timestamp":"2026-05-20","open":77458.2,"high":78200.0,"low":76734.5,"close":77262.8,"volume":5551.71},
+            {"timestamp":"2026-05-21","open":77262.8,"high":78100.0,"low":76571.5,"close":76797.4,"volume":9109.37},
+            {"timestamp":"2026-05-22","open":76797.4,"high":77099.9,"low":74258.6,"close":75521.6,"volume":5490.71},
+            {"timestamp":"2026-05-23","open":75521.6,"high":77529.3,"low":75367.7,"close":76377.7,"volume":4034.54}
+        ];
+        
+        document.getElementById('status').textContent = '数据已加载，初始化图表...';
+        
+        try {
+            const chartDom = document.getElementById('chart');
+            const myChart = echarts.init(chartDom);
+            
+            const dates = testData.map(d => d.timestamp);
+            const ohlc = testData.map(d => [d.open, d.close, d.low, d.high]);
+            
+            document.getElementById('status').textContent = '数据格式: ' + JSON.stringify(ohlc[0]);
+            
+            const option = {
+                xAxis: {
+                    type: 'category',
+                    data: dates
+                },
+                yAxis: {
+                    type: 'value'
+                },
+                series: [{
+                    type: 'candlestick',
+                    data: ohlc,
+                    itemStyle: {
+                        color: '#3fb950',
+                        color0: '#f85149',
+                        borderColor: '#3fb950',
+                        borderColor0: '#f85149'
+                    }
+                }]
+            };
+            
+            myChart.setOption(option);
+            document.getElementById('status').textContent = '图表渲染成功！';
+        } catch (error) {
+            document.getElementById('status').textContent = '错误: ' + error.message;
+        }
+    </script>
+</body>
+</html>

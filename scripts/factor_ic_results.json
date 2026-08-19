@@ -1,0 +1,163 @@
+{
+  "results": [
+    {
+      "factor": "RSI21",
+      "ic_mean": -0.10310197238605232,
+      "ic_std": 0.04979852605298784,
+      "icir": -2.0703820084222424,
+      "overall_ic": -0.07191163186140416,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "PriceVsEMA50",
+      "ic_mean": -0.10302962879598768,
+      "ic_std": 0.048316042936851614,
+      "icir": -2.1324103244681263,
+      "overall_ic": -0.07089897521328072,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "RSI14",
+      "ic_mean": -0.09928935328285289,
+      "ic_std": 0.04742378183110476,
+      "icir": -2.093661649264126,
+      "overall_ic": -0.0734946909004698,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "Mom24h",
+      "ic_mean": -0.0934969525730762,
+      "ic_std": 0.058761001515645166,
+      "icir": -1.5911395340697616,
+      "overall_ic": -0.06997623445178736,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "RSI7",
+      "ic_mean": -0.09316722073549094,
+      "ic_std": 0.04354030580098394,
+      "icir": -2.139792521470658,
+      "overall_ic": -0.07332685394330622,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "Deviation",
+      "ic_mean": -0.08887497106436834,
+      "ic_std": 0.04713449666554679,
+      "icir": -1.8855610508583616,
+      "overall_ic": -0.06879549700590365,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "PriceVsEMA20",
+      "ic_mean": -0.08887497106436834,
+      "ic_std": 0.04713449666554679,
+      "icir": -1.8855610508583616,
+      "overall_ic": -0.06879549700590365,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "BBPosition",
+      "ic_mean": -0.07637038096763214,
+      "ic_std": 0.04650600269098606,
+      "icir": -1.6421617973723313,
+      "overall_ic": -0.06137611580411724,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "Mom12h",
+      "ic_mean": -0.07057813581367167,
+      "ic_std": 0.04837110124254465,
+      "icir": -1.4590971468641052,
+      "overall_ic": -0.05622026740336923,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "PriceVsEMA200",
+      "ic_mean": -0.054442956517188945,
+      "ic_std": 0.04413822624971547,
+      "icir": -1.2334649835988798,
+      "overall_ic": -0.024602483576233403,
+      "judge": "\u5f3a + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "Mom6h",
+      "ic_mean": -0.03584856579068504,
+      "ic_std": 0.05083915136521551,
+      "icir": -0.7051369825817523,
+      "overall_ic": -0.025462490297377755,
+      "judge": "\u6709\u6548 + \u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "VolRatio",
+      "ic_mean": -0.021111091755507724,
+      "ic_std": 0.05000633232290102,
+      "icir": -0.42216836898153476,
+      "overall_ic": -0.02412986397257158,
+      "judge": "\u5f31 + \u8f83\u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "ATR%",
+      "ic_mean": -0.015149957367840782,
+      "ic_std": 0.04747958324961623,
+      "icir": -0.31908362144192237,
+      "overall_ic": -0.03287370346189927,
+      "judge": "\u5f31 + \u8f83\u7a33\u5b9a",
+      "n_symbols": 60
+    },
+    {
+      "factor": "BBWidth",
+      "ic_mean": 0.0015602866117999591,
+      "ic_std": 0.05182893236601302,
+      "icir": 0.030104548571081927,
+      "overall_ic": -0.01750514816069472,
+      "judge": "\u5f31 + \u4e0d\u7a33\u5b9a",
+      "n_symbols": 60
+    }
+  ],
+  "strong_factors": [
+    "RSI21",
+    "PriceVsEMA50",
+    "RSI14",
+    "Mom24h",
+    "RSI7",
+    "Deviation",
+    "PriceVsEMA20",
+    "BBPosition",
+    "Mom12h",
+    "PriceVsEMA200"
+  ],
+  "effective_factors": [
+    "Mom6h"
+  ],
+  "weak_factors": [
+    "VolRatio",
+    "ATR%",
+    "BBWidth"
+  ],
+  "stable_factors": [
+    "RSI21",
+    "PriceVsEMA50",
+    "RSI14",
+    "Mom24h",
+    "RSI7",
+    "Deviation",
+    "PriceVsEMA20",
+    "BBPosition",
+    "Mom12h",
+    "PriceVsEMA200",
+    "Mom6h"
+  ]
+}

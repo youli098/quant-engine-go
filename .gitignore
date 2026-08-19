@@ -1,0 +1,75 @@
+# 编译产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# 测试产物
+*.test
+
+# 数据库备份
+*.bak_*
+
+# 回测K线缓存（可重新拉取，20MB级别不进仓库）
+scripts/.cache_*.json
+
+# Go模块缓存
+vendor/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 数据库（运行时生成）
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# 日志
+*.log
+logs/
+
+# 配置文件（含API Key）
+config.json
+.env
+backtest_*.csv
+__pycache__/
+
+# 回测输出（可由对应脚本重新生成，不入库）
+scripts/*_search_*.json
+scripts/*_scan.json
+scripts/_scan_hold/
+scripts/_scan_go.txt
+
+# 历史遗留回测脚本(临时探针, 非核心, 已清理)
+scripts/bt_*.py
+scripts/_*.py
+scripts/run_*_bt.py
+CHANGELOG.md
+CODE_WIKI.md
+双方向*.md
+
+# 回测临时产物（根目录，可由脚本重生成，不入库）
+_*.csv
+_*_log.txt
+_scan_results.json
+backtest_2026*.csv
+bt_gridscan_results.json
+bt_scan_out.csv
+bt_scan_report_*.md
+
+# 临时回测编译产物（go build 生成，无.exe后缀，仅根目录）
+/backtest
+bt_adx
+bt_adx2
+bt_scan
+# cmd/backtest 是回测器源码，必须入库（上面的 /backtest 只匹配根目录同名二进制）
+!cmd/backtest/
