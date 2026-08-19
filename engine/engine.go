@@ -49,6 +49,7 @@ type Engine struct {
 	maxLogs             int
 	onLog               func(string)
 	Version             string                  // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db区分版本数据
+	lastWasFull         bool                    // 仓位满日志去重: 仅状态变化时打印
 	warmupCache         map[string][]okx.Candle // K线预热缓存（4H，用于regime分类和fallback）
 	_warmupCacheMu      sync.RWMutex            // 缓存读写锁
 	_warmupCacheTs      int64                   // 缓存最后更新时间戳
@@ -680,8 +681,15 @@ func (e *Engine) scanCycle() {
 	// 旧公式双重计数导致"仓位满"误报、有效容量瞬时减半。
 	totalActive := len(e.executor.GetPositions())
 	if totalActive >= e.getDynamicMaxPos() {
-		e.addLog(fmt.Sprintf("[跳过] 仓位满 %d/%d", totalActive, e.getDynamicMaxPos()))
+		if !e.lastWasFull {
+			e.addLog(fmt.Sprintf("[跳过] 仓位满 %d/%d", totalActive, e.getDynamicMaxPos()))
+			e.lastWasFull = true
+		}
 		return
+	}
+	if e.lastWasFull {
+		e.addLog(fmt.Sprintf("[恢复] 仓位未满 %d/%d，恢复扫描", totalActive, e.getDynamicMaxPos()))
+		e.lastWasFull = false
 	}
 	if e.getPaperBal() < 0.5 {
 		return
