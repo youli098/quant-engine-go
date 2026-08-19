@@ -1791,7 +1791,7 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 func (e *Executor) setCooldownByPnl(symbol string, pnl float64) {
 	cooldown := 15 * time.Minute
 	if pnl >= 0 {
-		cooldown = 5 * time.Minute
+		cooldown = 3 * time.Minute // 盈利 3 分钟（=1根5m）
 	}
 	e.mu.Lock()
 	e.cooldowns[symbol] = time.Now().Add(cooldown)
