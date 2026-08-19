@@ -7,6 +7,7 @@ import (
 	"os"
 	"quant-engine/okx"
 	"quant-engine/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -426,7 +427,35 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 
 	result, err := e.client.PlaceOrder(sig.Symbol, ordSide, "", "limit", szStr, pxStr)
 	if err != nil {
-		return out, fmt.Errorf("下单失败: %v", err)
+		// [2026-08-20 P0修复] OKX 错误码 51004 = 当前杠杆下超仓位上限。
+		// 例: BRETT 15x 上限 200,000 张, 引擎算出 202,835 张被拒。
+		// 解析报错里的上限值, 按 95% 封顶重试一次。
+		if strings.Contains(err.Error(), "51004") {
+			// 从报错里提取上限数字 (格式: "more than 200,000(contracts)")
+			re := regexp.MustCompile(`more than ([\d,]+)\(contracts\)`)
+			if m := re.FindStringSubmatch(err.Error()); len(m) > 1 {
+				limitStr := strings.ReplaceAll(m[1], ",", "")
+				if limit, perr := strconv.ParseFloat(limitStr, 64); perr == nil && limit > 0 {
+					lotSz := e.lotSzOf(sig.Symbol)
+					maxSize := math.Floor(limit*0.95/lotSz) * lotSz
+					log.Printf("[开仓] %s 超杠杆仓位上限(%s张), 降级到%.0f张重试", sig.Symbol, m[1], maxSize)
+					newSzStr := formatSize(maxSize, lotSz)
+					result2, err2 := e.client.PlaceOrder(sig.Symbol, ordSide, "", "limit", newSzStr, pxStr)
+					if err2 == nil && result2 != nil && result2.OrderID != "" {
+						result = result2
+						err = nil
+						szStr = newSzStr
+						size = maxSize
+						log.Printf("[开仓] %s 51004降级重试成功, 新张数=%s ordId=%s", sig.Symbol, newSzStr, result2.OrderID)
+					} else {
+						return out, fmt.Errorf("51004降级重试仍失败: %v", err2)
+					}
+				}
+			}
+		}
+		if err != nil {
+			return out, fmt.Errorf("下单失败: %v", err)
+		}
 	}
 	// [2026-08-19 P0修复] OKX偶发成功但OrderID为空，必须拦截：
 	// placeOCO依赖ordID匹配fills，空ID→永远查不到成交→仓位永久裸奔无OCO保护。
@@ -704,7 +733,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						break
 					}
 				}
-				retryAlgoID, _ := e.placeOCOWithPrice(sig.Symbol, sig.Direction, size, retrySL, retryTP)
+				retryAlgoID, _ := e.PlaceOCOWithPrice(sig.Symbol, sig.Direction, size, retrySL, retryTP)
 				if retryAlgoID != "" {
 					p.AlgoID = retryAlgoID
 					p.StopLoss = retrySL
@@ -729,7 +758,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				e.mu.Unlock()
 				// 延迟重试: 即便前面3次失败, 限流过后这次可能成功
 				time.Sleep(5 * time.Second)
-				if retryAlgoID, _ := e.placeOCOWithPrice(sig.Symbol, sig.Direction, size, sl, tp); retryAlgoID != "" {
+				if retryAlgoID, _ := e.PlaceOCOWithPrice(sig.Symbol, sig.Direction, size, sl, tp); retryAlgoID != "" {
 					e.mu.Lock()
 					if p, ok := e.positions[sig.Symbol]; ok && p == myPos {
 						p.AlgoID = retryAlgoID
@@ -908,7 +937,7 @@ func (e *Executor) AddLayer(symbol string, addSize, newPrice, slPct, tpPct float
 			}
 		}
 		// 挂整仓新 OCO
-		algoID, _ := e.placeOCOWithPrice(symbol, myPos.Side, myPos.Size, myPos.StopLoss, myPos.TakeProfit)
+		algoID, _ := e.PlaceOCOWithPrice(symbol, myPos.Side, myPos.Size, myPos.StopLoss, myPos.TakeProfit)
 		if algoID != "" {
 			myPos.AlgoID = algoID
 			log.Printf("[加仓OCO] %s 挂新OCO成功 algoId=%s 整仓size=%.4g", symbol, algoID, myPos.Size)
@@ -1186,7 +1215,8 @@ func tpLimitPx(tp float64) string {
 const slOrdPxMarket = "-1"
 
 // placeOCOWithPrice 用预计算的SL/TP直接挂OCO（重试用，不重新获取成交价）
-func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl, tp float64) (string, float64) {
+// PlaceOCOWithPrice 用预计算的SL/TP直接挂OCO（导出方法，供 engine 启动对账调用）
+func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl, tp float64) (string, float64) {
 	// 确认没有已存在的OCO单（防重复挂单）。
 	// [2026-08-19 修复P3] 查询失败≠无单，失败时不挂（防双挂反向开仓），交看门狗。
 	existing, exErr := e.client.GetPendingProtectAlgos(symbol)
@@ -2619,31 +2649,81 @@ func (e *Executor) SyncFromOKX() error {
 		slPct := e.defaultSLPct
 		tpPct := e.defaultTPPct
 		sl, tp := calcStops(p.AvgPrice, side, slPct, tpPct)
-		// 【2026-08-13 v1.34.50 修复】分方向超时：做空用 maxHoldMinShort(config=60分钟)，
-		// 做多用 maxHoldMinLong(config=96分钟)。旧代码写死 maxHoldMinLong，导致重启恢复的做空仓位
-		// 被赋予 8h 超时（本该 1.5h），拖 8h 才超时平仓，反拉深套风险。
-		// 注意: HoldMaxMin 仅为硬兜底基数, 实际平仓优先由评分器(CheckProfitProtection)动态决定;
-		//       仅当持仓超 HoldMaxMin×2(做空120分钟/做多192分钟)且评分器仍未触发时才强制平(防裸奔到强平)。
 		holdMin := e.maxHoldMinLong
 		if side == "sell" {
 			holdMin = e.maxHoldMinShort
 		}
-		// ctVal 已在锁外预取(ctValCache), 避免持锁走网络
 		ctVal := ctValCache[p.Symbol]
-		e.positions[p.Symbol] = &Position{
-			Symbol:     p.Symbol,
-			Side:       side,
-			EntryPrice: p.AvgPrice,
-			StopLoss:   sl,
-			TakeProfit: tp,
-			Size:       effSize,
-			EntryTime:  time.Now(),
-			HoldMaxMin: holdMin, // 同步回来的仓位: 按方向给硬超时基数(做空60分钟/做多96分钟, 取自config; 兜底=×2)
-			Filled:     true,    // 从 OKX 读回来的仓位必然是成交的
-			FilledAt:   time.Now(),
-			CtVal:      ctVal,
-			Leverage:   int(p.Leverage), // OKX 返回的是 float，Position.Leverage 是 int
+
+		// [2026-08-20 P0修复] SyncFromOKX 同步回来的仓位此前只填本地 SL/TP，
+		// 不向 OKX 挂 OCO 保护单 → AlgoID 空 → 看门狗 60s 嫌疑+90s 确认→强平。
+		// 修：创建 Position 时置 OCOManaging=true，启动 goroutine 挂 OCO，
+		// goroutine 结束后清标记 + 回填 AlgoID。若挂单失败则标 NeedsStopGuard。
+		newPos := &Position{
+			Symbol:       p.Symbol,
+			Side:         side,
+			EntryPrice:   p.AvgPrice,
+			StopLoss:     sl,
+			TakeProfit:   tp,
+			Size:         effSize,
+			EntryTime:    time.Now(),
+			HoldMaxMin:   holdMin,
+			Filled:       true,
+			FilledAt:     time.Now(),
+			CtVal:        ctVal,
+			Leverage:     int(p.Leverage),
+			OCOManaging:  true, // 启动 OCO 挂单 goroutine，防看门狗 race
 		}
+		e.positions[p.Symbol] = newPos
+		log.Printf("[同步] %s 新持仓导入(size=%.4g %s), 启动OCO挂单goroutine", p.Symbol, effSize, side)
+
+		go func(pos *Position) {
+			sym := pos.Symbol
+			defer func() {
+				if r := recover(); r != nil {
+					log.Printf("[同步OCO异常] %s panic: %v", sym, r)
+				}
+				e.mu.Lock()
+				if cur, ok := e.positions[sym]; ok && cur == pos {
+					pos.OCOManaging = false
+				}
+				e.mu.Unlock()
+			}()
+
+			// 先查交易所是否已有保护单（防重启前已挂但本地丢状态）
+			if algos, exErr := e.client.GetPendingProtectAlgos(sym); exErr == nil && len(algos) > 0 {
+				if id, ok := algos[0]["algoId"].(string); ok && id != "" {
+					e.mu.Lock()
+					if cur, ok := e.positions[sym]; ok && cur == pos {
+						pos.AlgoID = id
+						pos.OCOManaging = false
+					}
+					e.mu.Unlock()
+					log.Printf("[同步OCO] %s 交易所已有保护单, 回填algoId=%s", sym, id)
+					return
+				}
+			}
+
+			// 用本地价挂 OCO（同步仓位已成交，AvgPrice 即成交价）
+			if algoID, _ := e.PlaceOCOWithPrice(sym, side, effSize, sl, tp); algoID != "" {
+				e.mu.Lock()
+				if cur, ok := e.positions[sym]; ok && cur == pos {
+					pos.AlgoID = algoID
+					pos.OCOManaging = false
+				}
+				e.mu.Unlock()
+				log.Printf("[同步OCO] %s 挂OCO成功 algoId=%s SL=%s TP=%s",
+					sym, algoID, formatPrice(sl), formatPrice(tp))
+			} else {
+				log.Printf("[同步OCO] %s 挂OCO失败, 标记NeedsStopGuard交看门狗", sym)
+				e.mu.Lock()
+				if cur, ok := e.positions[sym]; ok && cur == pos {
+					pos.NeedsStopGuard = true
+					pos.OCOManaging = false
+				}
+				e.mu.Unlock()
+			}
+		}(newPos)
 	}
 	log.Printf("[同步] 从OKX同步%d个持仓", len(e.positions))
 	return nil

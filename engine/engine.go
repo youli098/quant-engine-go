@@ -305,6 +305,44 @@ func (e *Engine) Start() error {
 
 		e.executor.SyncFromOKX()
 
+		// [2026-08-20 P1修复] 启动对账：扫描本地 Filled&&AlgoID=="" 的仓位，
+		// 先查交易所是否已有保护单(有则回填AlgoID)，没有则启动goroutine补挂OCO。
+		// 跳过 SyncFromOKX 已启动 goroutine 的仓位(OCOManaging=true)。
+		go func() {
+			time.Sleep(2 * time.Second) // 等 SyncFromOKX goroutine 先跑一轮
+			e.mu.RLock()
+			var toReconcile []string
+			for sym, pos := range e.executor.GetPositions() {
+				if pos.Filled && pos.AlgoID == "" && !pos.OCOManaging {
+					toReconcile = append(toReconcile, sym)
+				}
+			}
+			e.mu.RUnlock()
+			for _, sym := range toReconcile {
+				if algos, aerr := e.client.GetPendingProtectAlgos(sym); aerr == nil && len(algos) > 0 {
+					if id, ok := algos[0]["algoId"].(string); ok && id != "" {
+						e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.AlgoID = id })
+						continue
+					}
+				}
+				// 交易所没保护单，启动 goroutine 补挂 OCO
+				e.mu.RLock()
+				pos, ok := e.executor.GetPositions()[sym]
+				e.mu.RUnlock()
+				if !ok {
+					continue
+				}
+				log.Printf("[启动对账] %s 无保护单, 启动补挂OCO goroutine", sym)
+				if algoID, _ := e.executor.PlaceOCOWithPrice(sym, pos.Side, pos.Size, pos.StopLoss, pos.TakeProfit); algoID != "" {
+					e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.AlgoID = algoID })
+					log.Printf("[启动对账] %s 补挂OCO成功 algoId=%s", sym, algoID)
+				} else {
+					log.Printf("[启动对账] %s 补挂OCO失败, 交看门狗", sym)
+					e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.NeedsStopGuard = true })
+				}
+			}
+		}()
+
 		for sym := range livePosSyms {
 			if algos, aerr := e.client.GetPendingProtectAlgos(sym); aerr == nil && len(algos) > 0 {
 				if id, ok := algos[0]["algoId"].(string); ok && id != "" {
