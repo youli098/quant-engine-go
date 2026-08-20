@@ -6,7 +6,7 @@ import (
 
 // StrategyRouter 策略路由：把市场状态 + K线交给具体策略。
 //
-// 当前只有一条路：EvaluateMTF（1H EMA crossover 趋势跟随）。
+// 当前只有一条路：EvaluateMTF（5m EMA crossover + 1H方向过滤 + 评分器出场）。
 //
 // 要加策略请先出回测。
 type StrategyRouter struct {

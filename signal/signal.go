@@ -943,29 +943,29 @@ func calcATR(highs, lows, closes []float64, period int) float64 {
 	return atr
 }
 
-// EvaluateMTF 趋势跟随信号（5m EMA crossover + 15m方向过滤 + 评分器出场）
+// EvaluateMTF 趋势跟随信号（5m EMA crossover + 1H方向过滤 + 评分器出场）
 //
 // 入场：5m EMA 金叉做多 / 死叉做空
-// 方向过滤：15m 顺向确认（做多看15m趋势向上，做空看15m趋势向下）
+// 方向过滤：1H 顺向确认（做多看1H趋势向上，做空看1H趋势向下）
 // 出场由 executor.go 的评分器（CheckProfitProtection）统一处理。
 // 冷却由 engine.go 的 signalCooldown 统一处理。
 func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []okx.Candle, candles15m []okx.Candle, currentPrice float64, _ string, dropLast bool, fundingRate ...float64) *Signal {
 	// 【P2修复】dropLast=true 时丢弃每个时间框架最后一条未收盘 bar（OKX /candles 返回的
 	// confirm=0 那根）。实盘传 true（剔除未收盘 bar，和回测口径对齐）；回测传 false
 	//（回测数据全是已收盘的，剔除会白白丢一根有效 bar，凭空多 5 分钟延迟）。
-	// 门槛要求剔除后至少 5m>=30/15m>=25 根。
-	need5m, need15m := 30, 25
+	// 门槛要求剔除后至少 5m>=30/1H>=20 根。
+	need5m, need1H := 30, 20
 	if dropLast {
-		need5m, need15m = 31, 26
+		need5m, need1H = 31, 21
 	}
-	if len(candles5m) < need5m || len(candles15m) < need15m {
+	if len(candles5m) < need5m || len(candles1H) < need1H {
 		return nil
 	}
 	candles5mClosed := candles5m
-	candles15mClosed := candles15m
+	candles1HClosed := candles1H
 	if dropLast {
 		candles5mClosed = candles5mClosed[:len(candles5mClosed)-1]
-		candles15mClosed = candles15mClosed[:len(candles15mClosed)-1]
+		candles1HClosed = candles1HClosed[:len(candles1HClosed)-1]
 	}
 
 	// === 5m EMA 入场判断 ===
@@ -992,24 +992,24 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 	bullCross := ema5mFast > ema5mSlow && ema5mFastPrev <= ema5mSlowPrev  // 金叉做多
 	bearCross := ema5mFast < ema5mSlow && ema5mFastPrev >= ema5mSlowPrev  // 死叉做空
 
-	// === 15m 方向过滤 ===
-	closes15m := make([]float64, len(candles15mClosed))
-	for i, c := range candles15mClosed {
-		closes15m[i] = c.Close
+	// === 1H 方向过滤 ===
+	closes1H := make([]float64, len(candles1HClosed))
+	for i, c := range candles1HClosed {
+		closes1H[i] = c.Close
 	}
-	ema15mFast := calcEMA(closes15m, e.emaFastInt)  // EMA10
-	ema15mSlow := calcEMA(closes15m, e.emaSlowInt)  // EMA20
-	if ema15mFast <= 0 || ema15mSlow <= 0 {
+	ema1HFast := calcEMA(closes1H, e.emaFastInt)
+	ema1HSlow := calcEMA(closes1H, e.emaSlowInt)
+	if ema1HFast <= 0 || ema1HSlow <= 0 {
 		return nil
 	}
-	trendUp15m := ema15mFast > ema15mSlow   // 15m趋势向上
-	trendDown15m := ema15mFast < ema15mSlow // 15m趋势向下
+	trendUp1H := ema1HFast > ema1HSlow
+	trendDown1H := ema1HFast < ema1HSlow
 
-	// === 趋势跟随入场：5m crossover + 15m 顺向确认 ===
-	// 做多：5m金叉（短期启动）+ 15m涨（大趋势向上）→ 追涨
-	// 做空：5m死叉（短期启动）+ 15m跌（大趋势向下）→ 追空
-	buySignal := bullCross && trendUp15m
-	sellSignal := bearCross && trendDown15m
+	// === 趋势跟随入场：5m crossover + 1H 顺向确认 ===
+	// 做多：5m金叉（短期启动）+ 1H涨（大趋势向上）→ 追涨
+	// 做空：5m死叉（短期启动）+ 1H跌（大趋势向下）→ 追空
+	buySignal := bullCross && trendUp1H
+	sellSignal := bearCross && trendDown1H
 
 	// 无偏离门槛，无RSI过滤（对齐回测器TREND_DEV0）
 
@@ -1039,7 +1039,7 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 		return &Signal{
 			Direction: "buy",
 			Score:     0.85,
-			Reason:    fmt.Sprintf("趋势跟随做多(5m金叉+15m涨)"),
+			Reason:    fmt.Sprintf("趋势跟随做多(5m金叉+1H涨)"),
 			Price:     currentPrice,
 			Symbol:    symbol,
 			SLPct:     slLong,
@@ -1052,7 +1052,7 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 		return &Signal{
 			Direction: "sell",
 			Score:     score,
-			Reason:    fmt.Sprintf("趋势跟随做空(5m死叉+15m跌)"),
+			Reason:    fmt.Sprintf("趋势跟随做空(5m死叉+1H跌)"),
 			Price:     currentPrice,
 			Symbol:    symbol,
 			SLPct:     slShort,
