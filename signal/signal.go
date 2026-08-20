@@ -1005,11 +1005,14 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 	trendUp1H := ema1HFast > ema1HSlow
 	trendDown1H := ema1HFast < ema1HSlow
 
-	// === 趋势跟随入场：5m crossover + 1H 顺向确认 ===
-	// 做多：5m金叉（短期启动）+ 1H涨（大趋势向上）→ 追涨
-	// 做空：5m死叉（短期启动）+ 1H跌（大趋势向下）→ 追空
-	buySignal := bullCross && trendUp1H
-	sellSignal := bearCross && trendDown1H
+	// === RSI 过滤：5m RSI，超买不做多，超卖不做空 ===
+	rsi5m := calcRSI(closes5m, 14)
+
+	// === 趋势跟随入场：5m crossover + 1H 顺向确认 + RSI 过滤 ===
+	// 做多：5m金叉（短期启动）+ 1H涨（大趋势向上）+ RSI<70（未超买）→ 追涨
+	// 做空：5m死叉（短期启动）+ 1H跌（大趋势向下）+ RSI>30（未超卖）→ 追空
+	buySignal := bullCross && trendUp1H && rsi5m < 70
+	sellSignal := bearCross && trendDown1H && rsi5m > 30
 
 	// 无偏离门槛，无RSI过滤（对齐回测器TREND_DEV0）
 
@@ -1039,7 +1042,7 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 		return &Signal{
 			Direction: "buy",
 			Score:     0.85,
-			Reason:    fmt.Sprintf("趋势跟随做多(5m金叉+1H涨)"),
+			Reason:    fmt.Sprintf("趋势跟随做多(5m金叉+1H涨,RSI=%.0f)", rsi5m),
 			Price:     currentPrice,
 			Symbol:    symbol,
 			SLPct:     slLong,
@@ -1052,7 +1055,7 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 		return &Signal{
 			Direction: "sell",
 			Score:     score,
-			Reason:    fmt.Sprintf("趋势跟随做空(5m死叉+1H跌)"),
+			Reason:    fmt.Sprintf("趋势跟随做空(5m死叉+1H跌,RSI=%.0f)", rsi5m),
 			Price:     currentPrice,
 			Symbol:    symbol,
 			SLPct:     slShort,
