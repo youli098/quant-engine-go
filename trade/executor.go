@@ -530,8 +530,17 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		// 仅撤单放弃, 不补市价单, 避免市价追单滑点 + 接飞刀 + OCO race
 		// placeOCO goroutine 会统一递减 pendingCount, 此处不重复减
 		//
-		// [2026-08-19 Fix] 清理任何已存在的OCO单（防重复挂单）
-		// 虽然不再预挂OCO，但可能有其他路径产生的残留单
+		// [2026-08-20 Fix] 超时清理残留OCO前必须先重新确认订单状态！
+		// 竞态：placeOCO 可能已在轮询期间检测到成交并挂上合法OCO保护单，
+		// 但本 goroutine 的轮询循环已在之前某次 poll（state=live）时错过 filled 检查，
+		// 循环结束后若直接清理 OCO 会把 placeOCO 刚挂的保护单误杀（实测 HYPE/AXTI/MRVL）。
+		// 修复：超时后重查订单状态，已成交则立即返回，绝不碰任何 OCO。
+		if stState, stErr := e.client.GetOrderState(sym, ordID); stErr == nil &&
+			(stState == "filled" || stState == "partially_filled") {
+			log.Printf("[maker超时] %s 轮询超时但订单已成交(state=%s)，OCO由placeOCO负责，本goroutine不清理", sym, stState)
+			return
+		}
+		// 确认订单确实未成交，才清理任何已存在的OCO单（防重复挂单残留）
 		if algos, err := e.client.GetPendingProtectAlgos(sym); err == nil && len(algos) > 0 {
 			for _, a := range algos {
 				if algoID, ok := a["algoId"].(string); ok && algoID != "" {
