@@ -1142,7 +1142,8 @@ func (e *Engine) scanCycle() {
 	//   curPnl <= -1.5% 且 反向偏离 >= max(1.5%, ATR%×1.5) 且 regime==range 且 层数<2
 	// 满足条件则调 executor.AddLayer 真实加仓（金字塔权重 0.6/0.4，重算加权均价+整仓OCO）。
 	// 注意：ADD_LAYER env 控制开关（默认开；显式设 "0" 才关）。
-	if os.Getenv("ADD_LAYER") != "0" {
+	// E6_12 对齐：禁用加仓（趋势跟随策略逆势加仓=接飞刀，与逻辑矛盾）
+	if false && os.Getenv("ADD_LAYER") != "0" {
 		addLossTh := envFloat("ADD_LOSS_TH", 1.5)  // 触发浮亏阈值(%)
 		addDevMin := envFloat("ADD_DEV_MIN", 1.5)  // 反向偏离最小(%)
 		addAtrMult := envFloat("ADD_ATR_MULT", 1.5) // 步长 = ATR% × 此倍数
