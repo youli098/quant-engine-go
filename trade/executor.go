@@ -837,7 +837,6 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 					log.Printf("[OCO] %s 成交检测兜底: 订单状态=%s", symbol, state)
 					filled = true
 				}
-				// [2026-08-20 Fix] 订单已被撤（maker超时），不挂 OCO，直接退出
 				if state == "canceled" {
 					log.Printf("[OCO] %s 订单已撤（maker超时），跳过OCO挂单", symbol)
 					return "", 0
@@ -855,6 +854,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 			break
 		}
 	}
+
 	// [2026-08-19 修复P1-3] 51400 = 订单"已成交/已撤/不存在"。撤单报51400时很可能
 	// 订单其实已成交（KAITO 8/19 12:38实证：撤单返回51400 has been filled，
 	// 却被当未成交走了幽灵删除→看门狗误杀健康仓）。此时继续查fills确认，
@@ -869,8 +869,19 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 				log.Printf("[撤单] %s 报51400，查订单状态确认", symbol)
 				if state, sErr := e.client.GetOrderState(symbol, ordID); sErr == nil {
 					if state == "canceled" {
-						log.Printf("[撤单] %s 确认已撤（非成交），跳过OCO挂单", symbol)
+						// 可能是部分成交后撤，需查 OKX 确认是否有仓位
+						if okxPos, posErr := e.client.GetPositions("SWAP"); posErr == nil {
+							for _, op := range okxPos {
+								if op.Symbol == symbol && op.Size != 0 {
+									log.Printf("[撤单] %s 订单已撤但有仓位(部分成交)，继续挂OCO", symbol)
+									maybeFilled = true
+									goto doneChecking
+								}
+							}
+						}
+						log.Printf("[撤单] %s 确认已撤（无仓位），跳过OCO挂单", symbol)
 						return "", 0
+					doneChecking:
 					}
 					if state == "filled" || state == "partially_filled" {
 						log.Printf("[撤单] %s 确认已成交(state=%s)，继续挂OCO", symbol, state)
