@@ -808,12 +808,9 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	// 改为：限价单成交 → 用真实成交价算SL/TP → 挂OCO。
 	// nakedTimeout 60s / suspectWindow 90s 给挂单链充足时间。
 
-	// [2026-08-20 Fix] 检测成交（包括部分成交）
+	// [2026-08-20 Fix] 检测成交
 	// OKX /trade/fills 接口部分成交时不返回记录，只有全部成交才返回。
-	// 导致部分成交期间仓位裸奔无OCO保护。
-	// 修复：
-	//   1) fills 未检测到成交时，用 GetOrderState 做兜底（覆盖部分成交场景）
-	//   2) 检测到订单已取消（被 maker 超时撤单），立即退出不挂 OCO
+	// 用户要求：全部成交后再挂保护单（部分成交期间裸奔）。
 	filled := false
 	for i := 0; i < 120; i++ {
 		time.Sleep(1 * time.Second)
@@ -830,10 +827,11 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 			}
 		}
 
-		// 方式2：fills未返回时，用订单状态兜底（覆盖部分成交场景）
+		// 方式2：fills未返回时，用订单状态兜底（仅检测全部成交）
 		if !filled {
 			if state, stateErr := e.client.GetOrderState(symbol, ordID); stateErr == nil {
-				if state == "partially_filled" || state == "filled" {
+				// [2026-08-20 Fix] 只检测全部成交，部分成交继续等
+				if state == "filled" {
 					log.Printf("[OCO] %s 成交检测兜底: 订单状态=%s", symbol, state)
 					filled = true
 				}
