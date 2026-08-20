@@ -103,6 +103,8 @@ type Engine struct {
 	wsFreezeMu        sync.Mutex
 	wsPriceLastValue  map[string]float64 // symbol → 上次见到的WS价格
 	wsPriceLastChange map[string]int64   // symbol → 最后价格变化unix时间戳
+	openedSinceStart  map[string]bool    // 主循环启动后开过仓的币种集合（防启动goroutine误杀）
+	openedSinceStartMu sync.Mutex        // 保护openedSinceStart并发读写
 }
 
 // getDynamicMaxPos 根据余额动态调整仓位数
@@ -185,6 +187,7 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		wsPriceLastValue:   make(map[string]float64),
 		wsPriceLastChange:  make(map[string]int64),
 		signalCooldown:     make(map[string]int64),
+		openedSinceStart:   make(map[string]bool),
 		Version:            "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db
 	}
 	// 平仓后自动同步余额
@@ -292,6 +295,14 @@ func (e *Engine) Start() error {
 						continue
 					}
 					if livePosSyms[s] {
+						continue
+					}
+					// 【P1修复】启动后主循环新开的仓，不在livePos快照里（竞态）
+					// 如果openedSinceStart里有这个币，说明是主循环刚开的，不能当孤儿删
+					e.openedSinceStartMu.Lock()
+					opened := e.openedSinceStart[s]
+					e.openedSinceStartMu.Unlock()
+					if opened {
 						continue
 					}
 					if cerr := e.client.CancelAlgos(algoId, s); cerr == nil {
@@ -1074,6 +1085,12 @@ func (e *Engine) scanCycle() {
 					e.addLog(fmt.Sprintf("[开仓成功] %s 按可用余额重试 张数=%g 杠杆=%dx", c.symbol, out2.Size, out2.Leverage))
 					openedThisCycle++
 					e.SyncBalance()
+
+					// 记录启动后开过仓的币种，防止启动goroutine误杀保护单
+					e.openedSinceStartMu.Lock()
+					e.openedSinceStart[c.sig.Symbol] = true
+					e.openedSinceStartMu.Unlock()
+
 					remainingSlots = e.getDynamicMaxPos() - len(e.executor.GetPositions())
 					if remainingSlots > 0 {
 						fixedMarginPerPos = targetPerPos
@@ -1122,6 +1139,11 @@ func (e *Engine) scanCycle() {
 				notional/math.Max(float64(outcome.Leverage), 1)))
 			openedThisCycle++
 			e.lastOpenTime = time.Now()
+
+			// 记录启动后开过仓的币种，防止启动goroutine误杀保护单
+			e.openedSinceStartMu.Lock()
+			e.openedSinceStart[c.sig.Symbol] = true
+			e.openedSinceStartMu.Unlock()
 
 			// 开仓后立即同步余额（OKX预扣保证金后paperBal已变）
 			// 防止后续仓用旧余额计算导致分配偏大
