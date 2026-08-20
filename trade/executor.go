@@ -864,8 +864,26 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		log.Printf("[OCO] %s 限价单120秒未成交，撤单 ordId=%s", symbol, ordID)
 		if _, err := e.client.CancelOrder(symbol, ordID); err != nil {
 			if strings.Contains(err.Error(), "51400") {
-				log.Printf("[撤单] %s 报51400(可能已成交)，继续查fills确认", symbol)
-				maybeFilled = true
+				// 51400 = "The order has been filled, canceled or does not exist."
+				// 不代表作成交，必须查订单状态确认
+				log.Printf("[撤单] %s 报51400，查订单状态确认", symbol)
+				if state, sErr := e.client.GetOrderState(symbol, ordID); sErr == nil {
+					if state == "canceled" {
+						log.Printf("[撤单] %s 确认已撤（非成交），跳过OCO挂单", symbol)
+						return "", 0
+					}
+					if state == "filled" || state == "partially_filled" {
+						log.Printf("[撤单] %s 确认已成交(state=%s)，继续挂OCO", symbol, state)
+						maybeFilled = true
+					} else {
+						log.Printf("[撤单] %s 状态=%s（非成交），跳过OCO挂单", symbol, state)
+						return "", 0
+					}
+				} else {
+					// 查询失败，保守跳过（防孤儿单）
+					log.Printf("[撤单] %s 查状态失败，保守跳过OCO挂单", symbol)
+					return "", 0
+				}
 			} else {
 				log.Printf("[撤单] %s ordId=%s 失败: %v", symbol, ordID, err)
 				return "", 0
