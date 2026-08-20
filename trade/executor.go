@@ -46,6 +46,8 @@ type Executor struct {
 	pendingCount    int32        // 本地pending限价单计数（避免每5秒调API，atomic操作）
 	maxSpreadPct    float64      // 盘口差价上限%（从config读，不写死）
 	Version         string       // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
+	recentCloses    map[string]int64 // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
+	recentClosesMu  sync.Mutex      // 保护recentCloses
 }
 
 // Position 持仓记录
@@ -132,6 +134,7 @@ func NewExecutor(client *okx.Client, maxPos int, fee float64, defaultSLPct, defa
 		maxHoldMinLong:  maxHoldMinLong,
 		maxHoldMinShort: maxHoldMinShort,
 		maxSpreadPct:    maxSpreadPct,
+		recentCloses:    make(map[string]int64),
 	}
 }
 
@@ -1758,6 +1761,11 @@ func (e *Executor) setCooldownByPnl(symbol string, pnl float64) {
 	e.mu.Lock()
 	e.cooldowns[symbol] = time.Now().Add(cooldown)
 	e.mu.Unlock()
+
+	// 记录平仓时间（防幽灵仓重新导入）
+	e.recentClosesMu.Lock()
+	e.recentCloses[symbol] = time.Now().Unix()
+	e.recentClosesMu.Unlock()
 }
 
 // nakedSuspect 一个疑似裸奔（无 OCO 保护）的持仓
@@ -2548,9 +2556,18 @@ func (e *Executor) SyncFromOKX() error {
 				existing.EntryPrice = p.AvgPrice
 			}
 			continue
-		}
+			}
 
-		// 新持仓（引擎重启恢复）：用 config 默认 SL/TP
+			// 【P1修复】幽灵仓过滤：如果该币种5分钟内有过平仓记录，跳过导入
+			e.recentClosesMu.Lock()
+			lastClose, hasClose := e.recentCloses[p.Symbol]
+			e.recentClosesMu.Unlock()
+			if hasClose && time.Since(time.Unix(lastClose, 0)) < 5*time.Minute {
+			log.Printf("[同步] %s OKX返回持仓但5分钟内有平仓记录，跳过（防幽灵仓）", p.Symbol)
+			continue
+			}
+
+			// 新持仓（引擎重启恢复）：用 config 默认 SL/TP
 		slPct := e.defaultSLPct
 		tpPct := e.defaultTPPct
 		sl, tp := calcStops(p.AvgPrice, side, slPct, tpPct)

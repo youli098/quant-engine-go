@@ -105,7 +105,14 @@ type Engine struct {
 	wsPriceLastChange map[string]int64   // symbol → 最后价格变化unix时间戳
 	openedSinceStart  map[string]bool    // 主循环启动后开过仓的币种集合（防启动goroutine误杀）
 	openedSinceStartMu sync.Mutex        // 保护openedSinceStart并发读写
+	recentCloses      map[string]int64   // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
+	recentClosesMu    sync.Mutex         // 保护recentCloses
 }
+
+const (
+	minMarginPerPos = 2.0  // 单仓最低保证金（低于此值不开仓）
+	minNotional     = 10.0 // 单仓最低名义价值（低于此值不够覆盖手续费）
+)
 
 // getDynamicMaxPos 根据余额动态调整仓位数
 // 每仓最低$1.5（OKX开仓实际最低门槛，含滑点后）
@@ -188,6 +195,7 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		wsPriceLastChange:  make(map[string]int64),
 		signalCooldown:     make(map[string]int64),
 		openedSinceStart:   make(map[string]bool),
+		recentCloses:       make(map[string]int64),
 		Version:            "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db
 	}
 	// 平仓后自动同步余额
@@ -883,8 +891,15 @@ func (e *Engine) scanCycle() {
 	if totalEquity <= 0 {
 		totalEquity = e.getPaperBal()
 	}
+
+	// 碎片化保护：低余额时暂停新开仓（只平不开）
+	if totalEquity > 0 && e.getPaperBal() < totalEquity*0.2 {
+		e.addLog(fmt.Sprintf("[跳过] 可用余额$%.2f < 总权益×20%%=$%.2f, 暂停新开仓（碎片化保护）",
+			e.getPaperBal(), totalEquity*0.2))
+		return
+	}
+
 	targetPerPos := totalEquity * e.marginPerPosPct
-	const minMarginPerPos = 1.0
 	// [2026-08-17 修复] 统一用 totalEq 算每仓保证金（不再卡 paperBal）
 	// 满仓时 paperBal 极低 → availPerSlot 远小于 targetPerPos → 新仓保证金缩水
 	fixedMarginPerPos := targetPerPos
@@ -932,7 +947,24 @@ func (e *Engine) scanCycle() {
 			dynamicMargin = maxPerPos
 		}
 		if dynamicMargin < minMarginPerPos {
-			dynamicMargin = minMarginPerPos
+			e.addLog(fmt.Sprintf("[跳过] %s 保证金$%.2f < 下限$%.2f, 跳过（碎片化保护）",
+				c.symbol, dynamicMargin, minMarginPerPos))
+			continue
+		}
+
+		// 计算张数
+		size := e.calcPositionSizeFixed(c.symbol, c.price, lever, c.sig.Strength, dynamicMargin)
+		if size <= 0 {
+			e.addLog(fmt.Sprintf("[跳过] %s size=0 (ctVal可能不在缓存中)", c.symbol))
+			continue
+		}
+
+		// 名义价值下限：低于minNotional的仓不够覆盖手续费
+		minSize := minNotional / (c.price * e.ctValOf(c.symbol))
+		if size < minSize {
+			e.addLog(fmt.Sprintf("[跳过] %s 名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
+				c.symbol, size*c.price*e.ctValOf(c.symbol), minNotional))
+			continue
 		}
 		e.addLog(fmt.Sprintf("[保证金] %s score=%.2f→$%.2f (基准$%.2f×强度%.1f×余额%.1f)",
 			c.symbol, c.sig.Score, dynamicMargin, fixedMarginPerPos, scoreFactor, balanceFactor))
@@ -963,11 +995,7 @@ func (e *Engine) scanCycle() {
 		}
 		allocatedThisCycle += dynamicMargin
 
-		size := e.calcPositionSizeFixed(c.symbol, c.price, lever, c.sig.Strength, dynamicMargin)
-		if size <= 0 {
-			e.addLog(fmt.Sprintf("[跳过] %s size=0 (ctVal可能不在缓存中)", c.symbol))
-			continue
-		}
+		// size 已在上方计算并检查过，这里直接用于风险检查
 
 		// 单笔最大账户风险检查：美元亏损不超总权益的5%
 		// ZBT实例: $8.42名义×6.1%SL=$0.51亏=7.3%账户 → 降到$0.35亏=5%账户
@@ -1063,20 +1091,28 @@ func (e *Engine) scanCycle() {
 				e.addLog(fmt.Sprintf("[规格失效] %s 张数不符合lotSz，已作废规格缓存并暂停10分钟", c.symbol))
 			}
 			if strings.Contains(err.Error(), "51008") {
-				// 余额不足：预算算的$22保证金在OKX端实际可用余额不够（常见原因：上一轮残留挂单锁了保证金、
-				// 或前面仓已占用大部分可用余额）。不再减半到$1.9（违背每仓$20诉求），也不直接放弃——
-				// 改用当前真实可用余额(paperBal)重算一个能开的最大仓并重试一次。
+				// 余额不足：预算算的$22保证金在OKX端实际可用余额不够
 				avail := e.getPaperBal()
-				if avail <= 0 {
-					e.addLog(fmt.Sprintf("[余额不足] %s 可用余额$%.2f, 跳过本仓", c.symbol, avail))
+				if avail <= minMarginPerPos {
+					e.addLog(fmt.Sprintf("[余额不足] %s 可用余额$%.2f < 下限$%.2f, 跳过", c.symbol, avail, minMarginPerPos))
 					break
 				}
-				// 按可用余额的 95% 算保证金，反推张数（不算 minSz 抬升，避免小仓）
+				// 按可用余额的 95% 算保证金，反推张数
 				retryMargin := avail * 0.95
+				if retryMargin < minMarginPerPos {
+					e.addLog(fmt.Sprintf("[余额不足] %s 重算保证金$%.2f < 下限$%.2f, 跳过", c.symbol, retryMargin, minMarginPerPos))
+					break
+				}
 				lotSz := e.lotSzOf(c.symbol)
 				retrySize := alignOrderSize(retryMargin*float64(lever)/(c.price*e.ctValOf(c.symbol)), lotSz)
 				if retrySize < lotSz {
 					e.addLog(fmt.Sprintf("[余额不足] %s 可用余额只能开%.4g张(<最小%d), 跳过", c.symbol, retrySize, int(lotSz)))
+					break
+				}
+				// 名义价值下限：低于minNotional的仓不够覆盖手续费
+				if retrySize*c.price*e.ctValOf(c.symbol) < minNotional {
+					e.addLog(fmt.Sprintf("[余额不足] %s 名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
+						c.symbol, retrySize*c.price*e.ctValOf(c.symbol), minNotional))
 					break
 				}
 				e.addLog(fmt.Sprintf("[余额不足] %s 可用余额$%.2f, 按可用重算→%.4g张重试", c.symbol, avail, retrySize))
