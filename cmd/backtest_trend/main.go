@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"time"
 )
 
 const (
@@ -42,6 +43,7 @@ type StrategyConfig struct {
 	TP         float64
 	MaxHoldMin float64
 	MinHoldMin float64
+	Leverage   float64
 }
 
 func main() {
@@ -55,7 +57,8 @@ func main() {
 	sort.Strings(syms)
 
 	configs := []StrategyConfig{
-		{"TREND", 10, 20, 40, 2.0, 3.0, 60, 5},
+		{"TREND", 10, 20, 40, 2.0, 3.0, 60, 5, 16},
+		{"E6_12", 6, 12, 40, 3.0, 2.0, 30, 5, 16},
 	}
 
 	fmt.Println("\n========================================")
@@ -114,11 +117,13 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 			}
 			if pos != nil && float64(c5m[i].Ts-pos.EntryTs)/60000.0 > cfg.MaxHoldMin {
 				pos.Exit = c5m[i].Close
+				var leveragedPnL float64
 				if pos.Direction == "buy" {
-					pos.PnLPct = (pos.Exit/pos.Entry - 1) * 100
+					leveragedPnL = (pos.Exit/pos.Entry - 1) * 100 * cfg.Leverage
 				} else {
-					pos.PnLPct = (1 - pos.Exit/pos.Entry) * 100
+					leveragedPnL = (1 - pos.Exit/pos.Entry) * 100 * cfg.Leverage
 				}
+				pos.PnLPct = leveragedPnL
 				pos.ExitTs = c5m[i].Ts
 				pos.Reason = "Timeout"
 				trades = append(trades, *pos)
@@ -214,40 +219,40 @@ func checkExitAtBar(c5m []Candle, i int, pos *Trade, peakPnl *float64, cfg Strat
 	}
 
 	px := c5m[i].Close
-	var pnlPct float64
+	var leveragedPnL float64
 	if pos.Direction == "buy" {
-		pnlPct = (px/pos.Entry - 1) * 100
+		leveragedPnL = (px/pos.Entry - 1) * 100 * cfg.Leverage
 		if c5m[i].Low <= pos.Entry*(1-cfg.SL/100) {
 			pos.Exit = pos.Entry * (1 - cfg.SL/100)
-			pos.PnLPct = -cfg.SL
+			pos.PnLPct = -cfg.SL * cfg.Leverage
 			return "SL"
 		}
 		if cfg.TP > 0 && c5m[i].High >= pos.Entry*(1+cfg.TP/100) {
 			pos.Exit = pos.Entry * (1 + cfg.TP/100)
-			pos.PnLPct = cfg.TP
+			pos.PnLPct = cfg.TP * cfg.Leverage
 			return "TP"
 		}
 	} else {
-		pnlPct = (1 - px/pos.Entry) * 100
+		leveragedPnL = (1 - px/pos.Entry) * 100 * cfg.Leverage
 		if c5m[i].High >= pos.Entry*(1+cfg.SL/100) {
 			pos.Exit = pos.Entry * (1 + cfg.SL/100)
-			pos.PnLPct = -cfg.SL
+			pos.PnLPct = -cfg.SL * cfg.Leverage
 			return "SL"
 		}
 		if cfg.TP > 0 && c5m[i].Low <= pos.Entry*(1-cfg.TP/100) {
 			pos.Exit = pos.Entry * (1 - cfg.TP/100)
-			pos.PnLPct = cfg.TP
+			pos.PnLPct = cfg.TP * cfg.Leverage
 			return "TP"
 		}
 	}
 
-	if pnlPct > 0.3 && elapsed >= cfg.MinHoldMin {
-		if pnlPct > *peakPnl {
-			*peakPnl = pnlPct
+	if leveragedPnL > 0.3 && elapsed >= cfg.MinHoldMin {
+		if leveragedPnL > *peakPnl {
+			*peakPnl = leveragedPnL
 		}
-		dd := *peakPnl - pnlPct
+		dd := *peakPnl - leveragedPnL
 
-		pnlTerm := math.Min(pnlPct, 3.0) / 3.0 * 25.0
+		pnlTerm := math.Min(leveragedPnL, 3.0) / 3.0 * 25.0
 		ddTerm := math.Min(dd, 5.0) / 5.0 * 25.0
 
 		ddThreshold := 1.0
@@ -261,33 +266,35 @@ func checkExitAtBar(c5m []Candle, i int, pos *Trade, peakPnl *float64, cfg Strat
 			}
 			if dd > r**peakPnl {
 				pos.Exit = px
-				pos.PnLPct = pnlPct
-				return fmt.Sprintf("盈利回撤:最高%.2f%%→当前%.2f%% 回吐%.0f%%(门槛%.0f%%)", *peakPnl, pnlPct, dd/(*peakPnl)*100, r*100)
+				pos.PnLPct = leveragedPnL
+				return fmt.Sprintf("盈利回撤:最高%.2f%%→当前%.2f%% 回吐%.0f%%(门槛%.0f%%)", *peakPnl, leveragedPnL, dd/(*peakPnl)*100, r*100)
 			}
 		}
 
-		var wickTerm float64
-		body := math.Abs(c5m[i].Close - c5m[i].Open)
-		if body > 0 {
-			if pos.Direction == "buy" {
-				upperWick := c5m[i].High - math.Max(c5m[i].Close, c5m[i].Open)
-				if upperWick/body > 0.8 {
-					wickTerm = 20.0
-				}
-			} else {
-				lowerWick := math.Min(c5m[i].Close, c5m[i].Open) - c5m[i].Low
-				if lowerWick/body > 0.8 {
-					wickTerm = 20.0
-				}
+	// === WICK判定（对齐实盘: (High-Close)/(High-Low) > 0.6） ===
+	wickTh := 0.6
+	var wickTerm float64
+	rng := c5m[i].High - c5m[i].Low
+	if rng > 0 {
+		if pos.Direction == "buy" {
+			wickHi := (c5m[i].High - c5m[i].Close) / rng
+			if wickHi > wickTh {
+				wickTerm = 20.0
+			}
+		} else {
+			wickLo := (c5m[i].Close - c5m[i].Low) / rng
+			if wickLo > wickTh {
+				wickTerm = 20.0
 			}
 		}
+	}
 
 		timeTerm := math.Min(elapsed/cfg.MaxHoldMin, 1.0) * 15.0
 		score := pnlTerm + ddTerm + wickTerm + timeTerm
 
 		if score > cfg.ScorerGate {
 			pos.Exit = px
-			pos.PnLPct = pnlPct
+			pos.PnLPct = leveragedPnL
 			return fmt.Sprintf("Scorer(%.0f)", score)
 		}
 	}
@@ -364,6 +371,42 @@ func reportFull(trades []Trade, name string, label string) {
 		}
 	}
 
+	// Daily equity tracking
+	dailyEquity := map[int64]float64{}
+	for _, ev := range events {
+		if ev.Type == "exit" {
+			if rejectedTrades[ev.Key] {
+				continue
+			}
+			day := ev.Ts / 86400000
+			if _, ok := dailyEquity[day]; !ok {
+				dailyEquity[day] = 100.0
+			}
+		}
+	}
+	if len(dailyEquity) > 0 {
+		days := make([]int64, 0, len(dailyEquity))
+		for d := range dailyEquity {
+			days = append(days, d)
+		}
+		sort.Slice(days, func(i, j int) bool { return days[i] < days[j] })
+		dailyEq := 100.0
+		dayIdx := 0
+		for _, ev := range events {
+			if ev.Type == "exit" && rejectedTrades[ev.Key] {
+				continue
+			}
+			if ev.Type == "exit" {
+				dailyEq += ev.Trade.PnLPct * capitalPerPos / 100.0
+			}
+			day := ev.Ts / 86400000
+			if dayIdx < len(days) && day >= days[dayIdx] {
+				dailyEquity[days[dayIdx]] = dailyEq
+				dayIdx++
+			}
+		}
+	}
+
 	longWin, longLoss, shortWin, shortLoss := 0.0, 0.0, 0.0, 0.0
 	longTrades, shortTrades := 0, 0
 	for _, t := range trades {
@@ -428,6 +471,26 @@ func reportFull(trades []Trade, name string, label string) {
 	fmt.Printf("  Long: %d trades PF=%.3f | Short: %d trades PF=%.3f\n",
 		longTrades, longPF, shortTrades, shortPF)
 	fmt.Printf("  Equity=%.1f%% | MaxDD=%.1f%% | PnL=%.1f%% | Rejected: %d\n", equity, maxDD, totalPnL, len(rejectedTrades))
+
+	// Print daily equity
+	if len(dailyEquity) > 0 {
+		days := make([]int64, 0, len(dailyEquity))
+		for d := range dailyEquity {
+			days = append(days, d)
+		}
+		sort.Slice(days, func(i, j int) bool { return days[i] < days[j] })
+		fmt.Println("\n  === DAILY EQUITY ===")
+		prevEq := 100.0
+		for _, d := range days {
+			eq := dailyEquity[d]
+			chg := eq - prevEq
+			pct := chg / prevEq * 100
+			dayStr := time.Unix(d*86400, 0).Format("2006-01-02")
+			fmt.Printf("  %s  %.2f  (%+.2f, %+.1f%%)\n", dayStr, eq, chg, pct)
+			prevEq = eq
+		}
+		fmt.Println()
+	}
 }
 
 func reportWalkForward(trades []Trade, name string) {

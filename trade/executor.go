@@ -2006,9 +2006,9 @@ func (e *Executor) CheckPositions() {
 	var cands []timeoutCand
 	for sym, pos := range e.positions {
 		// [2026-08-13 B落地] 常规超时(做多96min/做空60min)已交给评分器timeTerm动态处理。
-		// 此处仅保留极端兜底: 持仓超 HoldMaxMin×2 仍不平(评分器永久不触发/管线挂了)→强制平, 防裸奔到强平。
+		// 此处仅保留极端兜底: 持仓超 HoldMaxMin 仍不平(评分器永久不触发/管线挂了)→强制平, 防裸奔到强平。
 		holdMin := now.Sub(pos.EntryTime).Minutes()
-		if holdMin >= float64(pos.HoldMaxMin)*2 {
+		if holdMin >= float64(pos.HoldMaxMin) {
 			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: pos.HoldMaxMin})
 		}
 	}
@@ -2029,9 +2029,9 @@ func (e *Executor) CheckPositions() {
 			pnlPct = (1 - px/c.entry) * 100
 		}
 		if pnlPct < 0 {
-			// [P1-4 Fix] 亏损仓：若持仓超 HoldMaxMin×3（极端兜底 ×1.5 额外缓冲），即使浮亏也强平，防裸奔到强平。
+			// [P1-4 Fix] 亏损仓：若持仓超 HoldMaxMin×1.5（极端兜底），即使浮亏也强平，防裸奔到强平。
 			// 正常情况交给 OKX SL 自动止损；仅当 SL 也失效（管线长期未触发）时才由本兜底接管。
-			extremeHold := float64(c.holdMaxMin) * 3
+			extremeHold := float64(c.holdMaxMin) * 1.5
 			if c.holdMin >= extremeHold {
 				log.Printf("[超时强平] %s %s 持仓%.0f分钟 浮亏%.2f%% 超极端阈值%.0fmin → 强平(防裸奔)", c.sym, c.side, c.holdMin, pnlPct, extremeHold)
 				go e.ClosePositionLimit(c.sym, "超时强平:亏损仓极端超时防裸奔")
