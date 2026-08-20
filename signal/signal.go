@@ -1018,6 +1018,13 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 	slShort := 3.0
 	tp := 2.0
 
+	// === ATR 波动率过滤（对齐回测器 E6_12_ATR5） ===
+	// ATR > 5% 的币通常是暴涨暴跌/插针行情，信号质量差
+	atrPct := atrPctOf(candles5m, currentPrice)
+	if atrPct > 5.0 {
+		return nil
+	}
+
 	// 资金费率软过滤：做空时费率为负（空头付费）不利，降低 Score 而非拒绝
 	fundingPenalty := 0.0
 	if len(fundingRate) > 0 && fundingRate[0] < -0.0003 {
