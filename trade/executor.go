@@ -827,11 +827,15 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	// 改为：限价单成交 → 用真实成交价算SL/TP → 挂OCO。
 	// nakedTimeout 60s / suspectWindow 90s 给挂单链充足时间。
 
-	// [2026-08-19 Fix] 1秒轮询成交，成交后立即挂OCO
-	// 原3秒轮询：成交后到挂OCO要3-10秒，太长
+	// [2026-08-20 Fix] 检测成交（包括部分成交）
+	// OKX /trade/fills 接口部分成交时不返回记录，只有全部成交才返回。
+	// 导致部分成交期间仓位裸奔无OCO保护。
+	// 修复：fills未检测到成交时，用订单状态做兜底检测。
 	filled := false
 	for i := 0; i < 120; i++ {
 		time.Sleep(1 * time.Second)
+
+		// 方式1：检查fills（优先，拿到准确成交价）
 		fills, err := e.client.GetFills(symbol)
 		if err == nil && len(fills) > 0 {
 			now := time.Now().UnixMilli()
@@ -842,9 +846,18 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 				}
 			}
 		}
+
+		// 方式2：fills未返回时，用订单状态兜底（覆盖部分成交场景）
+		if !filled {
+			if state, stateErr := e.client.GetOrderState(symbol, ordID); stateErr == nil {
+				if state == "partially_filled" || state == "filled" {
+					log.Printf("[OCO] %s 成交检测兜底: 订单状态=%s", symbol, state)
+					filled = true
+				}
+			}
+		}
+
 		if filled {
-			// 一确认成交立刻打标：裸奔看门狗只认 Filled 的仓位，
-			// 在这之前它必须把这张单当成「还在盘口排队」放过去。
 			e.mu.Lock()
 			if p, ok := e.positions[symbol]; ok && p == myPos && !p.Filled {
 				p.Filled = true
@@ -915,6 +928,15 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 			time.Sleep(2 * time.Second)
 		}
 	}
+	// [2026-08-20 Fix] 部分成交兜底：fills API 只返回全部成交记录时，
+	// 用当前市价作为部分成交的近似成交价（比信号价更接近真实成交）
+	if !matchedAny && fillPrice <= 0 {
+		if lastPrice, tickerErr := e.client.GetTickerPrice(symbol); tickerErr == nil && lastPrice > 0 {
+			log.Printf("[OCO] %s fills未返回记录，用当前市价%.6f兜底(部分成交场景)", symbol, lastPrice)
+			fillPrice = lastPrice
+		}
+	}
+
 	if matchedAny && expectedPrice > 0 {
 		deviation := (fillPrice - expectedPrice) / expectedPrice * 100
 		if deviation > 10 || deviation < -10 {
