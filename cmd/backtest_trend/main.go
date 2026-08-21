@@ -62,13 +62,11 @@ func main() {
 	sort.Strings(syms)
 
 	configs := []StrategyConfig{
-		// 当前引擎实盘参数对齐：EMA6/12(config), SL3%/TP2%, 持仓30min, 杠杆12x, RSI70, 手续费0.04%, ATR上限5%
-		{"ENGINE_ALIGN", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 0, 0.04, 70, 30},
-		// 加价格回溯60分钟
-		{"ENGINE_Px60m", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 60, 0.04, 70, 30},
-		// 加价格回溯30分钟
+		// 当前引擎实盘参数对齐：EMA6/12, SL3%/TP2%, 持仓30min, 杠杆12x, RSI70, 手续费0.04%, ATR上限5%, 价格回溯60min
+		{"ENGINE_ALIGN", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 60, 0.04, 70, 30},
+		// 加价格回溯30分钟（对比测试）
 		{"ENGINE_Px30m", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 30, 0.04, 70, 30},
-		// 加价格回溯90分钟
+		// 加价格回溯90分钟（对比测试）
 		{"ENGINE_Px90m", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 90, 0.04, 70, 30},
 	}
 
@@ -107,12 +105,7 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 		c5m = c5m[:len(c5m)-1]
 	}
 
-	c15m := agg15m(c5m)
-	closes15m := closesFrom(c15m)
-	ema15mFast := emaSeries(closes15m, cfg.EMAFast)
-	ema15mSlow := emaSeries(closes15m, cfg.EMASlow)
-
-	// === 1H 方向过滤（对齐引擎：EMA6/12 金叉死叉） ===
+	// === 1H 方向过滤（对齐引擎：EMA6 > EMA12 = 涨） ===
 	c1H := agg1H(c5m)
 	closes1H := closesFrom(c1H)
 	ema1HFast := emaSeries(closes1H, cfg.EMAFast)
@@ -173,14 +166,7 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 			continue
 		}
 
-		m15Idx := find15mIdx(c15m, c5m[i].Ts)
-		trendUp15m := false
-		trendDown15m := false
-		if m15Idx >= cfg.EMASlow {
-			trendUp15m = ema15mFast[m15Idx] > ema15mSlow[m15Idx]
-			trendDown15m = ema15mFast[m15Idx] < ema15mSlow[m15Idx]
-		}
-
+	// === 5m EMA 金叉死叉 ===
 		bullCross := ema5mFast[i] > ema5mSlow[i] && ema5mFast[i-1] <= ema5mSlow[i-1]
 		bearCross := ema5mFast[i] < ema5mSlow[i] && ema5mFast[i-1] >= ema5mSlow[i-1]
 
@@ -216,10 +202,10 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 			}
 		}
 
-		if bullCross && trendUp15m && trendUp1HNow {
+		if bullCross && trendUp1HNow {
 			pos = &Trade{Symbol: sym, Direction: "buy", Entry: c5m[i].Close, EntryTs: c5m[i].Ts}
 			peakPnl = 0
-		} else if bearCross && trendDown15m && trendDown1HNow {
+		} else if bearCross && trendDown1HNow {
 			pos = &Trade{Symbol: sym, Direction: "sell", Entry: c5m[i].Close, EntryTs: c5m[i].Ts}
 			peakPnl = 0
 		}
