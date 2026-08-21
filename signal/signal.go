@@ -62,6 +62,8 @@ type Engine struct {
 	// [2026-08-18] 趋势跟随EMA参数
 	emaFastInt       int
 	emaSlowInt       int
+	// [2026-08-21] 价格回溯过滤（分钟）：信号方向需与近N分钟价格变化方向一致
+	dirLookback      int
 	// [2026-08-18 Fix] 包级 var 并发读写保护：将 EvaluateMTF 读取的参数复制到 Engine 字段，
 	// 避免 NewEngine 写入包级 var 与 EvaluateMTF 并发读取产生 data race。
 	// 这些字段在 NewEngine 初始化时一次性写入，EvaluateMTF 运行时只读。
@@ -311,6 +313,12 @@ func NewEngine(devThreshold, slPct, tpPct, fee float64, slAtrMult, slAtrMultLong
 			emaSlow = f
 		}
 	}
+	dirLookback := 60
+	if v := os.Getenv("DIR_LOOKBACK"); v != "" {
+		if f, err := strconv.Atoi(v); err == nil {
+			dirLookback = f
+		}
+	}
 	return &Engine{
 		DevThreshold:     devThreshold,
 		DevThresholdLong: 5.0,
@@ -329,6 +337,7 @@ func NewEngine(devThreshold, slPct, tpPct, fee float64, slAtrMult, slAtrMultLong
 		// [2026-08-18] 趋势跟随EMA参数
 		emaFastInt:       int(emaFast),
 		emaSlowInt:       int(emaSlow),
+		dirLookback:      dirLookback,
 		// [2026-08-18 Fix] 复制包级 var 到 Engine 字段，消除 data race
 		rsiLongBase:      RsiLongBase,
 		slAtrMult:        SlAtrMult,
@@ -1004,6 +1013,20 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 	}
 	trendUp1H := ema1HFast > ema1HSlow
 	trendDown1H := ema1HFast < ema1HSlow
+
+	// === 价格回溯方向过滤 ===
+	if e.dirLookback > 0 {
+		lb := e.dirLookback / 5
+		if n5m > lb {
+			chg := (closes5m[n5m-1] - closes5m[n5m-1-lb]) / closes5m[n5m-1-lb] * 100
+			if bullCross && chg <= 0.5 {
+				bullCross = false
+			}
+			if bearCross && chg >= -0.5 {
+				bearCross = false
+			}
+		}
+	}
 
 	// === RSI 过滤：5m RSI，超买不做多，超卖不做空 ===
 	rsi5m := calcRSI(closes5m, 14)
