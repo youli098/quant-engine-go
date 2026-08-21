@@ -173,7 +173,6 @@ func (s *FrontendWSServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	clientCount := len(s.clients)
 	s.mu.Unlock()
 	log.Printf("[前端WS] 新连接 (共%d个)", clientCount)
-	log.Printf("[前端WS] 新连接 (共%d个)", len(s.clients))
 
 	// 发送init消息（空数据，后续通过tick_batch更新）
 	initMsg := map[string]interface{}{"type": "init", "data": map[string]interface{}{}}

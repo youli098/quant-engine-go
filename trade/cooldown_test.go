@@ -12,8 +12,9 @@ import (
 // 根因是 51023（OCO/强平已成交）那条平仓路径只 delete 持仓、不设冷却。
 func TestSetCooldownByPnl_亏损给足冷却(t *testing.T) {
 	e := &Executor{
-		positions: map[string]*Position{},
-		cooldowns: map[string]time.Time{},
+		positions:   map[string]*Position{},
+		cooldowns:   map[string]time.Time{},
+		recentCloses: map[string]int64{},
 	}
 	before := time.Now()
 	e.setCooldownByPnl("BEAT-USDT-SWAP", -0.0407) // -4.07%
@@ -30,8 +31,9 @@ func TestSetCooldownByPnl_亏损给足冷却(t *testing.T) {
 
 func TestSetCooldownByPnl_盈利短冷却(t *testing.T) {
 	e := &Executor{
-		positions: map[string]*Position{},
-		cooldowns: map[string]time.Time{},
+		positions:   map[string]*Position{},
+		cooldowns:   map[string]time.Time{},
+		recentCloses: map[string]int64{},
 	}
 	before := time.Now()
 	e.setCooldownByPnl("CAP-USDT-SWAP", 0.0292) // +2.92%
@@ -47,8 +49,9 @@ func TestSetCooldownByPnl_盈利短冷却(t *testing.T) {
 // 冷却写进去必须真的能拦住开仓，否则设了也没用。
 func TestIsCooldown_冷却期内拒绝开仓(t *testing.T) {
 	e := &Executor{
-		positions: map[string]*Position{},
-		cooldowns: map[string]time.Time{},
+		positions:   map[string]*Position{},
+		cooldowns:   map[string]time.Time{},
+		recentCloses: map[string]int64{},
 	}
 	const sym = "BEAT-USDT-SWAP"
 

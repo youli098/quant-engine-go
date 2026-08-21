@@ -35,15 +35,20 @@ type Trade struct {
 }
 
 type StrategyConfig struct {
-	Name       string
-	EMAFast    int
-	EMASlow    int
-	ScorerGate float64
-	SL         float64
-	TP         float64
-	MaxHoldMin float64
-	MinHoldMin float64
-	Leverage   float64
+	Name        string
+	EMAFast     int
+	EMASlow     int
+	ScorerGate  float64
+	SL          float64
+	TP          float64
+	MaxHoldMin  float64
+	MinHoldMin  float64
+	Leverage    float64
+	ATRPctMax   float64
+	DirLookback int
+	FeePerTrade float64
+	RSIOverbought float64
+	RSIOversold   float64
 }
 
 func main() {
@@ -57,8 +62,14 @@ func main() {
 	sort.Strings(syms)
 
 	configs := []StrategyConfig{
-		{"TREND", 10, 20, 40, 2.0, 3.0, 60, 5, 16},
-		{"E6_12", 6, 12, 40, 3.0, 2.0, 30, 5, 16},
+		// 当前引擎实盘参数对齐：EMA6/12(config), SL3%/TP2%, 持仓30min, 杠杆12x, RSI70, 手续费0.04%, ATR上限5%
+		{"ENGINE_ALIGN", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 0, 0.04, 70, 30},
+		// 加价格回溯60分钟
+		{"ENGINE_Px60m", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 60, 0.04, 70, 30},
+		// 加价格回溯30分钟
+		{"ENGINE_Px30m", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 30, 0.04, 70, 30},
+		// 加价格回溯90分钟
+		{"ENGINE_Px90m", 6, 12, 40, 3.0, 2.0, 30, 5, 12, 5, 90, 0.04, 70, 30},
 	}
 
 	fmt.Println("\n========================================")
@@ -101,9 +112,36 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 	ema15mFast := emaSeries(closes15m, cfg.EMAFast)
 	ema15mSlow := emaSeries(closes15m, cfg.EMASlow)
 
+	// === 1H 方向过滤（对齐引擎：EMA6/12 金叉死叉） ===
+	c1H := agg1H(c5m)
+	closes1H := closesFrom(c1H)
+	ema1HFast := emaSeries(closes1H, cfg.EMAFast)
+	ema1HSlow := emaSeries(closes1H, cfg.EMASlow)
+
+	// === ATR 计算 ===
+	atrPct := calcATRPercent(c5m, cfg.EMASlow)
+
 	closes5m := closesFrom(c5m)
 	ema5mFast := emaSeries(closes5m, cfg.EMAFast)
 	ema5mSlow := emaSeries(closes5m, cfg.EMASlow)
+
+	// === RSI 计算 ===
+	rsiSeries := calcRSISeries(closes5m, 14)
+
+	// === 价格回溯方向 ===
+	dirUp := make([]bool, len(c5m))
+	dirDn := make([]bool, len(c5m))
+	if cfg.DirLookback > 0 {
+		lookback := cfg.DirLookback / 5
+		for i := lookback; i < len(c5m); i++ {
+			chg := (c5m[i].Close - c5m[i-lookback].Close) / c5m[i-lookback].Close * 100
+			if chg > 0.5 {
+				dirUp[i] = true
+			} else if chg < -0.5 {
+				dirDn[i] = true
+			}
+		}
+	}
 
 	for i := cfg.EMASlow; i < len(c5m); i++ {
 		if pos != nil {
@@ -111,6 +149,8 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 			if exitReason != "" {
 				pos.ExitTs = c5m[i].Ts
 				pos.Reason = exitReason
+				// Apply fees
+				pos.PnLPct -= cfg.FeePerTrade * cfg.Leverage
 				trades = append(trades, *pos)
 				pos = nil
 				peakPnl = 0
@@ -123,7 +163,7 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 				} else {
 					leveragedPnL = (1 - pos.Exit/pos.Entry) * 100 * cfg.Leverage
 				}
-				pos.PnLPct = leveragedPnL
+				pos.PnLPct = leveragedPnL - cfg.FeePerTrade*cfg.Leverage
 				pos.ExitTs = c5m[i].Ts
 				pos.Reason = "Timeout"
 				trades = append(trades, *pos)
@@ -144,10 +184,42 @@ func runStrategy(sym string, c5m []Candle, cfg StrategyConfig) []Trade {
 		bullCross := ema5mFast[i] > ema5mSlow[i] && ema5mFast[i-1] <= ema5mSlow[i-1]
 		bearCross := ema5mFast[i] < ema5mSlow[i] && ema5mFast[i-1] >= ema5mSlow[i-1]
 
-		if bullCross && trendUp15m {
+		// === RSI 过滤 ===
+		if cfg.RSIOverbought > 0 && rsiSeries[i] > cfg.RSIOverbought {
+			bullCross = false
+		}
+		if cfg.RSIOversold > 0 && rsiSeries[i] < cfg.RSIOversold {
+			bearCross = false
+		}
+
+		// === 1H 方向过滤（对齐引擎：EMA6 > EMA12 = 涨） ===
+		idx1H := i / 60
+		trendUp1HNow := false
+		trendDown1HNow := false
+		if idx1H < len(closes1H) && idx1H < len(ema1HFast) && idx1H < len(ema1HSlow) {
+			trendUp1HNow = ema1HFast[idx1H] > ema1HSlow[idx1H]
+			trendDown1HNow = ema1HFast[idx1H] < ema1HSlow[idx1H]
+		}
+
+		// === 波动率过滤（对齐引擎：ATR=0 脏数据跳过，ATR > 5% 跳过） ===
+		if atrPct[i] == 0 || atrPct[i] > 5.0 {
+			continue
+		}
+
+		// === 价格回溯过滤 ===
+		if cfg.DirLookback > 0 {
+			if bullCross && !dirUp[i] {
+				bullCross = false
+			}
+			if bearCross && !dirDn[i] {
+				bearCross = false
+			}
+		}
+
+		if bullCross && trendUp15m && trendUp1HNow {
 			pos = &Trade{Symbol: sym, Direction: "buy", Entry: c5m[i].Close, EntryTs: c5m[i].Ts}
 			peakPnl = 0
-		} else if bearCross && trendDown15m {
+		} else if bearCross && trendDown15m && trendDown1HNow {
 			pos = &Trade{Symbol: sym, Direction: "sell", Entry: c5m[i].Close, EntryTs: c5m[i].Ts}
 			peakPnl = 0
 		}
@@ -187,6 +259,26 @@ func agg15m(c5m []Candle) []Candle {
 	return result
 }
 
+func agg1H(c5m []Candle) []Candle {
+	var result []Candle
+	for i := 0; i+59 < len(c5m); i += 60 {
+		chunk := c5m[i : i+60]
+		c := Candle{Ts: chunk[59].Ts, Open: chunk[0].Open, Close: chunk[59].Close}
+		high, low := chunk[0].High, chunk[0].Low
+		for _, ch := range chunk {
+			if ch.High > high {
+				high = ch.High
+			}
+			if ch.Low < low {
+				low = ch.Low
+			}
+		}
+		c.High, c.Low = high, low
+		result = append(result, c)
+	}
+	return result
+}
+
 func closesFrom(candles []Candle) []float64 {
 	out := make([]float64, len(candles))
 	for i, c := range candles {
@@ -208,6 +300,38 @@ func emaSeries(data []float64, period int) []float64 {
 	out[period-1] = sum / float64(period)
 	for i := period; i < len(data); i++ {
 		out[i] = data[i]*k + out[i-1]*(1-k)
+	}
+	return out
+}
+
+// calcATRPercent 计算ATR占价格的百分比序列
+func calcATRPercent(c5m []Candle, period int) []float64 {
+	n := len(c5m)
+	out := make([]float64, n)
+	if n < period+1 {
+		return out
+	}
+	// 计算TR
+	trs := make([]float64, n)
+	for i := 1; i < n; i++ {
+		high := c5m[i].High
+		low := c5m[i].Low
+		prevClose := c5m[i-1].Close
+		tr := math.Max(high-low, math.Max(math.Abs(high-prevClose), math.Abs(low-prevClose)))
+		trs[i] = tr
+	}
+	// 初始ATR = 前period根TR的均值
+	atr := 0.0
+	for i := 1; i <= period; i++ {
+		atr += trs[i]
+	}
+	atr /= float64(period)
+	out[period] = atr / c5m[period].Close * 100
+	// EMA递推
+	k := 2.0 / float64(period+1)
+	for i := period + 1; i < n; i++ {
+		atr = trs[i]*k + atr*(1-k)
+		out[i] = atr / c5m[i].Close * 100
 	}
 	return out
 }
@@ -300,6 +424,51 @@ func checkExitAtBar(c5m []Candle, i int, pos *Trade, peakPnl *float64, cfg Strat
 	}
 
 	return ""
+}
+
+func calcRSISeries(closes []float64, period int) []float64 {
+	n := len(closes)
+	rsi := make([]float64, n)
+	if n < period+1 {
+		return rsi
+	}
+	gains := 0.0
+	losses := 0.0
+	for i := 1; i <= period; i++ {
+		diff := closes[i] - closes[i-1]
+		if diff > 0 {
+			gains += diff
+		} else {
+			losses -= diff
+		}
+	}
+	avgGain := gains / float64(period)
+	avgLoss := losses / float64(period)
+	if avgLoss == 0 {
+		rsi[period] = 100
+	} else {
+		rs := avgGain / avgLoss
+		rsi[period] = 100 - 100/(1+rs)
+	}
+	for i := period + 1; i < n; i++ {
+		diff := closes[i] - closes[i-1]
+		gain := 0.0
+		loss := 0.0
+		if diff > 0 {
+			gain = diff
+		} else {
+			loss = -diff
+		}
+		avgGain = (avgGain*float64(period-1) + gain) / float64(period)
+		avgLoss = (avgLoss*float64(period-1) + loss) / float64(period)
+		if avgLoss == 0 {
+			rsi[i] = 100
+		} else {
+			rs := avgGain / avgLoss
+			rsi[i] = 100 - 100/(1+rs)
+		}
+	}
+	return rsi
 }
 
 func reportFull(trades []Trade, name string, label string) {

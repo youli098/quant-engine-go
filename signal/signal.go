@@ -300,14 +300,14 @@ func NewEngine(devThreshold, slPct, tpPct, fee float64, slAtrMult, slAtrMultLong
 			slFloorPct = f
 		}
 	}
-	// 趋势跟随EMA参数（对齐独立回测器：快线10/慢线20）
-	emaFast := 10.0
+	// 趋势跟随EMA参数（config.json 默认 EMAFast=6/EMASlow=12，回测器对齐实盘用 6/12）
+	emaFast := 6.0
 	if v := os.Getenv("EMA_FAST"); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			emaFast = f
 		}
 	}
-	emaSlow := 20.0
+	emaSlow := 12.0
 	if v := os.Getenv("EMA_SLOW"); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
 			emaSlow = f

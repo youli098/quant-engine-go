@@ -124,6 +124,11 @@ func main() {
 			}
 		}()
 		for {
+			select {
+			case <-quitCh:
+				return
+			default:
+			}
 			time.Sleep(1 * time.Second)
 			allPrices := wsManager.GetAllPrices()
 			if len(allPrices) > 0 {
