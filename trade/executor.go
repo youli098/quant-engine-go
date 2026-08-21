@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// envFloat 读环境变量(回测/实盘同逻辑, 评分器gate从env注入, 默认65)
+// envFloat 读环境变量(回测/实盘同逻辑, 评分器gate从env注入, 默认40)
 func envFloat(key string, def float64) float64 {
 	if v := os.Getenv(key); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
@@ -1230,6 +1230,10 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	if pos.AlgoID != "" {
 		for attempt := 0; attempt < 3; attempt++ {
 			if err := e.client.CancelAlgos(pos.AlgoID, symbol); err != nil {
+				if strings.Contains(err.Error(), "51400") {
+					log.Printf("[平仓] %s 取消OCO返回51400(已成交/已撤/不存在), 不再重试", symbol)
+					break
+				}
 				log.Printf("[平仓] 取消OCO重试 %s algoId=%s (第%d次): %v", symbol, pos.AlgoID, attempt+1, err)
 				time.Sleep(1 * time.Second)
 			} else {
@@ -1895,6 +1899,7 @@ func (e *Executor) CheckPositions() {
 		// [2026-08-13 B落地] 常规超时(做多96min/做空60min)已交给评分器timeTerm动态处理。
 		// 此处仅保留极端兜底: 持仓超 HoldMaxMin 仍不平(评分器永久不触发/管线挂了)→强制平, 防裸奔到强平。
 		holdMin := now.Sub(pos.EntryTime).Minutes()
+		if pos.Closing { continue } // [P0-1 Fix] 跳过已处于Close流程的持仓, 防重复强平
 		if holdMin >= float64(pos.HoldMaxMin) {
 			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: pos.HoldMaxMin})
 		}
@@ -1916,25 +1921,9 @@ func (e *Executor) CheckPositions() {
 			pnlPct = (1 - px/c.entry) * 100
 		}
 		if pnlPct < 0 {
-			// [P1-4 Fix] 亏损仓：若持仓超 HoldMaxMin×1.5（极端兜底），即使浮亏也强平，防裸奔到强平。
-			// 正常情况交给 OKX SL 自动止损；仅当 SL 也失效（管线长期未触发）时才由本兜底接管。
-			extremeHold := float64(c.holdMaxMin) * 1.5
-			if c.holdMin >= extremeHold {
-				log.Printf("[超时强平] %s %s 持仓%.0f分钟 浮亏%.2f%% 超极端阈值%.0fmin → 强平(防裸奔)", c.sym, c.side, c.holdMin, pnlPct, extremeHold)
-				go e.ClosePositionLimit(c.sym, "超时强平:亏损仓极端超时防裸奔")
-				continue
-			}
-			// 未到极端阈值：不平，等 OKX 的 SL 自动止损。只打一次日志，避免刷屏。
-			logged := false
-			e.UpdatePositionField(c.sym, func(p *Position) {
-				if !p.TimeoutLogged {
-					p.TimeoutLogged = true
-					logged = true
-				}
-			})
-			if logged {
-				log.Printf("[超时兜底] %s %s 持仓%.0f分钟 浮亏%.2f%% → 不平, 交给SL(OKX自动止损)", c.sym, c.side, c.holdMin, pnlPct)
-			}
+			// [2026-08-22] 修改：浮亏仓不再等SL，直接平仓释放保证金给新信号
+			log.Printf("[超时平仓] %s %s 持仓%.0f分钟 浮亏%.2f%% → 直接平", c.sym, c.side, c.holdMin, pnlPct)
+			go e.ClosePositionLimit(c.sym, "超时平仓")
 			continue
 		}
 		// 盈利/持平仓：正常超时落袋
@@ -2083,7 +2072,7 @@ func dynamicDDRatioFor(peak, gate float64) float64 {
 //   momTerm  近3根5m反向斜率加速(做多连续收阴加剧=接下去跌)
 //   obiTerm  盘口净卖压(做多OBI<阈值加分)
 //   timeTerm 持仓时长/上限(非线性, 前30min近0)
-// 总分>X_LIQ_GATE(默认65)则平。
+// 总分>X_LIQ_GATE(默认40)则平。
 // 降级: RealtimeUpdated超10s(管线挂了)→退回原DD+移动止损静态逻辑, 不裸奔。
 func (e *Executor) CheckProfitProtection(pos *Position, currentPrice float64) (bool, string) {
 	pnlPct := 0.0
@@ -2581,6 +2570,10 @@ func (e *Executor) SyncFromOKX() error {
 		// 不向 OKX 挂 OCO 保护单 → AlgoID 空 → 看门狗 60s 嫌疑+90s 确认→强平。
 		// 修：创建 Position 时置 OCOManaging=true，启动 goroutine 挂 OCO，
 		// goroutine 结束后清标记 + 回填 AlgoID。若挂单失败则标 NeedsStopGuard。
+		// [P2-1 Fix] OKX Position 无时间戳字段, 只能用 time.Now()。
+		// 已知限制: 重启恢复的仓位 EntryTime=重启时间, HoldMaxMin 超时不准。
+		// 兜底: SyncFromOKX 每30s跑一次, 且 placeOCO goroutine 会立刻挂保护单。
+		entryTime := time.Now()
 		newPos := &Position{
 			Symbol:       p.Symbol,
 			Side:         side,
@@ -2588,13 +2581,13 @@ func (e *Executor) SyncFromOKX() error {
 			StopLoss:     sl,
 			TakeProfit:   tp,
 			Size:         effSize,
-			EntryTime:    time.Now(),
+			EntryTime:    entryTime,
 			HoldMaxMin:   holdMin,
 			Filled:       true,
-			FilledAt:     time.Now(),
+			FilledAt:     entryTime,
 			CtVal:        ctVal,
 			Leverage:     int(p.Leverage),
-			OCOManaging:  true, // 启动 OCO 挂单 goroutine，防看门狗 race
+			OCOManaging:  true,
 		}
 		e.positions[p.Symbol] = newPos
 		log.Printf("[同步] %s 新持仓导入(size=%.4g %s), 启动OCO挂单goroutine", p.Symbol, effSize, side)
