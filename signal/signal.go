@@ -313,7 +313,7 @@ func NewEngine(devThreshold, slPct, tpPct, fee float64, slAtrMult, slAtrMultLong
 			emaSlow = f
 		}
 	}
-	dirLookback := 60
+	dirLookback := 30
 	if v := os.Getenv("DIR_LOOKBACK"); v != "" {
 		if f, err := strconv.Atoi(v); err == nil {
 			dirLookback = f
@@ -1014,7 +1014,7 @@ func (e *Engine) EvaluateMTF(symbol string, candles5m []okx.Candle, candles1H []
 	trendUp1H := ema1HFast > ema1HSlow
 	trendDown1H := ema1HFast < ema1HSlow
 
-	// === 价格回溯方向过滤 ===
+	// === 价格回溯方向过滤（dir_lookback=30min，与持仓时长匹配） ===
 	if e.dirLookback > 0 {
 		lb := e.dirLookback / 5
 		if n5m > lb {
