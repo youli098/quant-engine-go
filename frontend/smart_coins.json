@@ -1,7 +1,7 @@
 {
-  "generated_at": "2026-08-23 02:00:00",
+  "generated_at": "2026-08-23 02:10:00",
   "data_window": "06-07 ~ 08-06",
-  "criteria": "MR严格参数(dev<2.5×ATR RSI<15/>60) 全市场333币扫描 OOS PF≥1.4 选前30",
+  "criteria": "MR严格参数(dev<2.5×ATR RSI<15/>60) 纯加密货币333币扫描 OOS PF≥1.4 剔除美股代币",
   "coins": [
     {"symbol": "ROK-USDT-SWAP", "pf": 5.294, "daily": 10},
     {"symbol": "CGNX-USDT-SWAP", "pf": 3.790, "daily": 10},
@@ -32,6 +32,12 @@
     {"symbol": "PROS-USDT-SWAP", "pf": 1.666, "daily": 3},
     {"symbol": "RESOLV-USDT-SWAP", "pf": 1.657, "daily": 4},
     {"symbol": "EWT-USDT-SWAP", "pf": 1.646, "daily": 13},
-    {"symbol": "SHLD-USDT-SWAP", "pf": 1.632, "daily": 14}
+    {"symbol": "SHLD-USDT-SWAP", "pf": 1.632, "daily": 14},
+    {"symbol": "UB-USDT-SWAP", "pf": 1.626, "daily": 3},
+    {"symbol": "1INCH-USDT-SWAP", "pf": 1.587, "daily": 4},
+    {"symbol": "OPN-USDT-SWAP", "pf": 1.498, "daily": 3},
+    {"symbol": "POET-USDT-SWAP", "pf": 1.498, "daily": 7},
+    {"symbol": "QTUM-USDT-SWAP", "pf": 1.482, "daily": 6},
+    {"symbol": "ONDS-USDT-SWAP", "pf": 1.471, "daily": 11}
   ]
 }
