@@ -377,7 +377,7 @@ func (e *Engine) Start() error {
 	go func() {
 		var warmMu sync.Mutex
 		warmed := 0
-		batchSize := 20
+		batchSize := 10 // [2026-08-23] 20->10 降低OKX限流概率(83币预热曾掉48%)
 		validSymbols := make([]string, 0)
 		// [2026-08-19 Fix] 快照 e.symbols，避免迭代期间被 UpdateSymbols 修改导致越界/遗漏
 		e.mu.RLock()
@@ -409,11 +409,25 @@ func (e *Engine) Start() error {
 			}
 			wg.Wait()
 			if i+batchSize < len(e.symbols) {
-				time.Sleep(500 * time.Millisecond)
+				time.Sleep(800 * time.Millisecond) // [2026-08-23] 500->800ms
 			}
 		}
-		e.symbols = validSymbols
-		e.addLog(fmt.Sprintf("[预热] 完成: %d/%d个币种有效（已过滤不存在的合约）", len(validSymbols), warmed))
+		// [2026-08-23 修复] 预热失败不再删币。
+		//
+		// 旧逻辑 e.symbols = validSymbols 把 GetCandles 失败的币全当"合约不存在"删掉，
+		// 但失败主因是 OKX 限流(83币并发拉K线, batchSize=20 仍会触发)，不是合约缺失。
+		// 实测: 83币白名单预热后只剩43个(掉了48%)，而 WS 行情 price_cache_count=130 正常，
+		// 证明那40个币是活的、只是这一次拉K线超时。
+		//
+		// 新逻辑: 保留全部 symbols。缺K线的币由 refreshCacheGeneric(5m/1H/15m) 后台补齐，
+		// scanCycle 里 EvaluateStrategy 遇到 len(candles)<30 会自然跳过，不会误开仓。
+		if len(validSymbols) < len(warmSyms) {
+			e.addLog(fmt.Sprintf("[预热] %d/%d 拉到5m K线, 其余%d个由后台缓存刷新补齐(不剔除)",
+				len(validSymbols), len(warmSyms), len(warmSyms)-len(validSymbols)))
+		} else {
+			e.addLog(fmt.Sprintf("[预热] 完成: %d/%d个币种", len(validSymbols), len(warmSyms)))
+		}
+		_ = warmed
 		e.ClassifyAll()
 	}()
 
