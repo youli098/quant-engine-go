@@ -47,6 +47,11 @@ func main() {
 		pf     float64
 		n      int
 		daily  float64
+		winR   float64 // 胜率%
+		maxDD  float64 // 最大回撤%(累计权益曲线)
+		sharpe float64 // 夏普(按笔, 年化)
+		avgW   float64 // 平均盈利%
+		avgL   float64 // 平均亏损%
 	}
 	var coins []CoinInfo
 	var oosAll []Trade
@@ -79,7 +84,8 @@ func main() {
 		if ls > 0 {
 			pf = ws / ls
 		}
-		coins = append(coins, CoinInfo{sym, pf, len(trades), float64(len(trades)) / 20.0})
+		wr, dd, sh, aw, al := statsOf(trades)
+		coins = append(coins, CoinInfo{sym, pf, len(trades), float64(len(trades)) / 20.0, wr, dd, sh, aw, al})
 		oosAll = append(oosAll, trades...)
 	}
 
@@ -98,7 +104,14 @@ func main() {
 		totalPF = ws / ls
 	}
 	totalDaily := float64(len(oosAll)) / 20.0
-	fmt.Printf("Overall: %d coins OOS=%d trades daily%.0f PF=%.3f\n\n", len(coins), len(oosAll), totalDaily, totalPF)
+	gWR, gDD, gSH, gAW, gAL := statsOf(oosAll)
+	fmt.Printf("================ 整体指标 (%d币合并) ================\n", len(coins))
+	fmt.Printf("PF        : %.3f\n", totalPF)
+	fmt.Printf("胜率      : %.2f%%\n", gWR)
+	fmt.Printf("最大回撤  : %.2f 百分点 (累计PnL权益曲线峰谷)\n", gDD)
+	fmt.Printf("夏普(年化): %.2f\n", gSH)
+	fmt.Printf("平均盈利  : +%.2f%% | 平均亏损: -%.2f%% | 盈亏比: %.2f\n", gAW, gAL, safeDiv(gAW, gAL))
+	fmt.Printf("总笔数    : %d (日均%.0f笔, 20天OOS)\n\n", len(oosAll), totalDaily)
 
 	pass14, pass15, pass16 := 0, 0, 0
 	for _, c := range coins {
@@ -118,19 +131,23 @@ func main() {
 	if len(coins) < limit {
 		limit = len(coins)
 	}
+	fmt.Printf("================ 逐币明细 (PF降序, 前%d) ================\n", limit)
+	fmt.Printf("%-4s %-20s %8s %7s %8s %7s %6s %s\n", "#", "币种", "PF", "胜率%", "回撤pt", "夏普", "笔数", "标记")
 	for i := 0; i < limit; i++ {
 		c := coins[i]
-		marker := ""
+		marker := "BAD"
 		if c.pf >= 1.5 {
 			marker = "OK"
 		} else if c.pf >= 1.4 {
 			marker = "WARN"
 		} else if c.pf >= 1.2 {
 			marker = "LOW"
-		} else {
-			marker = "BAD"
 		}
-		fmt.Printf("%2d. %-22s PF=%.3f %3d trades(%.0f/day) %s\n", i+1, c.sym, c.pf, c.n, c.daily, marker)
+		if c.n < 20 {
+			marker += "|样本少"
+		}
+		fmt.Printf("%-4d %-20s %8.3f %7.2f %8.1f %7.2f %6d %s\n",
+			i+1, c.sym, c.pf, c.winR, c.maxDD, c.sharpe, c.n, marker)
 	}
 	fmt.Println()
 
@@ -553,7 +570,7 @@ func computeRegimes(cReg []Candle, c5m []Candle) []string {
 	for i := 0; i < n5m; i++ {
 		ts5m := c5m[i].Ts
 		regIdx := findRegIdx(cReg, ts5m)
-		if regIdx < 14 || regIdx-14 >= len(adxSeries) {
+		if regIdx < 14 || regIdx-14 >= len(adxSeries) || regIdx < 0 {
 			regimes[i] = "range"
 			continue
 		}
@@ -584,13 +601,19 @@ func computeRegimes(cReg []Candle, c5m []Candle) []string {
 	return regimes
 }
 
+// findRegIdx 返回「在 ts5m 之前已经收盘」的最后一根 regime K线索引。
+// [未来函数修复] 1H K线的 Ts 是收盘时间; 若取 Ts>=ts5m 那根, 该K线在 ts5m 时刻
+// 尚未形成(最多偷看未来55分钟数据)。必须取 Ts < ts5m 的最后一根(已收盘)。
 func findRegIdx(cReg []Candle, ts5m int64) int {
+	idx := -1
 	for i := 0; i < len(cReg); i++ {
-		if cReg[i].Ts >= ts5m {
-			return i
+		if cReg[i].Ts < ts5m {
+			idx = i
+		} else {
+			break
 		}
 	}
-	return len(cReg) - 1
+	return idx
 }
 
 func calcADX(c []Candle, idx, period int) (float64, float64, float64) {
@@ -643,4 +666,64 @@ func calcADX(c []Candle, idx, period int) (float64, float64, float64) {
 		dx = dx - dx/float64(period) + (math.Abs(pdi-mdi)/(pdi+mdi)*100)
 	}
 	return dx, pdi, mdi
+}
+
+// statsOf 计算胜率/最大回撤/夏普/平均盈亏
+// 回撤: 按交易序列累计PnL构建权益曲线, 取最大峰谷回撤(百分点)
+// 夏普: 单笔收益均值/标准差 * sqrt(每年交易笔数), 年化按20天样本外推
+func statsOf(tr []Trade) (winR, maxDD, sharpe, avgW, avgL float64) {
+	if len(tr) == 0 {
+		return
+	}
+	wins, sumW, sumL := 0, 0.0, 0.0
+	cum, peak := 0.0, 0.0
+	var rets []float64
+	for _, t := range tr {
+		if t.PnLPct > 0 {
+			wins++
+			sumW += t.PnLPct
+		} else {
+			sumL += -t.PnLPct
+		}
+		cum += t.PnLPct
+		if cum > peak {
+			peak = cum
+		}
+		if dd := peak - cum; dd > maxDD {
+			maxDD = dd
+		}
+		rets = append(rets, t.PnLPct)
+	}
+	winR = float64(wins) / float64(len(tr)) * 100
+	if wins > 0 {
+		avgW = sumW / float64(wins)
+	}
+	if len(tr)-wins > 0 {
+		avgL = sumL / float64(len(tr)-wins)
+	}
+	// 夏普
+	mean := 0.0
+	for _, r := range rets {
+		mean += r
+	}
+	mean /= float64(len(rets))
+	varSum := 0.0
+	for _, r := range rets {
+		varSum += (r - mean) * (r - mean)
+	}
+	if len(rets) > 1 {
+		sd := math.Sqrt(varSum / float64(len(rets)-1))
+		if sd > 0 {
+			tradesPerYear := float64(len(tr)) / 20.0 * 365.0
+			sharpe = mean / sd * math.Sqrt(tradesPerYear)
+		}
+	}
+	return
+}
+
+func safeDiv(a, b float64) float64 {
+	if b == 0 {
+		return 0
+	}
+	return a / b
 }

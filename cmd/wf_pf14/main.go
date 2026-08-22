@@ -443,7 +443,7 @@ func computeRegimes(cReg []Candle, c5m []Candle) []string {
 	for i := 0; i < n5m; i++ {
 		ts5m := c5m[i].Ts
 		regIdx := findRegIdx(cReg, ts5m)
-		if regIdx < 14 || regIdx-14 >= len(adxSeries) {
+		if regIdx < 14 || regIdx-14 >= len(adxSeries) || regIdx < 0 {
 			regimes[i] = "range"
 			continue
 		}
@@ -474,13 +474,19 @@ func computeRegimes(cReg []Candle, c5m []Candle) []string {
 	return regimes
 }
 
+// findRegIdx 返回「在 ts5m 之前已经收盘」的最后一根 regime K线索引。
+// [未来函数修复] 1H K线的 Ts 是收盘时间; 若取 Ts>=ts5m 那根, 该K线在 ts5m 时刻
+// 尚未形成(最多偷看未来55分钟数据)。必须取 Ts < ts5m 的最后一根(已收盘)。
 func findRegIdx(cReg []Candle, ts5m int64) int {
+	idx := -1
 	for i := 0; i < len(cReg); i++ {
-		if cReg[i].Ts >= ts5m {
-			return i
+		if cReg[i].Ts < ts5m {
+			idx = i
+		} else {
+			break
 		}
 	}
-	return len(cReg) - 1
+	return idx
 }
 
 func calcADX(c []Candle, idx, period int) (float64, float64, float64) {
