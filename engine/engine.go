@@ -1914,18 +1914,17 @@ func (e *Engine) UpdateSymbols(symbols []string) {
 	// 按当前模式过滤掉本市场没上线的合约，否则前端一更新币种就会把
 	// 400+ 实盘合约灌进模拟盘扫描池，重新刷 51001。
 	//
-	// [2026-08-23 修复启动竞态] 旧代码用 GetTradableSymbols()（跟随 client.isDemo()）。
-	// 但启动时序是 client 先 demo=true、约7秒后才切实盘 —— UpdateSymbols 在这个窗口内
-	// 执行时拿到的是模拟盘列表（仅172个合约 vs 实盘453个），把实盘白名单里的美股代币
-	// 全判成"不可交易"砍掉。实测: 60币白名单被砍到6币（53个美股代币+1大宗商品被误杀）。
-	// 修法: 实盘模式显式用 GetTradableSymbolsLive()，不依赖 client 当前标志。
-	var tradable map[string]bool
-	var terr error
-	if e.client.IsDemo() {
-		tradable, terr = e.client.GetTradableSymbols("SWAP")
-	} else {
-		tradable, terr = e.client.GetTradableSymbolsLive("SWAP")
-	}
+	// [2026-08-23 修复启动竞态 v2] 无条件用实盘合约列表过滤。
+	//
+	// v1 修法(按 e.client.IsDemo() 分支)无效: 启动时序是 client 先 demo=true、
+	// 约7秒后才切实盘(日志 06:41:26 过滤 vs 06:41:33 切实盘)。UpdateSymbols 在
+	// 该窗口执行时 IsDemo() 仍返回 true → 依旧走模拟盘分支 → 60币被砍到6币。
+	//
+	// v2: 直接用 GetTradableSymbolsLive()。实盘453合约是模拟盘172的超集，
+	// 这里只负责剔除"OKX 根本没这个合约"的脏数据；模拟盘缺失的合约若真去下单
+	// 会被 OKX 以 51001 拒绝并进黑名单，不需要在扫描池阶段预先砍掉。
+	// okx/client.go:408 的设计注释亦为此意("多选无害")。
+	tradable, terr := e.client.GetTradableSymbolsLive("SWAP")
 	if terr == nil && len(tradable) > 0 {
 		kept := make([]string, 0, len(symbols))
 		for _, s := range symbols {
