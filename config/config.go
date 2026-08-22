@@ -67,7 +67,7 @@ func Load(path string) (*Config, error) {
 		MRSLPct:        2.0,
 		MRTPPct:        3.0,
 		MRMaxHoldMin:   30, // 兼容旧字段默认(若未单独配置long/short则用此值)
-		MRMaxHoldMinLong:  0,  // [P3-4 Fix] 默认0，Unmarshal后由MRMaxHoldMin兜底
+		MRMaxHoldMinLong:  60, // [P0-4 Fix] 默认60分钟，对齐回测器
 		MRMaxHoldMinShort: 0,  // [P3-4 Fix] 默认0，Unmarshal后由MRMaxHoldMin兜底
 		MRFee:          0.0004,
 		// ATR自适应参数（config唯一权威源，对齐原signal.go const默认值）
