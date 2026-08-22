@@ -2164,8 +2164,17 @@ func (e *Executor) CheckProfitProtection(pos *Position, currentPrice float64) (b
 	}
 	hold := pos.HoldMaxMin
 	heldMin = time.Since(pos.EntryTime).Minutes()
-	// [对齐独立回测器] 最大持仓60min硬出场
-	maxHoldMin := envFloat("MAX_HOLD_MIN", 60.0)
+	// [2026-08-23 修复] 之前硬编码 envFloat("MAX_HOLD_MIN", 60.0) 不读config,
+	// 导致实盘跑60min而config写的是30min。回测证30min明显更优:
+	// 418币全类别+regime过滤: 30min PF=1.056/夏普7.78 vs 60min PF=1.010/夏普1.38
+	// 现改为按方向读config(mr_max_hold_min_long/short), env仍可覆盖用于回测扫描。
+	maxHoldMin := float64(e.maxHoldMinLong)
+	if pos.Side == "sell" {
+		maxHoldMin = float64(e.maxHoldMinShort)
+	}
+	if v := envFloat("MAX_HOLD_MIN", 0); v > 0 {
+		maxHoldMin = v // env显式覆盖(回测参数扫描用)
+	}
 	if heldMin >= maxHoldMin {
 		return true, fmt.Sprintf("超时平仓:持仓%.0fmin>上限%.0fmin", heldMin, maxHoldMin)
 	}

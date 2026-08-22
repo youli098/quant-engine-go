@@ -6,12 +6,22 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strconv"
 )
 
 type Candle struct{ Ts int64; O, H, L, C float64 }
 type Trade struct{ Dir string; Entry float64; PnLPct float64 }
 
 func main() {
+	useRegime := os.Getenv("REGIME") == "1"
+	allCat := os.Getenv("ALLCAT") == "1"
+	holdMin := 30
+	if v := os.Getenv("HOLD"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			holdMin = n
+		}
+	}
+
 	okx := loadInstruments("C:/Users/YOULI/AppData/Local/Temp/okx_swap.json")
 	cache5m := loadCache("scripts/.cache_5m_60d.json")
 
@@ -20,7 +30,7 @@ func main() {
 		if len(cache5m[s]) < 500 {
 			continue
 		}
-		if okx[s] != "1" {
+		if !allCat && okx[s] != "1" {
 			continue
 		}
 		syms = append(syms, s)
@@ -36,7 +46,15 @@ func main() {
 	trainEnd := gStart + 40*86400000
 	cache1h := loadCache1HFrom5M(cache5m)
 
-	fmt.Printf("=== Walk-Forward + 完整出场(SL/TP+盈利回撤+评分器gate40+超时60min) ===\n")
+	rt := "无regime过滤"
+	if useRegime {
+		rt = "有1H regime过滤"
+	}
+	ct := "仅纯加密"
+	if allCat {
+		ct = "全类别418币"
+	}
+	fmt.Printf("=== Walk-Forward [%s | %s | 持仓%dmin] ===\n", rt, ct, holdMin)
 	fmt.Printf("纯加密币: %d | 训练期=前40天选币 | 验证期=后20天OOS\n\n", len(syms))
 
 	// 训练期选币
@@ -48,10 +66,12 @@ func main() {
 			continue
 		}
 		var rg []string
-		if cReg, ok := cache1h[sym]; ok && len(cReg) >= 50 {
-			rg = computeRegimes(cReg, tr)
+		if useRegime {
+			if cReg, ok := cache1h[sym]; ok && len(cReg) >= 50 {
+				rg = computeRegimes(cReg, tr)
+			}
 		}
-		td := runMR(tr, 2.5, 2.5, 12, 8, 7, 15, 60, 30, 5, 8, rg)
+		td := runMR(tr, 2.5, 2.5, 12, 8, 7, 15, 60, holdMin, 5, 8, rg)
 		if len(td) < 5 {
 			continue
 		}
@@ -71,10 +91,12 @@ func main() {
 			continue
 		}
 		var rg []string
-		if cReg, ok := cache1h[sym]; ok && len(cReg) >= 50 {
-			rg = computeRegimes(cReg, va)
+		if useRegime {
+			if cReg, ok := cache1h[sym]; ok && len(cReg) >= 50 {
+				rg = computeRegimes(cReg, va)
+			}
 		}
-		td := runMR(va, 2.5, 2.5, 12, 8, 7, 15, 60, 30, 5, 8, rg)
+		td := runMR(va, 2.5, 2.5, 12, 8, 7, 15, 60, holdMin, 5, 8, rg)
 		if len(td) == 0 {
 			continue
 		}

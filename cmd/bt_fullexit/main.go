@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strconv"
 )
 
 type Candle struct{ Ts int64; O, H, L, C float64 }
@@ -17,6 +18,15 @@ func main() {
 	cache5m := loadCache("scripts/.cache_5m_60d.json")
 
 	minTrades := 5 // 门槛已取消(用户要求): 只排除完全无交易的币
+	useRegime := os.Getenv("REGIME") == "1"
+	holdMin := 30
+	if v := os.Getenv("HOLD"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			holdMin = n
+		}
+	}
+	allCat := os.Getenv("ALLCAT") == "1" // 1=含美股/大宗商品, 默认只纯加密
+	cache1h := loadCache1HFrom5M(cache5m)
 
 	syms := make([]string, 0)
 	for s := range cache5m {
@@ -24,14 +34,22 @@ func main() {
 			continue
 		}
 		cat := okx[s]
-		if cat != "1" { // 只保留纯加密货币
+		if !allCat && cat != "1" { // 默认只纯加密; ALLCAT=1 时全收
 			continue
 		}
 		syms = append(syms, s)
 	}
 	sort.Strings(syms)
 
-	fmt.Printf("=== MR完整出场回测: SL/TP+盈利回撤+评分器gate40+超时60min (对齐实盘executor) ===\n")
+	regTag := "无regime过滤"
+	if useRegime {
+		regTag = "有1H regime过滤(已修未来函数)"
+	}
+	catTag := "仅纯加密"
+	if allCat {
+		catTag = "全类别(含美股/大宗)"
+	}
+	fmt.Printf("=== MR回测【%s | %s | 持仓%dmin】 ===\n", regTag, catTag, holdMin)
 	fmt.Printf("Cache总币: %d, 纯加密币: %d, 门槛: %d笔\n\n", len(cache5m), len(syms), minTrades)
 
 	var gStart int64 = 1 << 62
@@ -56,7 +74,6 @@ func main() {
 	var coins []CoinInfo
 	var oosAll []Trade
 
-	cache1h := loadCache1HFrom5M(cache5m)
 
 	for _, sym := range syms {
 		c := cache5m[sym]
@@ -65,10 +82,12 @@ func main() {
 			continue
 		}
 		var regimes []string
-		if cReg, ok := cache1h[sym]; ok && len(cReg) >= 50 {
-			regimes = computeRegimes(cReg, oos)
+		if useRegime {
+			if cReg, ok := cache1h[sym]; ok && len(cReg) >= 50 {
+				regimes = computeRegimes(cReg, oos)
+			}
 		}
-		trades := runMR(oos, 2.5, 2.5, 12, 8, 7, 15, 60, 30, 5, 8, regimes)
+		trades := runMR(oos, 2.5, 2.5, 12, 8, 7, 15, 60, holdMin, 5, 8, regimes)
 		if len(trades) < minTrades {
 			continue
 		}
@@ -184,7 +203,8 @@ func runMR(c []Candle, devL, devS, slL, slS, tpM float64, rsiL, rsiS, maxH int, 
 	const gate = 40.0
 	const wPnl, wDd, wWick, wMom, wObi, wTime = 25.0, 25.0, 20.0, 0.0, 15.0, 15.0
 	const ddThLong, ddThShort = 1.0, 3.0
-	const minHoldMin, maxHoldMin = 5.0, 60.0
+	const minHoldMin = 5.0
+	maxHoldMin := float64(maxH) // [修复] 之前写死60, 忽略传入参数; 现用调用方传的值
 	const wickTh = 0.6
 
 	type Pos struct {

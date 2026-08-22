@@ -1,0 +1,97 @@
+=== MR完整出场回测【无regime过滤】 ===
+Cache总币: 418, 纯加密币: 270, 门槛: 5笔
+
+================ 整体指标 (270币合并) ================
+PF        : 0.872
+胜率      : 53.45%
+最大回撤  : 13239.69 百分点 (累计PnL权益曲线峰谷)
+夏普(年化): -23.29
+平均盈利  : +8.81% | 平均亏损: -11.61% | 盈亏比: 0.76
+总笔数    : 18972 (日均949笔, 20天OOS)
+
+PF>=1.4: 26  PF>=1.5: 22  PF>=1.6: 13
+
+================ 逐币明细 (PF降序, 前80) ================
+#    币种                         PF     胜率%     回撤pt      夏普     笔数 标记
+1    OFC-USDT-SWAP           2.588   74.58     54.8   10.73     59 OK
+2    SLX-USDT-SWAP           2.493   69.44     50.7    8.01     36 OK
+3    TRUTH-USDT-SWAP         2.374   61.40     49.5   10.78     57 OK
+4    ENSO-USDT-SWAP          2.257   61.22     89.9    8.70     49 OK
+5    LAYER-USDT-SWAP         2.219   66.67     50.8   10.19     75 OK
+6    ARX-USDT-SWAP           2.141   61.54     82.7    8.13     52 OK
+7    1INCH-USDT-SWAP         1.998   66.15     39.4    7.34     65 OK
+8    CAP-USDT-SWAP           1.980   58.97    167.9    7.07     39 OK
+9    SAHARA-USDT-SWAP        1.891   69.09     62.7    7.04     55 OK
+10   BILL-USDT-SWAP          1.766   66.67     43.2    6.02     48 OK
+11   DATA-USDT-SWAP          1.700   67.50     73.4    6.13     80 OK
+12   VIRTUAL-USDT-SWAP       1.646   58.21     48.4    6.08     67 OK
+13   TRIA-USDT-SWAP          1.646   72.34     75.2    5.31     47 OK
+14   MON-USDT-SWAP           1.577   57.14     79.8    5.83     84 OK
+15   HBAR-USDT-SWAP          1.576   57.69     35.5    5.32     78 OK
+16   RESOLV-USDT-SWAP        1.573   53.85     86.8    5.67     65 OK
+17   BLEND-USDT-SWAP         1.563   63.53     52.2    5.75     85 OK
+18   WET-USDT-SWAP           1.563   60.64     67.3    5.73     94 OK
+19   GMT-USDT-SWAP           1.560   64.71     59.0    5.51     68 OK
+20   KAITO-USDT-SWAP         1.535   62.16     74.3    4.56     37 OK
+21   KAT-USDT-SWAP           1.514   55.38     71.9    4.72     65 OK
+22   ZBT-USDT-SWAP           1.507   70.21    215.2    3.91     47 OK
+23   AEVO-USDT-SWAP          1.441   53.42     77.4    4.80     73 WARN
+24   OPN-USDT-SWAP           1.436   50.00     73.1    3.67     50 WARN
+25   STX-USDT-SWAP           1.418   58.95     87.6    4.95     95 WARN
+26   POPCAT-USDT-SWAP        1.415   59.74     51.1    3.96     77 WARN
+27   SAPIEN-USDT-SWAP        1.378   62.77     78.1    4.99     94 LOW
+28   UB-USDT-SWAP            1.353   59.26    123.4    3.39     54 LOW
+29   LPT-USDT-SWAP           1.323   49.02    118.1    3.48    102 LOW
+30   GRASS-USDT-SWAP         1.303   57.63     85.4    3.17     59 LOW
+31   LAB-USDT-SWAP           1.292   71.11    121.9    2.67     45 LOW
+32   H-USDT-SWAP             1.276   60.78    240.4    2.63     51 LOW
+33   GRAM-USDT-SWAP          1.267   52.63     82.2    1.97     57 LOW
+34   AI-USDT-SWAP            1.257   50.00     56.8    2.31     52 LOW
+35   EDEN-USDT-SWAP          1.250   60.32    281.6    2.44     63 LOW
+36   ONT-USDT-SWAP           1.240   57.75    131.9    2.32     71 LOW
+37   JELLYJELLY-USDT-SWAP    1.237   58.33     50.9    2.78     72 LOW
+38   O-USDT-SWAP             1.223   60.66    155.3    2.26     61 LOW
+39   RLS-USDT-SWAP           1.214   61.45     94.6    2.67     83 LOW
+40   SAND-USDT-SWAP          1.210   53.52    146.5    1.81     71 LOW
+41   PENGU-USDT-SWAP         1.205   59.38    133.8    2.09     64 LOW
+42   ALGO-USDT-SWAP          1.204   56.06     53.5    1.92     66 LOW
+43   MASK-USDT-SWAP          1.204   57.73     54.6    2.63     97 LOW
+44   QTUM-USDT-SWAP          1.194   63.27    109.3    2.37     98 BAD
+45   JUP-USDT-SWAP           1.193   56.76    153.0    1.88     74 BAD
+46   PLUME-USDT-SWAP         1.193   54.90    155.3    1.87     51 BAD
+47   SOON-USDT-SWAP          1.171   56.00     93.3    1.78     50 BAD
+48   SPK-USDT-SWAP           1.163   52.94    237.7    1.69    102 BAD
+49   OPG-USDT-SWAP           1.157   50.00     69.7    2.01     72 BAD
+50   AZTEC-USDT-SWAP         1.133   52.59    100.7    2.19    135 BAD
+51   RENDER-USDT-SWAP        1.131   48.10     99.8    1.49     79 BAD
+52   KSM-USDT-SWAP           1.127   59.49    120.8    1.31     79 BAD
+53   ESP-USDT-SWAP           1.125   56.34    161.5    1.66     71 BAD
+54   MEW-USDT-SWAP           1.112   58.97    126.9    1.20     78 BAD
+55   ACT-USDT-SWAP           1.109   51.52     97.0    1.27     66 BAD
+56   UNI-USDT-SWAP           1.109   54.35    108.6    1.13     46 BAD
+57   METIS-USDT-SWAP         1.106   63.08     62.8    1.13     65 BAD
+58   WIF-USDT-SWAP           1.098   54.17    171.5    1.02     72 BAD
+59   LA-USDT-SWAP            1.097   59.18    136.8    1.02     49 BAD
+60   AIXBT-USDT-SWAP         1.096   66.67     89.7    1.27     75 BAD
+61   BONK-USDT-SWAP          1.090   58.73    275.0    0.90     63 BAD
+62   ATH-USDT-SWAP           1.084   54.88     86.0    1.04     82 BAD
+63   LINEA-USDT-SWAP         1.081   55.84     73.2    0.94     77 BAD
+64   BICO-USDT-SWAP          1.077   55.81    293.9    0.76     43 BAD
+65   MEME-USDT-SWAP          1.073   52.73     96.0    0.75     55 BAD
+66   MINA-USDT-SWAP          1.068   57.65    154.8    0.73     85 BAD
+67   MEGA-USDT-SWAP          1.067   53.52    206.6    0.77     71 BAD
+68   WCT-USDT-SWAP           1.066   51.72     87.0    0.91     87 BAD
+69   VANA-USDT-SWAP          1.064   49.40    113.4    0.89     83 BAD
+70   STABLE-USDT-SWAP        1.062   48.42    167.0    0.72     95 BAD
+71   PROS-USDT-SWAP          1.057   51.79     53.6    0.65     56 BAD
+72   APT-USDT-SWAP           1.053   48.39    139.5    0.49     62 BAD
+73   PNUT-USDT-SWAP          1.051   53.97    124.2    0.53     63 BAD
+74   COAI-USDT-SWAP          1.047   63.16    165.6    0.49     57 BAD
+75   XPL-USDT-SWAP           1.040   60.38     90.2    0.43     53 BAD
+76   XLM-USDT-SWAP           1.037   56.45    128.7    0.35     62 BAD
+77   NOT-USDT-SWAP           1.037   58.33    115.4    0.45     84 BAD
+78   SHELL-USDT-SWAP         1.031   52.44    125.1    0.39     82 BAD
+79   ME-USDT-SWAP            1.030   53.42    134.1    0.40     73 BAD
+80   ETHFI-USDT-SWAP         1.026   59.02    197.5    0.30     61 BAD
+
+PF>=1.4 saved to scripts/pf14_fullexit.json (26 coins)
