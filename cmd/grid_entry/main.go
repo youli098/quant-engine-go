@@ -14,7 +14,7 @@ type Trade struct{ Dir string; Entry float64; PnLPct float64 }
 
 func main() {
 	useRegime := os.Getenv("REGIME") != "0" // 默认开过滤
-	allCat := os.Getenv("ALLCAT") != "0"    // 默认全类别(含美股)
+	allCat := os.Getenv("ALLCAT") == "1"    // 默认只纯加密币(与grid_strategy统一)
 
 	okx := loadInstruments("C:/Users/YOULI/AppData/Local/Temp/okx_swap.json")
 	cache5m := loadCache("scripts/.cache_5m_60d.json")
@@ -72,11 +72,17 @@ func main() {
 		rt = "无过滤"
 	}
 	// 扫入场参数: dev倍数(偏离门槛) x RSI门槛 x 持仓时长
-	devList := []float64{1.5, 2.0, 2.5, 3.0, 3.5}
-	rsiList := [][2]int{{10, 65}, {15, 60}, {20, 55}, {25, 50}, {30, 70}}
-	holdList := []int{15, 30, 45, 60}
+	// 细扫持仓时长(固定最优 dev3.5 RSI15/60), 外加 dev 3.5/4.0/4.5 交叉验证
+	// dev 继续往上扫(4.5是上一轮最优, 看是否还有提升) + RSI 交叉
+	devList := []float64{2.0, 2.5, 3.0, 3.5, 4.5, 5.5, 7.0}
+	rsiList := [][2]int{{15, 60}, {20, 55}}
+	holdList := []int{10, 15, 30, 60}
 
-	fmt.Printf("=== 入场参数网格 dev x RSI x 持仓 (walk-forward, %s) ===\n", rt)
+	ctag := "仅纯加密"
+	if allCat {
+		ctag = "全类别(含美股)"
+	}
+	fmt.Printf("=== 入场参数网格 dev x RSI x 持仓 (walk-forward, %s, %s) ===\n", rt, ctag)
 	fmt.Printf("%d币 | 训练40天->验证20天OOS | SL12/8 TP7 lev12x | 共%d组\n\n", len(syms), len(devList)*len(rsiList)*len(holdList))
 
 	type Res struct {

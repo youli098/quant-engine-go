@@ -1911,9 +1911,22 @@ func (e *Engine) UpdateSymbols(symbols []string) {
 		return
 	}
 	symbols = filtered
-	// 同 Start()：按当前模式过滤掉本市场没上线的合约，否则前端一更新
-	// 币种就会把 400+ 实盘合约灌进模拟盘扫描池，重新刷 51001。
-	if tradable, err := e.client.GetTradableSymbols("SWAP"); err == nil && len(tradable) > 0 {
+	// 按当前模式过滤掉本市场没上线的合约，否则前端一更新币种就会把
+	// 400+ 实盘合约灌进模拟盘扫描池，重新刷 51001。
+	//
+	// [2026-08-23 修复启动竞态] 旧代码用 GetTradableSymbols()（跟随 client.isDemo()）。
+	// 但启动时序是 client 先 demo=true、约7秒后才切实盘 —— UpdateSymbols 在这个窗口内
+	// 执行时拿到的是模拟盘列表（仅172个合约 vs 实盘453个），把实盘白名单里的美股代币
+	// 全判成"不可交易"砍掉。实测: 60币白名单被砍到6币（53个美股代币+1大宗商品被误杀）。
+	// 修法: 实盘模式显式用 GetTradableSymbolsLive()，不依赖 client 当前标志。
+	var tradable map[string]bool
+	var terr error
+	if e.client.IsDemo() {
+		tradable, terr = e.client.GetTradableSymbols("SWAP")
+	} else {
+		tradable, terr = e.client.GetTradableSymbolsLive("SWAP")
+	}
+	if terr == nil && len(tradable) > 0 {
 		kept := make([]string, 0, len(symbols))
 		for _, s := range symbols {
 			if tradable[s] {
