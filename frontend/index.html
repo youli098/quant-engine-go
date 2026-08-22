@@ -1071,7 +1071,7 @@
                                                 <el-button size="small" type="primary" @click="selectAllSymbols" :disabled="autoTrade.symbols.length === symbols.length">全选</el-button>
                                                 <el-button size="small" @click="clearAllSymbols" :disabled="autoTrade.symbols.length === 0">清空</el-button>
                                                 <el-check-tag :checked="autoTrade.selectedCategories.includes('smart')" @change="toggleCategory('smart')" style="cursor: pointer;" :title="smartCoinsMeta.criteria ? smartCoinsMeta.criteria + ' | 数据窗口: ' + smartCoinsMeta.data_window + ' | 生成: ' + smartCoinsMeta.generated_at : '运行 go run ./cmd/coin_picker 生成名单'">🏆 回测稳赚({{ smartCoins.length }})</el-check-tag>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" :title="Walk-Forward OOS验证精选60币: dev3.5/RSI15-60/持仓15min+1H regime过滤, 样本≥20笔. WF-OOS全量PF=1.187 选中PF=1.258 盈亏比1.55 夏普15.44 回撤440pt. 构成55美股代币+3大宗+2纯加密">🎯 WF验证精选(60)</el-check-tag>
+                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" title="WF验证精选60币 | dev3.5 RSI15-60 持仓15min + 1H regime过滤 | 样本>=20笔 | WF-OOS: 全量PF=1.187 选中PF=1.258 盈亏比1.55 夏普15.44 回撤440pt | 构成: 55美股代币+3大宗+2纯加密">🎯 WF验证精选(60)</el-check-tag>
 
 
                                                 <span style="font-size: 12px; color: var(--text-secondary); line-height: 28px; margin-left: 4px;">已选 {{ autoTrade.symbols.length }} 个 / 共 {{ symbols.length }} 个</span>

@@ -26,6 +26,28 @@ func main() {
 		}
 	}
 	allCat := os.Getenv("ALLCAT") == "1" // 1=含美股/大宗商品, 默认只纯加密
+	useWL := os.Getenv("WL") == "1"      // 1=只跑config白名单
+	dev := 2.5
+	if v := os.Getenv("DEV"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			dev = f
+		}
+	}
+	rsiL, rsiS := 15, 60
+	if v := os.Getenv("RSI_L"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			rsiL = n
+		}
+	}
+	if v := os.Getenv("RSI_S"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			rsiS = n
+		}
+	}
+	var wl map[string]bool
+	if useWL {
+		wl = loadWhitelist("config.json")
+	}
 	cache1h := loadCache1HFrom5M(cache5m)
 
 	syms := make([]string, 0)
@@ -35,6 +57,9 @@ func main() {
 		}
 		cat := okx[s]
 		if !allCat && cat != "1" { // 默认只纯加密; ALLCAT=1 时全收
+			continue
+		}
+		if useWL && !wl[s] { // WL=1 只跑config白名单
 			continue
 		}
 		syms = append(syms, s)
@@ -49,7 +74,11 @@ func main() {
 	if allCat {
 		catTag = "全类别(含美股/大宗)"
 	}
-	fmt.Printf("=== MR回测【%s | %s | 持仓%dmin】 ===\n", regTag, catTag, holdMin)
+	wlTag := ""
+	if useWL {
+		wlTag = " | 白名单"
+	}
+	fmt.Printf("=== MR回测【%s | %s%s | dev%.1f RSI%d/%d 持仓%dmin】 ===\n", regTag, catTag, wlTag, dev, rsiL, rsiS, holdMin)
 	fmt.Printf("Cache总币: %d, 纯加密币: %d, 门槛: %d笔\n\n", len(cache5m), len(syms), minTrades)
 
 	var gStart int64 = 1 << 62
@@ -87,7 +116,7 @@ func main() {
 				regimes = computeRegimes(cReg, oos)
 			}
 		}
-		trades := runMR(oos, 2.5, 2.5, 12, 8, 7, 15, 60, holdMin, 5, 8, regimes)
+		trades := runMR(oos, dev, dev, 12, 8, 7, rsiL, rsiS, holdMin, 5, 8, regimes)
 		if len(trades) < minTrades {
 			continue
 		}
