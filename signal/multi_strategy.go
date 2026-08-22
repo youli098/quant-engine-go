@@ -25,7 +25,7 @@ func (r *StrategyRouter) Evaluate(regime, symbol string,
 	if len(extra) < 1 || len(extra[0]) == 0 {
 		return nil
 	}
-	return r.engine.EvaluateStrategy(symbol, extra[0], "MR")
+	return r.engine.EvaluateStrategy(symbol, extra[0], "MR", regime)
 }
 
 // GetActiveStrategy 当前生效的策略名（前端/日志用）

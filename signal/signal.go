@@ -1128,7 +1128,7 @@ func (e *Engine) getPeakDev5mLow(symbol string) float64 {
 // EvaluateStrategy 统一入口：mode 决定入场触发逻辑，出场(SL/TP/回撤/移动止损)由调用方(main.go runSymbol)统一处理。
 // 复用引擎已有指标函数，保证与线上完全对齐。
 // mode: "MR"(默认) / "RSI_BB" / "MOM" / "TREND" / "SR"
-func (e *Engine) EvaluateStrategy(symbol string, candles []okx.Candle, mode string) *Signal {
+func (e *Engine) EvaluateStrategy(symbol string, candles []okx.Candle, mode string, regime ...string) *Signal {
 	if len(candles) < 30 {
 		return nil
 	}
@@ -1248,12 +1248,31 @@ func (e *Engine) EvaluateStrategy(symbol string, candles []okx.Candle, mode stri
 			}
 		}
 	default: // MR
-		if dev < -e.devAtrMultLong*atrPct && rsi < e.rsiLongBase {
-			dir = "buy"
-			reason = fmt.Sprintf("MR做多(dev=%.2f%%<-%.1f RSI=%.1f)", dev, e.devAtrMultLong*atrPct, rsi)
-		} else if dev > e.devAtrMultShort*atrPct && rsi > RsiShortFloor {
-			dir = "sell"
-			reason = fmt.Sprintf("MR做空(dev=%.2f%%>%.1f RSI=%.1f)", dev, e.devAtrMultShort*atrPct, rsi)
+		// Regime过滤: bear市跳过做多, bull市跳过做空
+		if len(regime) > 0 {
+			if regime[0] == "bear" && dev < -e.devAtrMultLong*atrPct && rsi < e.rsiLongBase {
+				dir = ""
+				reason = ""
+			} else if regime[0] == "bull" && dev > e.devAtrMultShort*atrPct && rsi > RsiShortFloor {
+				dir = ""
+				reason = ""
+			} else {
+				if dev < -e.devAtrMultLong*atrPct && rsi < e.rsiLongBase {
+					dir = "buy"
+					reason = fmt.Sprintf("MR做多(dev=%.2f%%<-%.1f RSI=%.1f)", dev, e.devAtrMultLong*atrPct, rsi)
+				} else if dev > e.devAtrMultShort*atrPct && rsi > RsiShortFloor {
+					dir = "sell"
+					reason = fmt.Sprintf("MR做空(dev=%.2f%%>%.1f RSI=%.1f)", dev, e.devAtrMultShort*atrPct, rsi)
+				}
+			}
+		} else {
+			if dev < -e.devAtrMultLong*atrPct && rsi < e.rsiLongBase {
+				dir = "buy"
+				reason = fmt.Sprintf("MR做多(dev=%.2f%%<-%.1f RSI=%.1f)", dev, e.devAtrMultLong*atrPct, rsi)
+			} else if dev > e.devAtrMultShort*atrPct && rsi > RsiShortFloor {
+				dir = "sell"
+				reason = fmt.Sprintf("MR做空(dev=%.2f%%>%.1f RSI=%.1f)", dev, e.devAtrMultShort*atrPct, rsi)
+			}
 		}
 	}
 
