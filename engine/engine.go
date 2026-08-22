@@ -1887,15 +1887,16 @@ func (e *Engine) SymbolCount() int {
 func (e *Engine) IsDemo() bool { return atomic.LoadInt32(&e.demoMode) == 1 }
 
 func (e *Engine) UpdateSymbols(symbols []string) {
-	// [2026-08-23 Fix] 防止前端全选时灌入过多币种(>40)，只保留当前白名单
-	if len(symbols) > 40 {
-		e.mu.RLock()
-		whitelist := make(map[string]bool, len(e.symbols))
-		for _, s := range e.symbols {
-			whitelist[s] = true
-		}
-		e.mu.RUnlock()
+	// [2026-08-23 Fix] 严格白名单：只保留config.json白名单内的币种
+	// 防止前端切合约/全选时灌入扫描池（旧bug：230币覆盖30币白名单）
+	e.mu.RLock()
+	whitelist := make(map[string]bool, len(e.symbols))
+	for _, s := range e.symbols {
+		whitelist[s] = true
+	}
+	e.mu.RUnlock()
 
+	if len(symbols) > 40 {
 		filtered := make([]string, 0, len(symbols))
 		for _, s := range symbols {
 			if whitelist[s] {
@@ -1903,7 +1904,7 @@ func (e *Engine) UpdateSymbols(symbols []string) {
 			}
 		}
 		if len(filtered) > 0 {
-			e.addLog(fmt.Sprintf("[UpdateSymbols] 前端传入%d币过多，过滤为白名单%d币", len(symbols), len(filtered)))
+			e.addLog(fmt.Sprintf("[UpdateSymbols] 前端传入%d币超量，过滤为白名单%d币", len(symbols), len(filtered)))
 			symbols = filtered
 		}
 	}
