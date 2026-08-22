@@ -162,16 +162,13 @@ func (e *Engine) ClassifyAll() {
 		return
 	}
 
-	// [2026-08-17] regime 数据源从 1H(cache1H) 改回 4H(warmupCache)。
-	// 回测实证(REGIME_TF=1H vs 4H, 157币×60天): 4H regime 使做多PF 1.22→1.27、做空PF 1.23→1.37,
-	// 且做空信号量反而+6%(571→608笔), 1H regime 在实盘硬编码反而用了更差的周期。
-	// warmupCache 由 engine.refreshWarmupCache() 每10分钟刷新4H K线(300根≈62.5天), 数据现成。
-	e._warmupCacheMu.RLock()
-	snapshot := make(map[string][]okx.Candle, len(e.warmupCache))
-	for sym, candles := range e.warmupCache {
+	// [2026-08-23 Fix] regime回归1H对齐回测铁律(REGIME_TF=1H)
+	e._cache1HMu.RLock()
+	snapshot := make(map[string][]okx.Candle, len(e.cache1H))
+	for sym, candles := range e.cache1H {
 		snapshot[sym] = candles
 	}
-	e._warmupCacheMu.RUnlock()
+	e._cache1HMu.RUnlock()
 
 	for sym, candles := range snapshot {
 		if len(candles) < 60 {
