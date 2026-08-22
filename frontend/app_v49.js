@@ -1853,37 +1853,25 @@ const app = createApp({
                 .filter(s => symbols.value.includes(s));
         }
 
-        // 全量纯加密币（OKX instCategory=1，剔除美股代币/大宗商品/指数，共270币）
-        // Walk-forward验证: 筛PF>=1.4无预测力(增益+0.063=噪声但少25%信号), 故用全量
+        // PF≥1.4精选127币（30min持仓+1H regime过滤+全类别, 已修未来函数/杠杆/出场逻辑）
+        // 回测: PF=1.056 胜率52.16% 夏普7.78 回撤1287pt | WF-OOS PF=1.072
+        // 构成: 70纯加密 + 55美股代币 + 2大宗商品
         function getPf14Symbols() {
             const pf14Symbols = [
-                '0G','1INCH','2Z','A','AAVE','ACH','ACT','ACU','ADA','AEON',
-                'AERO','AEVO','AGLD','AI','AIXBT','ALGO','ALLO','ANIME','APE','API3',
-                'APR','APT','AR','ARB','ARKM','ARX','ASTER','AT','ATH','ATOM',
-                'AUCTION','AVAX','AVNT','AXS','AZTEC','BABY','BAND','BARD','BASED','BAT',
-                'BCH','BEAT','BERA','BICO','BIGTIME','BILL','BIO','BLEND','BLUR','BNB',
-                'BOME','BONK','BRETT','BREV','BSB','BTC','CAP','CC','CELO','CFX',
-                'CHIP','CHZ','COAI','COMP','CORE','CRO','CRV','CVX','DASH','DATA',
-                'DOGE','DOOD','DOT','DYDX','EDEN','EDGE','EGLD','EIGEN','ENA','ENJ',
-                'ENS','ENSO','ESP','ETC','ETH','ETHFI','ETHW','F','FARTCOIN','FIL',
-                'FLOKI','FLOW','FOGO','GALA','GAS','GIGGLE','GLM','GMT','GMX','GPS',
-                'GRAM','GRASS','GRT','GRVT','H','HBAR','HMSTR','HOME','HUMA','HYPE',
-                'ICP','ICX','IMX','IRYS','JELLYJELLY','JTO','JUP','KAITO','KAT','KGEN',
-                'KITE','KMNO','KSM','LA','LAB','LAYER','LDO','LIGHT','LINEA','LINK',
-                'LIT','LPT','LQTY','LTC','LUNA','MAGIC','MANA','MASK','ME','MEGA',
-                'MEME','MERL','MET','METIS','MEW','MINA','MMT','MON','MOODENG','MORPHO',
-                'MOVE','MUBARAK','NEAR','NEIRO','NEO','NES','NIGHT','NMR','NOT','O',
-                'OFC','OKB','OL','ONDO','ONE','ONT','OP','OPG','OPN','ORDER',
-                'ORDI','PARTI','PENDLE','PENGU','PEOPLE','PEPE','PI','PIEVERSE','PIPPIN','PLUME',
-                'PNUT','POL','POPCAT','PROS','PROVE','PUMP','PYTH','QTUM','RAVE','RAY',
-                'RE','RECALL','RENDER','RESOLV','RIVER','RLS','ROBO','RSR','RVN','S',
-                'SAHARA','SAND','SAPIEN','SATS','SEI','SENT','SHELL','SHIB','SIGN','SKY',
-                'SLX','SNX','SOL','SOON','SOPH','SPACE','SPK','SPX','SSV','STABLE',
-                'STRK','STX','SUI','SUSHI','SYRUP','TAO','THETA','TIA','TRB','TRIA',
-                'TRUMP','TRUST','TRUTH','TRX','TURBO','UB','UMA','UNI','UP','USDC',
-                'USELESS','VANA','VIRTUAL','VVV','W','WAL','WCT','WET','WIF','WLD',
-                'WLFI','WOO','XLM','XPL','XRP','XTZ','YB','YFI','YGG','ZAMA',
-                'ZBT','ZEC','ZEN','ZETA','ZIL','ZK','ZKP','ZORA','ZRO','ZRX'
+                'ACT','ADA','ADBE','AEHR','AEON','AI','AMD','AMZN','ANTHROPIC','APP',
+                'ASTER','BB','BCH','BICO','BILL','BONK','BRKB','BSB','BX','CAP',
+                'CELO','CFX','CGNX','CIEN','COIN','CORE','COST','CSCO','DASH','DOGE',
+                'EDEN','EGLD','ENSO','ESP','ETC','ETHFI','EWJ','EWT','EWZ','FLNC',
+                'FLOW','FLY','FOGO','FWDI','GAS','GEV','GIGGLE','GMT','GOOGL','GRAM',
+                'GRASS','HBAR','HPE','IBM','IMX','IWM','JNJ','JUP','KAITO','KMNO',
+                'KR200','KSM','LINK','LRCX','MASK','MERL','MOODENG','NG','NOT','OFC',
+                'OKTA','ONDO','ONE','ONT','OPN','ORDER','OSCR','PENGU','PEOPLE','PEPE',
+                'PLUME','POET','POPCAT','PROS','QNT','QTUM','RDDT','RENDER','RIVN','RLS',
+                'ROK','RSR','SAND','SHLD','SHOP','SIMO','SKY','SMCI','SMH','SNDK',
+                'SNOW','SNXX','SOFTBANK','SOXL','SPCX','SSV','STRC','TAO','TER','TMF',
+                'TRB','TRIA','TRUTH','TTWO','UVXY','VIRTUAL','WEN','WET','WIF','WOO',
+                'XBI','XLE','XLM','XPD','XRP','ZIL','ZM'
+
 
 
             ];

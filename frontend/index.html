@@ -1071,7 +1071,7 @@
                                                 <el-button size="small" type="primary" @click="selectAllSymbols" :disabled="autoTrade.symbols.length === symbols.length">全选</el-button>
                                                 <el-button size="small" @click="clearAllSymbols" :disabled="autoTrade.symbols.length === 0">清空</el-button>
                                                 <el-check-tag :checked="autoTrade.selectedCategories.includes('smart')" @change="toggleCategory('smart')" style="cursor: pointer;" :title="smartCoinsMeta.criteria ? smartCoinsMeta.criteria + ' | 数据窗口: ' + smartCoinsMeta.data_window + ' | 生成: ' + smartCoinsMeta.generated_at : '运行 go run ./cmd/coin_picker 生成名单'">🏆 回测稳赚({{ smartCoins.length }})</el-check-tag>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" :title="全量纯加密: OKX instCategory=1(剔除美股代币/大宗商品/指数),共270币。Walk-forward证明筛PF>=1.4无预测力(增益+0.063但少25%信号),故用全量">🪙 全量纯加密(270)</el-check-tag>
+                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" :title="PF≥1.4精选127币: 30min持仓+1H regime过滤+全类别(70纯加密/55美股代币/2大宗). 回测PF=1.056 胜率52.16% 夏普7.78 回撤1287pt, walk-forward OOS PF=1.072">⭐ PF≥1.4精选(127)</el-check-tag>
 
 
                                                 <span style="font-size: 12px; color: var(--text-secondary); line-height: 28px; margin-left: 4px;">已选 {{ autoTrade.symbols.length }} 个 / 共 {{ symbols.length }} 个</span>
