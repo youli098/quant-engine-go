@@ -1,0 +1,97 @@
+=== MR回测【有1H regime过滤(已修未来函数) | 全类别(含美股/大宗) | dev2.5 RSI15/60 持仓30min】 ===
+Cache总币: 418, 纯加密币: 418, 门槛: 5笔
+
+================ 整体指标 (418币合并) ================
+PF        : 1.056
+胜率      : 52.16%
+最大回撤  : 1286.62 百分点 (累计PnL权益曲线峰谷)
+夏普(年化): 7.78
+平均盈利  : +4.53% | 平均亏损: -4.68% | 盈亏比: 0.97
+总笔数    : 17371 (日均869笔, 20天OOS)
+
+PF>=1.4: 127  PF>=1.5: 117  PF>=1.6: 108
+
+================ 逐币明细 (PF降序, 前80) ================
+#    币种                         PF     胜率%     回撤pt      夏普     笔数 标记
+1    BICO-USDT-SWAP         14.503   75.00      6.2   10.29     12 OK|样本少
+2    SHOP-USDT-SWAP          6.066   51.72      6.4   13.80     58 OK
+3    RLS-USDT-SWAP           5.468   70.59     12.7   13.64     34 OK
+4    FLY-USDT-SWAP           5.098   61.11     22.3   16.10     54 OK
+5    GRAM-USDT-SWAP          4.861   68.00      6.3    9.82     25 OK
+6    OPN-USDT-SWAP           4.111   66.67     21.1   10.03     24 OK
+7    ROK-USDT-SWAP           4.104   60.61     28.7   22.15    132 OK
+8    OSCR-USDT-SWAP          3.971   64.49     56.8   19.55    107 OK
+9    CGNX-USDT-SWAP          3.821   52.87     17.6   17.14     87 OK
+10   OKTA-USDT-SWAP          3.815   52.38     41.7   18.57    126 OK
+11   TRIA-USDT-SWAP          3.633   76.47     19.4    8.56     17 OK|样本少
+12   SNDK-USDT-SWAP          3.490   84.21     25.2    7.40     19 OK|样本少
+13   MOODENG-USDT-SWAP       3.407   69.23      6.5   10.90     26 OK
+14   XBI-USDT-SWAP           3.388   59.18      9.9   14.78     98 OK
+15   BRKB-USDT-SWAP          3.376   60.29      6.6   13.64     68 OK
+16   DASH-USDT-SWAP          3.314   60.61      4.1   11.50     33 OK
+17   SOXL-USDT-SWAP          3.307   54.84     60.3    7.09     31 OK
+18   QTUM-USDT-SWAP          3.301   77.42      9.0   10.99     31 OK
+19   RIVN-USDT-SWAP          3.257   48.87     19.9   17.32    133 OK
+20   BB-USDT-SWAP            3.210   66.22     12.3   14.82     74 OK
+21   DOGE-USDT-SWAP          3.139   75.00      3.0    7.57     20 OK
+22   SIMO-USDT-SWAP          2.970   61.84     24.8   13.34     76 OK
+23   PENGU-USDT-SWAP         2.941   70.37     10.2    9.25     27 OK
+24   EDEN-USDT-SWAP          2.921   66.67     40.8    6.79     18 OK|样本少
+25   IWM-USDT-SWAP           2.735   47.12      8.2   14.15    104 OK
+26   CAP-USDT-SWAP           2.731   60.00     66.2    4.57     10 OK|样本少
+27   ADA-USDT-SWAP           2.649   42.86      6.0    5.51     14 OK|样本少
+28   EWJ-USDT-SWAP           2.624   71.15      3.9   10.68     52 OK
+29   AMZN-USDT-SWAP          2.614   61.11      3.2    8.47     54 OK
+30   ADBE-USDT-SWAP          2.567   55.06     18.9    8.59     89 OK
+31   COST-USDT-SWAP          2.558   50.41      5.9   15.10    121 OK
+32   SSV-USDT-SWAP           2.542   64.52      9.4    7.99     31 OK
+33   APP-USDT-SWAP           2.536   58.33     11.7    8.15     48 OK
+34   JUP-USDT-SWAP           2.520   53.49      8.7    9.83     43 OK
+35   RDDT-USDT-SWAP          2.518   57.53     27.6   10.70     73 OK
+36   PEPE-USDT-SWAP          2.493   54.55      6.1    7.00     22 OK
+37   KSM-USDT-SWAP           2.489   71.43     19.0    7.80     28 OK
+38   TRUTH-USDT-SWAP         2.389   62.07     17.2    7.75     29 OK
+39   EWT-USDT-SWAP           2.305   53.61     12.3   11.58     97 OK
+40   GOOGL-USDT-SWAP         2.302   66.67     11.2    5.09     21 OK
+41   OFC-USDT-SWAP           2.270   78.57     51.3    6.70     28 OK
+42   XLM-USDT-SWAP           2.247   55.17      5.0    7.48     29 OK
+43   NOT-USDT-SWAP           2.239   66.67      8.4    6.30     21 OK
+44   ORDER-USDT-SWAP         2.235   63.93     31.2    9.61     61 OK
+45   NG-USDT-SWAP            2.223   59.30     13.3    9.83     86 OK
+46   COIN-USDT-SWAP          2.215   56.00     32.6    5.53     50 OK
+47   SMCI-USDT-SWAP          2.200   59.62     39.8    6.99     52 OK
+48   FLOW-USDT-SWAP          2.193   75.00     15.3    4.96     20 OK
+49   SAND-USDT-SWAP          2.188   54.84     16.9    4.58     31 OK
+50   SKY-USDT-SWAP           2.184   56.10     21.7    6.87     41 OK
+51   EWZ-USDT-SWAP           2.181   46.67     19.7   13.52    150 OK
+52   QNT-USDT-SWAP           2.179   52.63     36.0    5.38     38 OK
+53   GIGGLE-USDT-SWAP        2.169   60.00     35.6    4.15     15 OK|样本少
+54   POET-USDT-SWAP          2.148   60.00     24.8    7.34     45 OK
+55   ETHFI-USDT-SWAP         2.124   57.89     21.1    5.20     19 OK|样本少
+56   CSCO-USDT-SWAP          2.076   55.12     12.5   11.86    127 OK
+57   HPE-USDT-SWAP           2.050   54.67     35.5    8.30     75 OK
+58   AMD-USDT-SWAP           2.047   70.00     10.1    5.04     30 OK
+59   BONK-USDT-SWAP          2.047   52.78     28.1    6.34     36 OK
+60   VIRTUAL-USDT-SWAP       2.030   48.39     12.4    5.87     31 OK
+61   SNXX-USDT-SWAP          2.025   75.00     73.6    4.15     16 OK|样本少
+62   BCH-USDT-SWAP           2.005   58.33     26.9    4.97     24 OK
+63   ENSO-USDT-SWAP          1.997   56.67     33.4    5.88     30 OK
+64   BX-USDT-SWAP            1.995   55.14     14.9   10.40    107 OK
+65   CFX-USDT-SWAP           1.985   64.52     15.1    5.81     31 OK
+66   XLE-USDT-SWAP           1.977   48.21     13.2   11.02    112 OK
+67   AI-USDT-SWAP            1.972   76.19     47.6    4.63     21 OK
+68   PROS-USDT-SWAP          1.951   55.17     12.2    6.36     29 OK
+69   FLNC-USDT-SWAP          1.945   52.70     44.0    5.77     74 OK
+70   XRP-USDT-SWAP           1.944   70.97     12.5    5.91     31 OK
+71   ASTER-USDT-SWAP         1.942   57.78     11.0    6.08     45 OK
+72   ANTHROPIC-USDT-SWAP     1.930   70.59     11.9    4.40     17 OK|样本少
+73   KAITO-USDT-SWAP         1.915   61.90     49.1    4.87     21 OK
+74   ONE-USDT-SWAP           1.914   59.09     42.6    4.53     22 OK
+75   TRB-USDT-SWAP           1.898   52.17     21.9    4.17     46 OK
+76   CORE-USDT-SWAP          1.894   61.54     35.0    3.69     13 OK|样本少
+77   BILL-USDT-SWAP          1.892   55.00     17.7    4.88     20 OK
+78   TAO-USDT-SWAP           1.886   62.50     11.4    5.46     32 OK
+79   BSB-USDT-SWAP           1.879   62.96     26.8    4.63     27 OK
+80   ONDO-USDT-SWAP          1.869   60.00     14.3    5.72     30 OK
+
+PF>=1.4 saved to scripts/pf14_fullexit.json (127 coins)

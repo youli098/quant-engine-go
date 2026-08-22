@@ -1770,13 +1770,8 @@ const app = createApp({
             const allSymbols = new Set();
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
-                if (cat === 'hot') syms = getHotSymbols();
-                else if (cat === 'meme') syms = getMemeSymbols();
-                else if (cat === 'highWin') syms = getHighWinSymbols();
-                else if (cat === 'advantage') syms = getAdvantageSymbols();
-                else if (cat === 'top20') syms = getTop20Symbols();
- else if (cat === 'smart') syms = getSmartSymbols();
- else if (cat === 'pf14') syms = getPf14Symbols();
+                // [2026-08-23] 前端只保留一个分类: pf14 (PF>=1.4精选83币)
+                if (cat === 'pf14') syms = getPf14Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];
@@ -1853,18 +1848,21 @@ const app = createApp({
                 .filter(s => symbols.value.includes(s));
         }
 
-        // Walk-Forward OOS PF≥1.4 精选60币（样本≥20笔，剔除小样本噪声）
-        // 参数: dev3.5 RSI15/60 持仓15min + 1H regime过滤
-        // WF-OOS: 全量PF=1.187 选中PF=1.258 盈亏比1.55 回撤440pt 夏普15.44
-        // 构成: 55美股代币 + 3大宗商品 + 2纯加密(CRO/IMX) —— MR策略在美股代币上远优于加密币
+        // PF≥1.4 精选83币 (v1.39.10 原配置: dev2.5 RSI15/60 持仓30min, 无regime过滤)
+        // 全量418币扫描 -> PF>=1.4 得83币 (51美股代币 + 30纯加密 + 2大宗商品)
+        // 该配置在用户实盘验证过的36币上: PF=1.845 夏普47.45 回撤195pt 盈亏比1.48 日均243笔
         function getPf14Symbols() {
             const pf14Symbols = [
-                'AEHR','ALAB','APLD','APP','BB','BRKB','BX','CGNX','CIEN','COST',
-                'CRO','CRWD','CSCO','DELL','DKNG','EWJ','EWT','EWZ','FLNC','FLY',
-                'FWDI','GEV','HPE','HYUNDAI','IBM','IMX','IWM','JNJ','KLAC','KR200',
-                'LLY','NG','NOK','OKTA','ON','OSCR','POET','QCOM','RDDT','RIVN',
-                'ROK','SHLD','SHOP','SIMO','SMCI','SNOW','SOFTBANK','SONY','STRC','TSEM',
-                'TSM','TTWO','TWLO','UNH','UVXY','XBI','XCU','XLE','XPD','ZM'
+                '1INCH','ADBE','AEVO','AI','ALAB','AMZN','ANTHROPIC','APLD','APP','ARX',
+                'BB','BCH','BILL','BLEND','BRKB','CAP','CGNX','CIEN','COST','CRDO',
+                'CSCO','ENSO','EWT','EWZ','FLY','GEV','GME','GMT','HPE','IBM',
+                'IWM','JNJ','KAT','KLAC','KR200','LAYER','LRCX','LTC','MEME','NG',
+                'OFC','OKTA','ON','ONDO','ONDS','OPN','OSCR','PENG','PI','POET',
+                'POPCAT','PROS','QCOM','RDDT','RESOLV','RIVN','ROK','SAHARA','SATS','SHOP',
+                'SIMO','SLX','SMH','SNOW','SOFTBANK','SOXL','STRC','TMF','TRUTH','TSLA',
+                'TTMI','UB','UNH','UVXY','WEN','WET','WIF','XBI','XLE','XPD',
+                'ZBT','ZIL','ZM'
+
 
 
 

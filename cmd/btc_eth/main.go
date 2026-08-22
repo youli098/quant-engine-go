@@ -102,10 +102,10 @@ func main() {
 		rsiL, rsiS, hold int
 		btcTrPF, btcPF   float64
 		btcWR            float64
-		btcN             int
+		btcTrN, btcN     int
 		ethTrPF, ethPF   float64
 		ethWR            float64
-		ethN             int
+		ethTrN, ethN     int
 		minPF            float64 // 两币较低的那个(木桶效应)
 	}
 	var results []Res
@@ -130,8 +130,8 @@ func main() {
 					}
 					results = append(results, Res{
 						sp.name, dev, rr[0], rr[1], hd,
-						pfOf(btcTr), bPF, bWR, len(btcVa),
-						pfOf(ethTr), ePF, eWR, len(ethVa),
+						pfOf(btcTr), bPF, bWR, len(btcTr), len(btcVa),
+						pfOf(ethTr), ePF, eWR, len(ethTr), len(ethVa),
 						minPF,
 					})
 					done++
@@ -144,8 +144,10 @@ func main() {
 
 	sort.Slice(results, func(i, j int) bool { return results[i].minPF > results[j].minPF })
 
-	fmt.Printf("%-8s %-5s %-9s %-5s | %8s %8s %6s %5s | %8s %8s %6s %5s | %8s\n",
-		"策略", "dev", "RSI", "持仓", "BTC训练", "BTC_OOS", "胜率", "笔数", "ETH训练", "ETH_OOS", "胜率", "笔数", "较低PF")
+	fmt.Printf("%-8s %-5s %-9s %-5s | %7s %5s %7s %5s | %7s %5s %7s %5s | %7s\n",
+		"策略", "dev", "RSI", "持仓",
+		"BTC训PF", "训笔", "BTC_OOS", "验笔",
+		"ETH训PF", "训笔", "ETH_OOS", "验笔", "较低PF")
 	fmt.Println(strings.Repeat("-", 125))
 	shown := 0
 	for _, r := range results {
@@ -153,28 +155,29 @@ func main() {
 			break
 		}
 		mark := ""
-		if r.minPF >= 1.5 {
-			mark = " ★达标"
+		solid := r.btcTrPF >= 1.2 && r.ethTrPF >= 1.2 &&
+			r.btcTrN >= 40 && r.ethTrN >= 40 && r.btcN >= 40 && r.ethN >= 40
+		if r.minPF >= 1.5 && solid {
+			mark = " ★★真达标(训练也>=1.2 且样本足)"
+		} else if r.minPF >= 1.5 {
+			mark = " ★OOS达标(但训练弱/样本少)"
 		} else if r.minPF >= 1.3 {
 			mark = " ~接近"
 		}
-		fmt.Printf("%-8s %-5.1f %-9s %-5d | %8.3f %8.3f %5.1f%% %5d | %8.3f %8.3f %5.1f%% %5d | %8.3f%s\n",
+		fmt.Printf("%-8s %-5.1f %-9s %-5d | %7.3f %5d %7.3f %5d | %7.3f %5d %7.3f %5d | %7.3f%s\n",
 			r.strat, r.dev, fmt.Sprintf("%d/%d", r.rsiL, r.rsiS), r.hold,
-			r.btcTrPF, r.btcPF, r.btcWR, r.btcN,
-			r.ethTrPF, r.ethPF, r.ethWR, r.ethN, r.minPF, mark)
+			r.btcTrPF, r.btcTrN, r.btcPF, r.btcN,
+			r.ethTrPF, r.ethTrN, r.ethPF, r.ethN, r.minPF, mark)
 		shown++
 	}
 
 	best := results[0]
-	fmt.Printf("
-=== 最优(按两币较低PF) ===
-")
-	fmt.Printf("%s dev=%.1f RSI=%d/%d 持仓%dmin
-", best.strat, best.dev, best.rsiL, best.rsiS, best.hold)
-	fmt.Printf("  BTC: 训练PF=%.3f OOS_PF=%.3f 胜率%.1f%% %d笔(日均%.1f)
-", best.btcTrPF, best.btcPF, best.btcWR, best.btcN, float64(best.btcN)/20)
-	fmt.Printf("  ETH: 训练PF=%.3f OOS_PF=%.3f 胜率%.1f%% %d笔(日均%.1f)
-", best.ethTrPF, best.ethPF, best.ethWR, best.ethN, float64(best.ethN)/20)
+	fmt.Printf("\n=== 最优(按两币较低PF) ===\n")
+	fmt.Printf("%s dev=%.1f RSI=%d/%d 持仓%dmin\n", best.strat, best.dev, best.rsiL, best.rsiS, best.hold)
+	fmt.Printf("  BTC: 训练PF=%.3f OOS_PF=%.3f 胜率%.1f%% %d笔(日均%.1f)\n",
+		best.btcTrPF, best.btcPF, best.btcWR, best.btcN, float64(best.btcN)/20)
+	fmt.Printf("  ETH: 训练PF=%.3f OOS_PF=%.3f 胜率%.1f%% %d笔(日均%.1f)\n",
+		best.ethTrPF, best.ethPF, best.ethWR, best.ethN, float64(best.ethN)/20)
 
 	n15, n13 := 0, 0
 	for _, r := range results {
@@ -185,31 +188,44 @@ func main() {
 			n13++
 		}
 	}
-	fmt.Printf("
-两币都>=1.5 的参数组: %d / %d
-", n15, len(results))
-	fmt.Printf("两币都>=1.3 的参数组: %d / %d
-", n13, len(results))
+	nSolid := 0
+	for _, r := range results {
+		if r.minPF >= 1.5 && r.btcTrPF >= 1.2 && r.ethTrPF >= 1.2 &&
+			r.btcTrN >= 40 && r.ethTrN >= 40 && r.btcN >= 40 && r.ethN >= 40 {
+			nSolid++
+		}
+	}
+	fmt.Printf("\n两币都>=1.5 的参数组: %d / %d\n", n15, len(results))
+	fmt.Printf("其中训练PF也>=1.2 且四项笔数都>=40 的: %d 组 <- 真正可信的\n", nSolid)
+	fmt.Printf("两币都>=1.3 的参数组: %d / %d\n", n13, len(results))
 
-	// 每策略最优
-	fmt.Printf("\n=== 各策略最优 ===\n")
+	fmt.Printf("\n=== 各策略最优(按较低PF) ===\n")
 	seen := map[string]bool{}
 	for _, r := range results {
 		if !seen[r.strat] {
 			seen[r.strat] = true
-			fmt.Printf("%-8s OOS PF=%.3f (dev%.1f RSI%d/%d %dmin) 胜率%.1f%% 盈亏比%.2f 日均%.0f笔\n",
-				r.strat, r.vaPF, r.dev, r.rsiL, r.rsiS, r.hold, r.vaWR, safeDiv(r.vaAW, r.vaAL), float64(r.vaN)/20.0)
+			fmt.Printf("%-8s 较低PF=%.3f | BTC %.3f(%d笔) ETH %.3f(%d笔) | dev%.1f RSI%d/%d %dmin\n",
+				r.strat, r.minPF, r.btcPF, r.btcN, r.ethPF, r.ethN, r.dev, r.rsiL, r.rsiS, r.hold)
 		}
 	}
-	nPass := 0
-	for _, r := range results {
-		if r.vaPF > 1.0 {
-			nPass++
+
+	if n15 == 0 {
+		fmt.Printf("\n结论: 无参数组能让BTC和ETH同时>=1.5\n")
+		fmt.Printf("单币最高: BTC ")
+		bb := results[0]
+		for _, r := range results {
+			if r.btcPF > bb.btcPF {
+				bb = r
+			}
 		}
-	}
-	fmt.Printf("OOS PF>1 的参数组: %d / %d\n", nPass, len(results))
-	if nPass == 0 {
-		fmt.Printf("\n结论: 全参数区域OOS PF<=1, MR框架在此数据段无解, 需换策略方向\n")
+		fmt.Printf("%.3f (%s dev%.1f %dmin, %d笔)", bb.btcPF, bb.strat, bb.dev, bb.hold, bb.btcN)
+		ee := results[0]
+		for _, r := range results {
+			if r.ethPF > ee.ethPF {
+				ee = r
+			}
+		}
+		fmt.Printf(" | ETH %.3f (%s dev%.1f %dmin, %d笔)\n", ee.ethPF, ee.strat, ee.dev, ee.hold, ee.ethN)
 	}
 }
 
