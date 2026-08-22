@@ -1888,7 +1888,8 @@ func (e *Engine) IsDemo() bool { return atomic.LoadInt32(&e.demoMode) == 1 }
 
 func (e *Engine) UpdateSymbols(symbols []string) {
 	// [2026-08-23 Fix] 严格白名单：只保留config.json白名单内的币种
-	// 防止前端切合约/全选时灌入扫描池（旧bug：230币覆盖30币白名单）
+	// 旧bug: 前端切合约/全选时灌入230币覆盖30币白名单
+	// 新逻辑: 无论传多少币，只允许白名单内的币种进入扫描池
 	e.mu.RLock()
 	whitelist := make(map[string]bool, len(e.symbols))
 	for _, s := range e.symbols {
@@ -1896,18 +1897,20 @@ func (e *Engine) UpdateSymbols(symbols []string) {
 	}
 	e.mu.RUnlock()
 
-	if len(symbols) > 40 {
-		filtered := make([]string, 0, len(symbols))
-		for _, s := range symbols {
-			if whitelist[s] {
-				filtered = append(filtered, s)
-			}
-		}
-		if len(filtered) > 0 {
-			e.addLog(fmt.Sprintf("[UpdateSymbols] 前端传入%d币超量，过滤为白名单%d币", len(symbols), len(filtered)))
-			symbols = filtered
+	filtered := make([]string, 0, len(symbols))
+	for _, s := range symbols {
+		if whitelist[s] {
+			filtered = append(filtered, s)
 		}
 	}
+	if len(filtered) != len(symbols) {
+		e.addLog(fmt.Sprintf("[UpdateSymbols] 过滤非白名单币种: %d→%d币", len(symbols), len(filtered)))
+	}
+	if len(filtered) == 0 {
+		e.addLog("[UpdateSymbols] 前端传入币种全非白名单，保留原白名单")
+		return
+	}
+	symbols = filtered
 	// 同 Start()：按当前模式过滤掉本市场没上线的合约，否则前端一更新
 	// 币种就会把 400+ 实盘合约灌进模拟盘扫描池，重新刷 51001。
 	if tradable, err := e.client.GetTradableSymbols("SWAP"); err == nil && len(tradable) > 0 {
