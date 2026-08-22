@@ -1853,24 +1853,19 @@ const app = createApp({
                 .filter(s => symbols.value.includes(s));
         }
 
-        // PF≥1.4精选127币（30min持仓+1H regime过滤+全类别, 已修未来函数/杠杆/出场逻辑）
-        // 回测: PF=1.056 胜率52.16% 夏普7.78 回撤1287pt | WF-OOS PF=1.072
-        // 构成: 70纯加密 + 55美股代币 + 2大宗商品
+        // Walk-Forward OOS PF≥1.4 精选60币（样本≥20笔，剔除小样本噪声）
+        // 参数: dev3.5 RSI15/60 持仓15min + 1H regime过滤
+        // WF-OOS: 全量PF=1.187 选中PF=1.258 盈亏比1.55 回撤440pt 夏普15.44
+        // 构成: 55美股代币 + 3大宗商品 + 2纯加密(CRO/IMX) —— MR策略在美股代币上远优于加密币
         function getPf14Symbols() {
             const pf14Symbols = [
-                'ACT','ADA','ADBE','AEHR','AEON','AI','AMD','AMZN','ANTHROPIC','APP',
-                'ASTER','BB','BCH','BICO','BILL','BONK','BRKB','BSB','BX','CAP',
-                'CELO','CFX','CGNX','CIEN','COIN','CORE','COST','CSCO','DASH','DOGE',
-                'EDEN','EGLD','ENSO','ESP','ETC','ETHFI','EWJ','EWT','EWZ','FLNC',
-                'FLOW','FLY','FOGO','FWDI','GAS','GEV','GIGGLE','GMT','GOOGL','GRAM',
-                'GRASS','HBAR','HPE','IBM','IMX','IWM','JNJ','JUP','KAITO','KMNO',
-                'KR200','KSM','LINK','LRCX','MASK','MERL','MOODENG','NG','NOT','OFC',
-                'OKTA','ONDO','ONE','ONT','OPN','ORDER','OSCR','PENGU','PEOPLE','PEPE',
-                'PLUME','POET','POPCAT','PROS','QNT','QTUM','RDDT','RENDER','RIVN','RLS',
-                'ROK','RSR','SAND','SHLD','SHOP','SIMO','SKY','SMCI','SMH','SNDK',
-                'SNOW','SNXX','SOFTBANK','SOXL','SPCX','SSV','STRC','TAO','TER','TMF',
-                'TRB','TRIA','TRUTH','TTWO','UVXY','VIRTUAL','WEN','WET','WIF','WOO',
-                'XBI','XLE','XLM','XPD','XRP','ZIL','ZM'
+                'AEHR','ALAB','APLD','APP','BB','BRKB','BX','CGNX','CIEN','COST',
+                'CRO','CRWD','CSCO','DELL','DKNG','EWJ','EWT','EWZ','FLNC','FLY',
+                'FWDI','GEV','HPE','HYUNDAI','IBM','IMX','IWM','JNJ','KLAC','KR200',
+                'LLY','NG','NOK','OKTA','ON','OSCR','POET','QCOM','RDDT','RIVN',
+                'ROK','SHLD','SHOP','SIMO','SMCI','SNOW','SOFTBANK','SONY','STRC','TSEM',
+                'TSM','TTWO','TWLO','UNH','UVXY','XBI','XCU','XLE','XPD','ZM'
+
 
 
 

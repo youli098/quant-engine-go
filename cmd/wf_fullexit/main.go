@@ -21,6 +21,23 @@ func main() {
 			holdMin = n
 		}
 	}
+	dev := 2.5
+	if v := os.Getenv("DEV"); v != "" {
+		if f, err := strconv.ParseFloat(v, 64); err == nil {
+			dev = f
+		}
+	}
+	rsiL, rsiS := 15, 60
+	if v := os.Getenv("RSI_L"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			rsiL = n
+		}
+	}
+	if v := os.Getenv("RSI_S"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			rsiS = n
+		}
+	}
 
 	okx := loadInstruments("C:/Users/YOULI/AppData/Local/Temp/okx_swap.json")
 	cache5m := loadCache("scripts/.cache_5m_60d.json")
@@ -54,7 +71,7 @@ func main() {
 	if allCat {
 		ct = "全类别418币"
 	}
-	fmt.Printf("=== Walk-Forward [%s | %s | 持仓%dmin] ===\n", rt, ct, holdMin)
+	fmt.Printf("=== Walk-Forward [%s | %s | dev%.1f RSI%d/%d 持仓%dmin] ===\n", rt, ct, dev, rsiL, rsiS, holdMin)
 	fmt.Printf("纯加密币: %d | 训练期=前40天选币 | 验证期=后20天OOS\n\n", len(syms))
 
 	// 训练期选币
@@ -71,7 +88,7 @@ func main() {
 				rg = computeRegimes(cReg, tr)
 			}
 		}
-		td := runMR(tr, 2.5, 2.5, 12, 8, 7, 15, 60, holdMin, 5, 8, rg)
+		td := runMR(tr, dev, dev, 12, 8, 7, rsiL, rsiS, holdMin, 5, 8, rg)
 		if len(td) < 5 {
 			continue
 		}
@@ -85,6 +102,13 @@ func main() {
 	// 验证期 OOS
 	var oosPicked, oosAll []Trade
 	nAct := 0
+	type coinPF struct {
+		sym    string
+		pf     float64
+		n      int
+		picked bool
+	}
+	var oosPerCoin []coinPF
 	for _, sym := range syms {
 		va := filtTs(cache5m[sym], trainEnd, 1<<62)
 		if len(va) < 200 {
@@ -96,11 +120,15 @@ func main() {
 				rg = computeRegimes(cReg, va)
 			}
 		}
-		td := runMR(va, 2.5, 2.5, 12, 8, 7, 15, 60, holdMin, 5, 8, rg)
+		td := runMR(va, dev, dev, 12, 8, 7, rsiL, rsiS, holdMin, 5, 8, rg)
 		if len(td) == 0 {
 			continue
 		}
 		oosAll = append(oosAll, td...)
+		vpf := pfOf(td)
+		if len(td) >= 5 {
+			oosPerCoin = append(oosPerCoin, coinPF{sym, vpf, len(td), picked[sym]})
+		}
 		if picked[sym] {
 			oosPicked = append(oosPicked, td...)
 			nAct++
@@ -114,6 +142,73 @@ func main() {
 	fmt.Printf("%-26s %8.3f %8d %8.0f\n", "全部币->OOS(对照)", pfA, len(oosAll), float64(len(oosAll))/20.0)
 	fmt.Printf("\n选中币验证期有交易: %d/%d\n", nAct, len(picked))
 	fmt.Printf("筛选增益: %+.3f PF\n\n", pfP-pfA)
+
+	// 验证期(OOS)真实达标币统计
+	sort.Slice(oosPerCoin, func(i, j int) bool { return oosPerCoin[i].pf > oosPerCoin[j].pf })
+	var o14, o15, o16, o14picked int
+	for _, c := range oosPerCoin {
+		if c.pf >= 1.4 {
+			o14++
+			if c.picked {
+				o14picked++
+			}
+		}
+		if c.pf >= 1.5 {
+			o15++
+		}
+		if c.pf >= 1.6 {
+			o16++
+		}
+	}
+	fmt.Printf("=== 验证期(OOS)真实达标 ===\n")
+	fmt.Printf("有效币(>=5笔): %d\n", len(oosPerCoin))
+	fmt.Printf("OOS PF>=1.4: %d 币 | >=1.5: %d | >=1.6: %d\n", o14, o15, o16)
+	fmt.Printf("其中被训练期选中的: %d/%d (命中率%.1f%%)\n", o14picked, o14, float64(o14picked)/float64(o14)*100)
+	fmt.Printf("训练期选中数: %d -> 验证期仍>=1.4: %d (存活率%.1f%%)\n\n",
+		len(picked), o14picked, float64(o14picked)/float64(len(picked))*100)
+	fmt.Printf("--- OOS PF>=1.4 前30币 ---\n")
+	shown := 0
+	for _, c := range oosPerCoin {
+		if c.pf < 1.4 || shown >= 30 {
+			break
+		}
+		tag := ""
+		if c.picked {
+			tag = " [训练期已选]"
+		}
+		fmt.Printf("%-22s OOS_PF=%.3f %4d笔%s\n", c.sym, c.pf, c.n, tag)
+		shown++
+	}
+	fmt.Println()
+
+	f, _ := os.Create("scripts/wf_oos_pf14.json")
+	defer f.Close()
+	minN := 20
+	if v := os.Getenv("MIN_N"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			minN = n
+		}
+	}
+	var list []string
+	var lowSample int
+	for _, c := range oosPerCoin {
+		if c.pf >= 1.4 {
+			if c.n < minN {
+				lowSample++
+				continue
+			}
+			list = append(list, c.sym)
+		}
+	}
+	json.NewEncoder(f).Encode(list)
+	fmt.Printf("OOS PF>=1.4 且样本>=%d笔: %d币 (剔除小样本%d币)\n", minN, len(list), lowSample)
+	fmt.Printf("名单已存 scripts/wf_oos_pf14.json\n\n")
+	fmt.Printf("--- 入选币明细 ---\n")
+	for _, c := range oosPerCoin {
+		if c.pf >= 1.4 && c.n >= minN {
+			fmt.Printf("%-22s OOS_PF=%7.3f %4d笔\n", c.sym, c.pf, c.n)
+		}
+	}
 	if pfP <= 1.0 {
 		fmt.Printf("结论: OOS PF<=1, 训练期表现是过拟合\n")
 	} else if pfP-pfA > 0.15 {

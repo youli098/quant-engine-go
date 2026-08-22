@@ -1,0 +1,55 @@
+=== Walk-Forward [有1H regime过滤 | 全类别418币 | 持仓30min] ===
+纯加密币: 418 | 训练期=前40天选币 | 验证期=后20天OOS
+
+[训练期] 有效币 412, 选中 PF>=1.4: 156 币
+
+================ OOS 结果 ================
+组别                               PF       笔数       日均
+训练选中币->OOS                    1.122     7038      352
+全部币->OOS(对照)                  1.056    17371      869
+
+选中币验证期有交易: 156/156
+筛选增益: +0.067 PF
+
+=== 验证期(OOS)真实达标 ===
+有效币(>=5笔): 418
+OOS PF>=1.4: 127 币 | >=1.5: 117 | >=1.6: 108
+其中被训练期选中的: 55/127 (命中率43.3%)
+训练期选中数: 156 -> 验证期仍>=1.4: 55 (存活率35.3%)
+
+--- OOS PF>=1.4 前30币 ---
+BICO-USDT-SWAP         OOS_PF=14.503   12笔 [训练期已选]
+SHOP-USDT-SWAP         OOS_PF=6.066   58笔
+RLS-USDT-SWAP          OOS_PF=5.468   34笔 [训练期已选]
+FLY-USDT-SWAP          OOS_PF=5.098   54笔 [训练期已选]
+GRAM-USDT-SWAP         OOS_PF=4.861   25笔 [训练期已选]
+OPN-USDT-SWAP          OOS_PF=4.111   24笔
+ROK-USDT-SWAP          OOS_PF=4.104  132笔 [训练期已选]
+OSCR-USDT-SWAP         OOS_PF=3.971  107笔 [训练期已选]
+CGNX-USDT-SWAP         OOS_PF=3.821   87笔 [训练期已选]
+OKTA-USDT-SWAP         OOS_PF=3.815  126笔 [训练期已选]
+TRIA-USDT-SWAP         OOS_PF=3.633   17笔
+SNDK-USDT-SWAP         OOS_PF=3.490   19笔
+MOODENG-USDT-SWAP      OOS_PF=3.407   26笔 [训练期已选]
+XBI-USDT-SWAP          OOS_PF=3.388   98笔
+BRKB-USDT-SWAP         OOS_PF=3.376   68笔
+DASH-USDT-SWAP         OOS_PF=3.314   33笔
+SOXL-USDT-SWAP         OOS_PF=3.307   31笔
+QTUM-USDT-SWAP         OOS_PF=3.301   31笔
+RIVN-USDT-SWAP         OOS_PF=3.257  133笔
+BB-USDT-SWAP           OOS_PF=3.210   74笔
+DOGE-USDT-SWAP         OOS_PF=3.139   20笔 [训练期已选]
+SIMO-USDT-SWAP         OOS_PF=2.970   76笔 [训练期已选]
+PENGU-USDT-SWAP        OOS_PF=2.941   27笔
+EDEN-USDT-SWAP         OOS_PF=2.921   18笔
+IWM-USDT-SWAP          OOS_PF=2.735  104笔 [训练期已选]
+CAP-USDT-SWAP          OOS_PF=2.731   10笔
+ADA-USDT-SWAP          OOS_PF=2.649   14笔 [训练期已选]
+EWJ-USDT-SWAP          OOS_PF=2.624   52笔
+AMZN-USDT-SWAP         OOS_PF=2.614   54笔
+ADBE-USDT-SWAP         OOS_PF=2.567   89笔
+
+OOS PF>=1.4 名单已存 scripts/wf_oos_pf14.json (127币)
+
+结论: 筛选增益微弱(<0.15), 基本等于噪声
+EXIT=0
