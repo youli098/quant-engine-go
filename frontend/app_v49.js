@@ -1853,28 +1853,38 @@ const app = createApp({
                 .filter(s => symbols.value.includes(s));
         }
 
-        // PF≥1.4 纯加密币（60天5m回测+1H regime过滤，对齐实盘参数dev2.5/RSI15·60，剔除美股代币，共190币）
+        // 全量纯加密币（OKX instCategory=1，剔除美股代币/大宗商品/指数，共270币）
+        // Walk-forward验证: 筛PF>=1.4无预测力(增益+0.063=噪声但少25%信号), 故用全量
         function getPf14Symbols() {
             const pf14Symbols = [
-                '1INCH','2Z','A','AAVE','ADA','AERO','AI','AIXBT','ALGO','ALLO',
-                'APE','APR','APT','ARB','ARKM','ARX','ASTER','AT','ATH','ATOM',
-                'AUCTION','AVAX','AXS','AZTEC','BABY','BAND','BARD','BERA','BICO','BIGTIME',
-                'BILL','BIO','BLEND','BLUR','BOME','BONK','BRETT','BREV','BSB','CC',
-                'CELO','CFX','CHIP','COAI','COMP','CORE','CRV','CVX','DASH','DATA',
-                'DOGE','DOOD','DOT','DYDX','EDEN','EDGE','EGLD','EIGEN','ENS','ENSO',
-                'ESP','ETC','ETH','ETHFI','ETHW','F','FLOKI','FLOW','FOGO','GAS',
-                'GIGGLE','GLM','GMT','GRAM','GRASS','GRT','H','HBAR','HMSTR','HUMA',
-                'ICP','ICX','IMX','JELLYJELLY','JTO','JUP','KAITO','KGEN','KITE','KMNO',
-                'LAB','LAYER','LIGHT','LINEA','LINK','LPT','LQTY','LTC','LUNA','MAGIC',
-                'MASK','MEGA','MEME','MERL','MET','METIS','MEW','MINA','MON','MOODENG',
-                'MOVE','NEIRO','NES','NMR','OFC','OL','ONDO','ONE','ONT','OPN',
-                'ORDER','PENGU','PEOPLE','PEPE','PI','PIEVERSE','PIPPIN','PLUME','POPCAT','PROS',
-                'QTUM','RAY','RE','RECALL','RENDER','RESOLV','RLS','ROBO','RSR','SAND',
-                'SAPIEN','SATS','SEI','SHELL','SHIB','SIGN','SKY','SNX','SOL','SOON',
-                'SOPH','SPK','SPX','SSV','STX','SUI','SYRUP','TAO','THETA','TRUMP',
-                'TRUST','TRUTH','TRX','TURBO','UB','UMA','UNI','UP','USDC','USELESS',
-                'VANA','VIRTUAL','VVV','W','WCT','WET','WIF','WLD','WLFI','WOO',
-                'XLM','XRP','XTZ','YFI','YGG','ZBT','ZEN','ZIL','ZORA','ZRX'
+                '0G','1INCH','2Z','A','AAVE','ACH','ACT','ACU','ADA','AEON',
+                'AERO','AEVO','AGLD','AI','AIXBT','ALGO','ALLO','ANIME','APE','API3',
+                'APR','APT','AR','ARB','ARKM','ARX','ASTER','AT','ATH','ATOM',
+                'AUCTION','AVAX','AVNT','AXS','AZTEC','BABY','BAND','BARD','BASED','BAT',
+                'BCH','BEAT','BERA','BICO','BIGTIME','BILL','BIO','BLEND','BLUR','BNB',
+                'BOME','BONK','BRETT','BREV','BSB','BTC','CAP','CC','CELO','CFX',
+                'CHIP','CHZ','COAI','COMP','CORE','CRO','CRV','CVX','DASH','DATA',
+                'DOGE','DOOD','DOT','DYDX','EDEN','EDGE','EGLD','EIGEN','ENA','ENJ',
+                'ENS','ENSO','ESP','ETC','ETH','ETHFI','ETHW','F','FARTCOIN','FIL',
+                'FLOKI','FLOW','FOGO','GALA','GAS','GIGGLE','GLM','GMT','GMX','GPS',
+                'GRAM','GRASS','GRT','GRVT','H','HBAR','HMSTR','HOME','HUMA','HYPE',
+                'ICP','ICX','IMX','IRYS','JELLYJELLY','JTO','JUP','KAITO','KAT','KGEN',
+                'KITE','KMNO','KSM','LA','LAB','LAYER','LDO','LIGHT','LINEA','LINK',
+                'LIT','LPT','LQTY','LTC','LUNA','MAGIC','MANA','MASK','ME','MEGA',
+                'MEME','MERL','MET','METIS','MEW','MINA','MMT','MON','MOODENG','MORPHO',
+                'MOVE','MUBARAK','NEAR','NEIRO','NEO','NES','NIGHT','NMR','NOT','O',
+                'OFC','OKB','OL','ONDO','ONE','ONT','OP','OPG','OPN','ORDER',
+                'ORDI','PARTI','PENDLE','PENGU','PEOPLE','PEPE','PI','PIEVERSE','PIPPIN','PLUME',
+                'PNUT','POL','POPCAT','PROS','PROVE','PUMP','PYTH','QTUM','RAVE','RAY',
+                'RE','RECALL','RENDER','RESOLV','RIVER','RLS','ROBO','RSR','RVN','S',
+                'SAHARA','SAND','SAPIEN','SATS','SEI','SENT','SHELL','SHIB','SIGN','SKY',
+                'SLX','SNX','SOL','SOON','SOPH','SPACE','SPK','SPX','SSV','STABLE',
+                'STRK','STX','SUI','SUSHI','SYRUP','TAO','THETA','TIA','TRB','TRIA',
+                'TRUMP','TRUST','TRUTH','TRX','TURBO','UB','UMA','UNI','UP','USDC',
+                'USELESS','VANA','VIRTUAL','VVV','W','WAL','WCT','WET','WIF','WLD',
+                'WLFI','WOO','XLM','XPL','XRP','XTZ','YB','YFI','YGG','ZAMA',
+                'ZBT','ZEC','ZEN','ZETA','ZIL','ZK','ZKP','ZORA','ZRO','ZRX'
+
 
             ];
             const sourceList = autoTrade.tradeType === 'contract'
