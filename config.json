@@ -1,0 +1,43 @@
+{
+  "atr_floor_long": 0.35,
+  "atr_floor_short": 0.25,
+  "dev_atr_mult": 2.5,
+  "dev_atr_mult_short": 2.5,
+  "ema_fast": 6,
+  "ema_slow": 12,
+  "margin_per_pos_pct": 0.35,
+  "max_account_leverage": 13,
+  "max_positions": 4,
+  "max_spread_pct": 1.5,
+  "mr_fee": 0.0004,
+  "mr_max_hold_min": 30,
+  "mr_max_hold_min_long": 30,
+  "mr_max_hold_min_short": 30,
+  "okx": {
+    "api_key": "6e30772a-dec8-4767-9294-2e6f9abf3e69",
+    "demo": true,
+    "passphrase": "@Fsrm080204",
+    "secret_key": "AF4F76DB6B2158E0A758491F9E92E7EE"
+  },
+  "okx_real": {
+    "api_key": "f70a77a2-da50-4191-8e55-992c7d511e3a",
+    "demo": false,
+    "passphrase": "@Fsrm080204",
+    "secret_key": "78B583D2619F813A241115FBD052C86A"
+  },
+  "proxy": "http://127.0.0.1:7890",
+  "sl_atr_mult": 8,
+  "sl_atr_mult_long": 12,
+  "sl_floor_pct": 3,
+  "symbols": [
+    "ROK-USDT-SWAP", "CGNX-USDT-SWAP", "LAYER-USDT-SWAP", "APP-USDT-SWAP",
+    "STRC-USDT-SWAP", "SIMO-USDT-SWAP", "AEVO-USDT-SWAP", "WEN-USDT-SWAP",
+    "OSCR-USDT-SWAP", "BB-USDT-SWAP", "TRUTH-USDT-SWAP", "ON-USDT-SWAP",
+    "NG-USDT-SWAP", "ARX-USDT-SWAP", "AI-USDT-SWAP", "GEV-USDT-SWAP",
+    "OL-USDT-SWAP", "ENSO-USDT-SWAP", "TRIA-USDT-SWAP", "WET-USDT-SWAP",
+    "BILL-USDT-SWAP", "CRDO-USDT-SWAP", "BLEND-USDT-SWAP", "ZBT-USDT-SWAP",
+    "SLX-USDT-SWAP", "HBAR-USDT-SWAP", "PROS-USDT-SWAP", "RESOLV-USDT-SWAP",
+    "EWT-USDT-SWAP", "SHLD-USDT-SWAP"
+  ],
+  "tp_atr_mult": 7
+}

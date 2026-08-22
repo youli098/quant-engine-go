@@ -852,8 +852,8 @@ var (
 	LongRsiBear      = 20.0            // bear市做多RSI上限(默认20=不限)
 	DevATRMultShort  = devATRMultShort // 做空入场dev倍数
 	DevATRMultLong   = devATRMult      // 做多入场dev倍数
-	RsiShortFloor    = envFloat("MR_SHORT_RSI_FLOOR", 55.0) // 做空RSI下限(放宽1: 60→55, 日均217笔PF=1.530)
-	RsiLongBase      = envFloat("LONG_RSI_MAX", 20.0) // 做多RSI上限(放宽1: 15→20)
+	RsiShortFloor    = envFloat("MR_SHORT_RSI_FLOOR", 60.0) // 做空RSI下限(严格版)
+	RsiLongBase      = envFloat("LONG_RSI_MAX", 15.0) // 做多RSI上限(严格版)
 	SlAtrMult        = slATRMult       // 做空止损=SlAtrMult×ATR%
 	TpAtrMultShort   = tpATRMult       // 做空止盈=TpAtrMultShort×ATR%
 	ShortTrendBan    = 4.0             // 做空趋势禁令; 回退C方案(2026-08-14): 0→4.0, Go原生证做空PF 1.10→1.24
