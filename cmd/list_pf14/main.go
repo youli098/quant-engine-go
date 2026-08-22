@@ -18,6 +18,9 @@ func main() {
 
 	minTrades := 5 // 门槛已取消(用户要求): 只排除完全无交易的币
 
+	// 只跑 config.json 白名单(190币 PF>=1.4), 对齐实盘扫描池
+	whitelist := loadWhitelist("config.json")
+
 	syms := make([]string, 0)
 	for s := range cache5m {
 		if len(cache5m[s]) < 500 {
@@ -27,12 +30,15 @@ func main() {
 		if cat != "1" { // 只保留纯加密货币
 			continue
 		}
+		if !whitelist[s] { // 只跑白名单内币
+			continue
+		}
 		syms = append(syms, s)
 	}
 	sort.Strings(syms)
 
-	fmt.Printf("=== MR回测 + 1H Regime过滤 + 全量纯加密(对齐实盘参数 dev2.5/RSI15·60) ===\n")
-	fmt.Printf("Cache总币: %d, 纯加密币(>=500bars): %d, 最小信号量门槛: %d笔\n\n", len(cache5m), len(syms), minTrades)
+	fmt.Printf("=== MR回测 + 1H Regime过滤 + 白名单190币(对齐实盘参数 dev2.5/RSI15·60) ===\n")
+	fmt.Printf("Cache总币: %d, 白名单内币(>=500bars): %d, 最小信号量门槛: %d笔\n\n", len(cache5m), len(syms), minTrades)
 
 	var gStart int64 = 1 << 62
 	for _, c := range cache5m {
