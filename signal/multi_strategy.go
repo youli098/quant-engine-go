@@ -22,10 +22,10 @@ func NewStrategyRouter(engine *Engine) *StrategyRouter {
 // 缓存未就绪（启动初期）返回 nil —— 宁可不开仓，也不用单周期的旧逻辑凑一个劣质信号。
 func (r *StrategyRouter) Evaluate(regime, symbol string,
 	currentPrice float64, extra ...[]okx.Candle) *Signal {
-	if len(extra) < 3 || len(extra[0]) == 0 || len(extra[1]) == 0 || len(extra[2]) == 0 {
+	if len(extra) < 1 || len(extra[0]) == 0 {
 		return nil
 	}
-	return r.engine.EvaluateMTF(symbol, extra[0], extra[1], extra[2], currentPrice, regime, true)
+	return r.engine.EvaluateStrategy(symbol, extra[0], "MR")
 }
 
 // GetActiveStrategy 当前生效的策略名（前端/日志用）
