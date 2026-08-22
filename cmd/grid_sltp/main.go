@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +14,15 @@ type Candle struct{ Ts int64; O, H, L, C float64 }
 type Trade struct{ Dir string; Entry float64; PnLPct float64 }
 
 func main() {
+	useRegime := os.Getenv("REGIME") != "0" // 默认开过滤
+	allCat := os.Getenv("ALLCAT") != "0"    // 默认全类别(含美股)
+	holdMin := 30
+	if v := os.Getenv("HOLD"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			holdMin = n
+		}
+	}
+
 	okx := loadInstruments("C:/Users/YOULI/AppData/Local/Temp/okx_swap.json")
 	cache5m := loadCache("scripts/.cache_5m_60d.json")
 
@@ -21,7 +31,7 @@ func main() {
 		if len(cache5m[s]) < 500 {
 			continue
 		}
-		if okx[s] != "1" {
+		if !allCat && okx[s] != "1" {
 			continue
 		}
 		syms = append(syms, s)
@@ -36,7 +46,7 @@ func main() {
 	}
 	trainEnd := gStart + 40*86400000
 	cache1h := loadCache1HFrom5M(cache5m)
-	useRegime := os.Getenv("REGIME") != "0" // 默认开过滤(实测更优)
+
 
 	// 预算 regime(只算一次, 复用到所有参数组)
 	regTrain := make(map[string][]string)
@@ -69,7 +79,7 @@ func main() {
 		rt = "无过滤"
 	}
 	fmt.Printf("=== SL/TP 参数网格 (walk-forward, %s, 已修未来函数) ===\n", rt)
-	fmt.Printf("%d币 | 训练期40天 | 验证期20天OOS | dev2.5 RSI15/60 lev12x\n\n", len(syms))
+	fmt.Printf("%d币 | 训练40天->验证20天OOS | dev2.5 RSI15/60 lev12x 持仓%dmin\n\n", len(syms), holdMin)
 
 	slList := []float64{4, 6, 8, 10, 12}
 	tpList := []float64{5, 7, 9, 11, 13, 15}
@@ -87,11 +97,11 @@ func main() {
 		for _, tp := range tpList {
 			var trAll, vaAll []Trade
 			for sym, tr := range trainData {
-				td := runMR(tr, 2.5, 2.5, sl, sl, tp, 15, 60, 30, 5, 8, regTrain[sym])
+				td := runMR(tr, 2.5, 2.5, sl, sl, tp, 15, 60, holdMin, 5, 8, regTrain[sym])
 				trAll = append(trAll, td...)
 			}
 			for sym, va := range validData {
-				td := runMR(va, 2.5, 2.5, sl, sl, tp, 15, 60, 30, 5, 8, regValid[sym])
+				td := runMR(va, 2.5, 2.5, sl, sl, tp, 15, 60, holdMin, 5, 8, regValid[sym])
 				vaAll = append(vaAll, td...)
 			}
 			wr, dd, sh, aw, al := statsOf(vaAll)
@@ -166,7 +176,8 @@ func runMR(c []Candle, devL, devS, slL, slS, tpM float64, rsiL, rsiS, maxH int, 
 	const gate = 40.0
 	const wPnl, wDd, wWick, wMom, wObi, wTime = 25.0, 25.0, 20.0, 0.0, 15.0, 15.0
 	const ddThLong, ddThShort = 1.0, 3.0
-	const minHoldMin, maxHoldMin = 5.0, 60.0
+	const minHoldMin = 5.0
+	maxHoldMin := float64(maxH)
 	const wickTh = 0.6
 
 	type Pos struct {

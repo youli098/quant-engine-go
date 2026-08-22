@@ -162,7 +162,8 @@ func runMR(c []Candle, devL, devS, slL, slS, tpM float64, rsiL, rsiS, maxH int, 
 	const gate = 40.0
 	const wPnl, wDd, wWick, wMom, wObi, wTime = 25.0, 25.0, 20.0, 0.0, 15.0, 15.0
 	const ddThLong, ddThShort = 1.0, 3.0
-	const minHoldMin, maxHoldMin = 5.0, 60.0
+	const minHoldMin = 5.0
+	maxHoldMin := float64(maxH) // [修复] 同步 bt_fullexit: 之前写死60忽略传入参数
 	const wickTh = 0.6
 
 	type Pos struct {
