@@ -1071,7 +1071,7 @@
                                                 <el-button size="small" type="primary" @click="selectAllSymbols" :disabled="autoTrade.symbols.length === symbols.length">全选</el-button>
                                                 <el-button size="small" @click="clearAllSymbols" :disabled="autoTrade.symbols.length === 0">清空</el-button>
                                                 <el-check-tag :checked="autoTrade.selectedCategories.includes('smart')" @change="toggleCategory('smart')" style="cursor: pointer;" :title="smartCoinsMeta.criteria ? smartCoinsMeta.criteria + ' | 数据窗口: ' + smartCoinsMeta.data_window + ' | 生成: ' + smartCoinsMeta.generated_at : '运行 go run ./cmd/coin_picker 生成名单'">🏆 回测稳赚({{ smartCoins.length }})</el-check-tag>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" :title="PF14标准: 60天5m回测PF>=1.4 纯加密货币(instCategory=1,剔除美股代币),共111币">📊 PF≥1.4币种(111)</el-check-tag>
+                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" :title="PF14标准: 60天5m回测+1H regime过滤,对齐实盘参数(dev2.5/RSI15·60),纯加密货币instCategory=1,共190币">📊 PF≥1.4币种(190)</el-check-tag>
 
 
                                                 <span style="font-size: 12px; color: var(--text-secondary); line-height: 28px; margin-left: 4px;">已选 {{ autoTrade.symbols.length }} 个 / 共 {{ symbols.length }} 个</span>

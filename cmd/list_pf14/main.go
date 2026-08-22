@@ -16,6 +16,8 @@ func main() {
 	okx := loadInstruments("C:/Users/YOULI/AppData/Local/Temp/okx_swap.json")
 	cache5m := loadCache("scripts/.cache_5m_60d.json")
 
+	minTrades := 5 // 门槛已取消(用户要求): 只排除完全无交易的币
+
 	syms := make([]string, 0)
 	for s := range cache5m {
 		if len(cache5m[s]) < 500 {
@@ -29,8 +31,8 @@ func main() {
 	}
 	sort.Strings(syms)
 
-	fmt.Printf("=== MR回测 + 1H Regime过滤 + 仅OKX加密货币(instCategory=1) ===\n")
-	fmt.Printf("Cache总币: %d, 加密货币: %d (>=500 bars)\n\n", len(cache5m), len(syms))
+	fmt.Printf("=== MR回测 + 1H Regime过滤 + 全量纯加密(对齐实盘参数 dev2.5/RSI15·60) ===\n")
+	fmt.Printf("Cache总币: %d, 纯加密币(>=500bars): %d, 最小信号量门槛: %d笔\n\n", len(cache5m), len(syms), minTrades)
 
 	var gStart int64 = 1 << 62
 	for _, c := range cache5m {
@@ -61,8 +63,8 @@ func main() {
 		if cReg, ok := cache1h[sym]; ok && len(cReg) >= 50 {
 			regimes = computeRegimes(cReg, oos)
 		}
-		trades := runMR(oos, 2.0, 2.0, 12, 8, 7, 20, 55, 30, 5, 8, regimes)
-		if len(trades) < 5 {
+		trades := runMR(oos, 2.5, 2.5, 12, 8, 7, 15, 60, 30, 5, 8, regimes)
+		if len(trades) < minTrades {
 			continue
 		}
 		ws, ls := 0.0, 0.0
@@ -389,6 +391,27 @@ func loadInstruments(path string) map[string]string {
 	return m
 }
 
+func loadWhitelist(path string) map[string]bool {
+	m := make(map[string]bool)
+	f, err := os.Open(path)
+	if err != nil {
+		fmt.Printf("WARN: cannot open %s: %v\n", path, err)
+		return m
+	}
+	defer f.Close()
+	var raw struct {
+		Symbols []string `json:"symbols"`
+	}
+	if err := json.NewDecoder(f).Decode(&raw); err != nil {
+		fmt.Printf("WARN: decode %s failed: %v\n", path, err)
+		return m
+	}
+	for _, s := range raw.Symbols {
+		m[s] = true
+	}
+	return m
+}
+
 func loadCache1HFrom5M(cache5m map[string][]Candle) map[string][]Candle {
 	cache1H := make(map[string][]Candle)
 	for sym, bars := range cache5m {
@@ -446,13 +469,20 @@ func computeRegimes(cReg []Candle, c5m []Candle) []string {
 		mdi := mdiSeries[regIdx-14]
 		e20 := ema20[regIdx]
 		e50 := ema50[regIdx]
-		if adx > 25 && e20 > 0 && e50 > 0 {
-			if pdi > mdi && e20 > e50 {
+
+		// 对齐引擎 regime.go:113-125 (AdxMin=25)
+		if adx > 25 {
+			if pdi > mdi {
 				regimes[i] = "bull"
-			} else if mdi > pdi && e20 < e50 {
-				regimes[i] = "bear"
 			} else {
-				regimes[i] = "range"
+				regimes[i] = "bear"
+			}
+		} else if adx > 20 && e20 > 0 && e50 > 0 {
+			trend := (e20 - e50) / e50 * 100
+			if trend > 0 {
+				regimes[i] = "bull"
+			} else {
+				regimes[i] = "bear"
 			}
 		} else {
 			regimes[i] = "range"

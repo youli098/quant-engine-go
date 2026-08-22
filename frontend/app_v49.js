@@ -1853,21 +1853,29 @@ const app = createApp({
                 .filter(s => symbols.value.includes(s));
         }
 
-        // PF≥1.4 纯加密币（60天5m回测PF>=1.4，剔除美股代币，共111币）
+        // PF≥1.4 纯加密币（60天5m回测+1H regime过滤，对齐实盘参数dev2.5/RSI15·60，剔除美股代币，共190币）
         function getPf14Symbols() {
             const pf14Symbols = [
-                'LUNA','LTC','PI','TRUTH','LINK','SHIB','LAYER','AEON','RESOLV','APT',
-                'QTUM','NOT','CORE','PENGU','PROS','RSR','CFX','VANA','CAP','TRB',
-                'BONK','XRP','GIGGLE','AEVO','MEME','OPN','WLFI','OL','BICO','GRAM',
-                'LPT','MEW','XLM','UNI','ALGO','PNUT','MANA','GMT','ZIL','CELO',
-                'ORDER','MAGIC','ASTER','YGG','BILL','LIT','UMA','SUI','KMNO','W',
-                'KGEN','PEOPLE','HYPE','HUMA','NEO','SPX','FLOW','GAS','MASK','RLS',
-                'BCH','USELESS','THETA','GRT','WET','BIO','A','TRX','CHIP','PEPE',
-                'TRIA','VIRTUAL','AI','SAND','AVNT','KSM','RAY','BERA','BIGTIME','SSV',
-                'H','ROBO','OFC','DYDX','1INCH','HBAR','ATH','API3','MERL','AZTEC',
-                'AXS','POL','XPL','ENSO','RENDER','COMP','SPK','WLD','BEAT','BABY',
-                'ARX','DASH','ZEN','TAO','BLEND','LINEA','ADA','SIGN','ZBT','BREV',
-                'IMX'
+                '1INCH','2Z','A','AAVE','ADA','AERO','AI','AIXBT','ALGO','ALLO',
+                'APE','APR','APT','ARB','ARKM','ARX','ASTER','AT','ATH','ATOM',
+                'AUCTION','AVAX','AXS','AZTEC','BABY','BAND','BARD','BERA','BICO','BIGTIME',
+                'BILL','BIO','BLEND','BLUR','BOME','BONK','BRETT','BREV','BSB','CC',
+                'CELO','CFX','CHIP','COAI','COMP','CORE','CRV','CVX','DASH','DATA',
+                'DOGE','DOOD','DOT','DYDX','EDEN','EDGE','EGLD','EIGEN','ENS','ENSO',
+                'ESP','ETC','ETH','ETHFI','ETHW','F','FLOKI','FLOW','FOGO','GAS',
+                'GIGGLE','GLM','GMT','GRAM','GRASS','GRT','H','HBAR','HMSTR','HUMA',
+                'ICP','ICX','IMX','JELLYJELLY','JTO','JUP','KAITO','KGEN','KITE','KMNO',
+                'LAB','LAYER','LIGHT','LINEA','LINK','LPT','LQTY','LTC','LUNA','MAGIC',
+                'MASK','MEGA','MEME','MERL','MET','METIS','MEW','MINA','MON','MOODENG',
+                'MOVE','NEIRO','NES','NMR','OFC','OL','ONDO','ONE','ONT','OPN',
+                'ORDER','PENGU','PEOPLE','PEPE','PI','PIEVERSE','PIPPIN','PLUME','POPCAT','PROS',
+                'QTUM','RAY','RE','RECALL','RENDER','RESOLV','RLS','ROBO','RSR','SAND',
+                'SAPIEN','SATS','SEI','SHELL','SHIB','SIGN','SKY','SNX','SOL','SOON',
+                'SOPH','SPK','SPX','SSV','STX','SUI','SYRUP','TAO','THETA','TRUMP',
+                'TRUST','TRUTH','TRX','TURBO','UB','UMA','UNI','UP','USDC','USELESS',
+                'VANA','VIRTUAL','VVV','W','WCT','WET','WIF','WLD','WLFI','WOO',
+                'XLM','XRP','XTZ','YFI','YGG','ZBT','ZEN','ZIL','ZORA','ZRX'
+
             ];
             const sourceList = autoTrade.tradeType === 'contract'
                 ? pf14Symbols.map(s => s + '-USDT-SWAP')
