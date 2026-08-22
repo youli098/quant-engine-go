@@ -372,8 +372,8 @@ func (e *Engine) Start() error {
 		}
 	}()
 
-	// 异步：4H K线预热 + 分类
-	e.addLog(fmt.Sprintf("[预热] 开始异步拉取%d个币种4H K线...", len(e.symbols)))
+	// 异步：5m K线预热 + 分类
+	e.addLog(fmt.Sprintf("[预热] 开始异步拉取%d个币种5m K线...", len(e.symbols)))
 	go func() {
 		var warmMu sync.Mutex
 		warmed := 0
@@ -395,7 +395,7 @@ func (e *Engine) Start() error {
 				wg.Add(1)
 				go func(s string) {
 					defer wg.Done()
-					candles, err := e.client.GetCandles(s, "4H", 300)
+					candles, err := e.client.GetCandles(s, "5m", 300)
 					if err == nil && len(candles) > 0 {
 						e._warmupCacheMu.Lock()
 						e.warmupCache[s] = candles
