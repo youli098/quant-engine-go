@@ -1775,7 +1775,8 @@ const app = createApp({
                 else if (cat === 'highWin') syms = getHighWinSymbols();
                 else if (cat === 'advantage') syms = getAdvantageSymbols();
                 else if (cat === 'top20') syms = getTop20Symbols();
-                else if (cat === 'smart') syms = getSmartSymbols();
+ else if (cat === 'smart') syms = getSmartSymbols();
+ else if (cat === 'pf14') syms = getPf14Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];
@@ -1850,6 +1851,28 @@ const app = createApp({
             return smartCoins.value
                 .map(c => c.symbol)
                 .filter(s => symbols.value.includes(s));
+        }
+
+        // PF≥1.4 纯加密币（60天5m回测PF>=1.4，剔除美股代币，共111币）
+        function getPf14Symbols() {
+            const pf14Symbols = [
+                'LUNA','LTC','PI','TRUTH','LINK','SHIB','LAYER','AEON','RESOLV','APT',
+                'QTUM','NOT','CORE','PENGU','PROS','RSR','CFX','VANA','CAP','TRB',
+                'BONK','XRP','GIGGLE','AEVO','MEME','OPN','WLFI','OL','BICO','GRAM',
+                'LPT','MEW','XLM','UNI','ALGO','PNUT','MANA','GMT','ZIL','CELO',
+                'ORDER','MAGIC','ASTER','YGG','BILL','LIT','UMA','SUI','KMNO','W',
+                'KGEN','PEOPLE','HYPE','HUMA','NEO','SPX','FLOW','GAS','MASK','RLS',
+                'BCH','USELESS','THETA','GRT','WET','BIO','A','TRX','CHIP','PEPE',
+                'TRIA','VIRTUAL','AI','SAND','AVNT','KSM','RAY','BERA','BIGTIME','SSV',
+                'H','ROBO','OFC','DYDX','1INCH','HBAR','ATH','API3','MERL','AZTEC',
+                'AXS','POL','XPL','ENSO','RENDER','COMP','SPK','WLD','BEAT','BABY',
+                'ARX','DASH','ZEN','TAO','BLEND','LINEA','ADA','SIGN','ZBT','BREV',
+                'IMX'
+            ];
+            const sourceList = autoTrade.tradeType === 'contract'
+                ? pf14Symbols.map(s => s + '-USDT-SWAP')
+                : pf14Symbols.map(s => s + '-USDT');
+            return sourceList;
         }
 
         // 原三个函数改为toggleCategory调用（保留兼容）

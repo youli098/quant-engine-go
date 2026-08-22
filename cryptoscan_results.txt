@@ -1,0 +1,115 @@
+=== 纯加密货币MR扫描 ===
+Cache总币: 418, 筛选后: 333 (过滤美股代币)
+
+=== relaxed dev<2.0 RSI<20/>55 ===
+Overall: 333 coins OOS=53961 trades daily2698 PF=1.019
+
+PF>=1.4: 49  PF>=1.5: 37  PF>=1.6: 22
+
+ 1. ROK-USDT-SWAP          PF=3.869 266 trades(13/day) OK
+ 2. CGNX-USDT-SWAP         PF=3.826 265 trades(13/day) OK
+ 3. TRUTH-USDT-SWAP        PF=2.359 122 trades(6/day) OK
+ 4. SIMO-USDT-SWAP         PF=2.245 244 trades(12/day) OK
+ 5. OSCR-USDT-SWAP         PF=2.136 271 trades(14/day) OK
+ 6. AEVO-USDT-SWAP         PF=2.030 140 trades(7/day) OK
+ 7. APP-USDT-SWAP          PF=1.935 228 trades(11/day) OK
+ 8. ONDS-USDT-SWAP         PF=1.894 312 trades(16/day) OK
+ 9. OL-USDT-SWAP           PF=1.847 132 trades(7/day) OK
+10. BILL-USDT-SWAP         PF=1.829 114 trades(6/day) OK
+11. PROS-USDT-SWAP         PF=1.827 126 trades(6/day) OK
+12. STRC-USDT-SWAP         PF=1.825 280 trades(14/day) OK
+13. GEV-USDT-SWAP          PF=1.792 317 trades(16/day) OK
+14. BB-USDT-SWAP           PF=1.770 234 trades(12/day) OK
+15. EWT-USDT-SWAP          PF=1.769 344 trades(17/day) OK
+16. 1INCH-USDT-SWAP        PF=1.769 120 trades(6/day) OK
+17. CSCO-USDT-SWAP         PF=1.735 269 trades(13/day) OK
+18. ON-USDT-SWAP           PF=1.685 191 trades(10/day) OK
+19. RESOLV-USDT-SWAP       PF=1.626 145 trades(7/day) OK
+20. AI-USDT-SWAP           PF=1.618 118 trades(6/day) OK
+21. HPE-USDT-SWAP          PF=1.608 282 trades(14/day) OK
+22. LTC-USDT-SWAP          PF=1.601 140 trades(7/day) OK
+23. SONY-USDT-SWAP         PF=1.587 275 trades(14/day) OK
+24. APLD-USDT-SWAP         PF=1.583 252 trades(13/day) OK
+25. TTWO-USDT-SWAP         PF=1.575 260 trades(13/day) OK
+26. AEON-USDT-SWAP         PF=1.573  96 trades(5/day) OK
+27. RLS-USDT-SWAP          PF=1.571 165 trades(8/day) OK
+28. LAYER-USDT-SWAP        PF=1.565 149 trades(7/day) OK
+29. ZBT-USDT-SWAP          PF=1.558 111 trades(6/day) OK
+30. WET-USDT-SWAP          PF=1.544 163 trades(8/day) OK
+31. CORE-USDT-SWAP         PF=1.525 118 trades(6/day) OK
+32. ENSO-USDT-SWAP         PF=1.509 112 trades(6/day) OK
+33. APT-USDT-SWAP          PF=1.509 143 trades(7/day) OK
+34. SHLD-USDT-SWAP         PF=1.505 339 trades(17/day) OK
+35. DKNG-USDT-SWAP         PF=1.504 338 trades(17/day) OK
+36. POET-USDT-SWAP         PF=1.502 192 trades(10/day) OK
+37. OPN-USDT-SWAP          PF=1.502 114 trades(6/day) OK
+38. PUMP-USDT-SWAP         PF=1.493 112 trades(6/day) WARN
+39. XBI-USDT-SWAP          PF=1.491 311 trades(16/day) WARN
+40. LUNR-USDT-SWAP         PF=1.489 272 trades(14/day) WARN
+41. GIGGLE-USDT-SWAP       PF=1.486  84 trades(4/day) WARN
+42. BLEND-USDT-SWAP        PF=1.479 173 trades(9/day) WARN
+43. BARD-USDT-SWAP         PF=1.466 165 trades(8/day) WARN
+44. PI-USDT-SWAP           PF=1.436  82 trades(4/day) WARN
+45. NG-USDT-SWAP           PF=1.436 226 trades(11/day) WARN
+46. KAT-USDT-SWAP          PF=1.430 137 trades(7/day) WARN
+47. SPACE-USDT-SWAP        PF=1.409 105 trades(5/day) WARN
+48. USO-USDT-SWAP          PF=1.406 330 trades(16/day) WARN
+49. ORDER-USDT-SWAP        PF=1.403 187 trades(9/day) WARN
+50. CBRS-USDT-SWAP         PF=1.398 119 trades(6/day) LOW
+
+=== strict dev<2.5 RSI<15/>60 ===
+Overall: 333 coins OOS=33394 trades daily1670 PF=0.994
+
+PF>=1.4: 57  PF>=1.5: 46  PF>=1.6: 36
+
+ 1. ROK-USDT-SWAP          PF=5.294 206 trades(10/day) OK
+ 2. CGNX-USDT-SWAP         PF=3.790 200 trades(10/day) OK
+ 3. LAYER-USDT-SWAP        PF=3.614  84 trades(4/day) OK
+ 4. APP-USDT-SWAP          PF=2.472 157 trades(8/day) OK
+ 5. STRC-USDT-SWAP         PF=2.332 199 trades(10/day) OK
+ 6. SIMO-USDT-SWAP         PF=2.248 190 trades(10/day) OK
+ 7. AEVO-USDT-SWAP         PF=2.217  82 trades(4/day) OK
+ 8. WEN-USDT-SWAP          PF=2.192 172 trades(9/day) OK
+ 9. OSCR-USDT-SWAP         PF=2.171 208 trades(10/day) OK
+10. BB-USDT-SWAP           PF=2.133 174 trades(9/day) OK
+11. TRUTH-USDT-SWAP        PF=2.037  63 trades(3/day) OK
+12. ON-USDT-SWAP           PF=2.013 127 trades(6/day) OK
+13. NG-USDT-SWAP           PF=1.981 160 trades(8/day) OK
+14. CSCO-USDT-SWAP         PF=1.974 200 trades(10/day) OK
+15. ARX-USDT-SWAP          PF=1.951  61 trades(3/day) OK
+16. AI-USDT-SWAP           PF=1.949  60 trades(3/day) OK
+17. GEV-USDT-SWAP          PF=1.932 255 trades(13/day) OK
+18. OL-USDT-SWAP           PF=1.877  84 trades(4/day) OK
+19. ENSO-USDT-SWAP         PF=1.827  54 trades(3/day) OK
+20. TRIA-USDT-SWAP         PF=1.795  50 trades(2/day) OK
+21. WET-USDT-SWAP          PF=1.751 112 trades(6/day) OK
+22. XBI-USDT-SWAP          PF=1.748 251 trades(13/day) OK
+23. BILL-USDT-SWAP         PF=1.744  54 trades(3/day) OK
+24. XLE-USDT-SWAP          PF=1.740 275 trades(14/day) OK
+25. CRDO-USDT-SWAP         PF=1.739 163 trades(8/day) OK
+26. SONY-USDT-SWAP         PF=1.736 205 trades(10/day) OK
+27. BLEND-USDT-SWAP        PF=1.704 102 trades(5/day) OK
+28. ZBT-USDT-SWAP          PF=1.687  50 trades(2/day) OK
+29. SLX-USDT-SWAP          PF=1.686  42 trades(2/day) OK
+30. HBAR-USDT-SWAP         PF=1.678  95 trades(5/day) OK
+31. PROS-USDT-SWAP         PF=1.666  65 trades(3/day) OK
+32. RESOLV-USDT-SWAP       PF=1.657  78 trades(4/day) OK
+33. EWT-USDT-SWAP          PF=1.646 269 trades(13/day) OK
+34. SHLD-USDT-SWAP         PF=1.632 282 trades(14/day) OK
+35. UB-USDT-SWAP           PF=1.626  59 trades(3/day) OK
+36. TTWO-USDT-SWAP         PF=1.619 197 trades(10/day) OK
+37. 1INCH-USDT-SWAP        PF=1.587  72 trades(4/day) OK
+38. HPE-USDT-SWAP          PF=1.578 216 trades(11/day) OK
+39. TER-USDT-SWAP          PF=1.573 243 trades(12/day) OK
+40. PLUME-USDT-SWAP        PF=1.562  59 trades(3/day) OK
+41. NVDA-USDT-SWAP         PF=1.550 109 trades(5/day) OK
+42. SMH-USDT-SWAP          PF=1.524 220 trades(11/day) OK
+43. DATA-USDT-SWAP         PF=1.510  92 trades(5/day) OK
+44. MEGA-USDT-SWAP         PF=1.504  82 trades(4/day) OK
+45. USO-USDT-SWAP          PF=1.501 257 trades(13/day) OK
+46. MASK-USDT-SWAP         PF=1.500 115 trades(6/day) OK
+47. OPN-USDT-SWAP          PF=1.498  54 trades(3/day) WARN
+48. POET-USDT-SWAP         PF=1.498 131 trades(7/day) WARN
+49. QTUM-USDT-SWAP         PF=1.482 116 trades(6/day) WARN
+50. ONDS-USDT-SWAP         PF=1.471 218 trades(11/day) WARN
+
