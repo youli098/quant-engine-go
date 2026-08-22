@@ -1071,10 +1071,7 @@
                                                 <el-button size="small" type="primary" @click="selectAllSymbols" :disabled="autoTrade.symbols.length === symbols.length">全选</el-button>
                                                 <el-button size="small" @click="clearAllSymbols" :disabled="autoTrade.symbols.length === 0">清空</el-button>
                                                 <el-check-tag :checked="autoTrade.selectedCategories.includes('smart')" @change="toggleCategory('smart')" style="cursor: pointer;" :title="smartCoinsMeta.criteria ? smartCoinsMeta.criteria + ' | 数据窗口: ' + smartCoinsMeta.data_window + ' | 生成: ' + smartCoinsMeta.generated_at : '运行 go run ./cmd/coin_picker 生成名单'">🏆 回测稳赚({{ smartCoins.length }})</el-check-tag>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('hot')" @change="toggleCategory('hot')" style="cursor: pointer;">🔥 热门币</el-check-tag>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('meme')" @change="toggleCategory('meme')" style="cursor: pointer;">🐸 山寨币</el-check-tag>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('advantage')" @change="toggleCategory('advantage')" style="cursor: pointer;">⭐ 优势币</el-check-tag>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('top20')" @change="toggleCategory('top20')" style="cursor: pointer;">🎯 精选币</el-check-tag>
+
 
                                                 <span style="font-size: 12px; color: var(--text-secondary); line-height: 28px; margin-left: 4px;">已选 {{ autoTrade.symbols.length }} 个 / 共 {{ symbols.length }} 个</span>
                                             </div>
