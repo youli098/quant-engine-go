@@ -453,9 +453,17 @@ func (e *Engine) Start() error {
 		}
 	}
 	e.ws.Start(wsSymbols, func(sym string, md *MarketData) {
-		if pos := e.executor.GetPosition(sym); pos != nil && md.Price > 0 {
-			posCopy := *pos
-			e.checkPositionPrice(&posCopy, md.Price)
+		if pos := e.executor.GetPosition(sym); pos != nil {
+			// [2026-08-23 修复] 止盈/止损检查必须用防冻结的新鲜价。
+			// 之前直接用 md.Price：若该币 WS ticker 停推导致价格冻结(如 ADBE 卡 277.21
+			// 而 REST 现价 297.2)，会误判瞬间盈利/亏损 → "刚开仓就平仓"或"该止损不止损"。
+			// 改用 freshPrice(WS 冻结检测 + REST 兜底)，与开仓路径一致。
+			// onUpdate 由 go 协程调用(ws_manager.go)，REST 兜底不阻塞 WS 读循环。
+			fresh := e.freshPrice(sym)
+			if fresh != nil && fresh.Price > 0 {
+				posCopy := *pos
+				e.checkPositionPrice(&posCopy, fresh.Price)
+			}
 		}
 	})
 
