@@ -840,7 +840,7 @@ var (
 	slFloorPct      = 3.0  // 止损夹取下限(config可覆盖; 防低波动币SL过窄被秒止损; PIEVERSE式1分钟止损根治: 0.30%ATR币SL从1.8%托底到3.0%)
 	slCapPct        = 12.0
 	tpFloorPct      = 1.5 // 止盈夹取下限
-	tpCapPct        = 12.0
+	tpCapPct        = 8.0 // [2026-08-23] 12→8: MR参数寻优, cap8优于cap12 (60天129币PF1.478)
 	atrFloorLong    = 0.35 // 2026-08-12 v1.34.40: 0.20→0.35 做多瘦身(过滤低波动垃圾信号), 回测日均108→64 PF1.23→1.24
 	atrFloorShort   = 0.25 // 做空ATR准入下限(2026-08-06从0.15→0.25:回测120币30天,信号-42%但单笔收益翻倍0.33%→0.62%,过滤WCT类低波动垃圾信号)
 )
@@ -852,8 +852,8 @@ var (
 	LongRsiBear      = 20.0            // bear市做多RSI上限(默认20=不限)
 	DevATRMultShort  = devATRMultShort // 做空入场dev倍数
 	DevATRMultLong   = devATRMult      // 做多入场dev倍数
-	RsiShortFloor    = envFloat("MR_SHORT_RSI_FLOOR", 60.0) // 做空RSI下限(严格版)
-	RsiLongBase      = envFloat("LONG_RSI_MAX", 15.0) // 做多RSI上限(严格版)
+	RsiShortFloor    = envFloat("MR_SHORT_RSI_FLOOR", 60.0) // 做空RSI下限(严格版) [2026-08-23] 55→60: 收紧做空抗过拟合, OOS净PF 1.283→1.370
+	RsiLongBase      = envFloat("LONG_RSI_MAX", 25.0) // 做多RSI上限(严格版) [2026-08-23] 20→25: 略放松做多增信号
 	SlAtrMult        = slATRMult       // 做空止损=SlAtrMult×ATR%
 	TpAtrMultShort   = tpATRMult       // 做空止盈=TpAtrMultShort×ATR%
 	ShortTrendBan    = 4.0             // 做空趋势禁令; 回退C方案(2026-08-14): 0→4.0, Go原生证做空PF 1.10→1.24

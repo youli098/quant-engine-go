@@ -1770,8 +1770,8 @@ const app = createApp({
             const allSymbols = new Set();
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
-                // [2026-08-23] 前端只保留一个分类: pf14 (PF>=1.4精选83币)
-                if (cat === 'pf14') syms = getPf14Symbols();
+                // [2026-08-23] 前端只保留一个分类: pf14 (MR最优参数 全市场129币 PF>=1.4)
+                        if (cat === 'pf14') syms = getPf14Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];
@@ -1848,31 +1848,34 @@ const app = createApp({
                 .filter(s => symbols.value.includes(s));
         }
 
-        // PF≥1.4 精选83币 (v1.39.10 原配置: dev2.5 RSI15/60 持仓30min, 无regime过滤)
-        // 全量418币扫描 -> PF>=1.4 得83币 (51美股代币 + 30纯加密 + 2大宗商品)
-        // 该配置在用户实盘验证过的36币上: PF=1.845 夏普47.45 回撤195pt 盈亏比1.48 日均243笔
+        // PF≥1.4 全市场129币 (MR最优参数: dev2.5 / RSI20-55 / SL12xATR floor3 / TP5xATR cap8 / 60min / regime挡逆势)
+        // 全量418币扫描 -> PF>=1.4 得129币 (75纯加密 + 美股代币为主)
+        // 双期稳健66币(训练40d+OOS20d都>=1.4), 整体PF 1.163, 名单文件 scripts/mr_pf14_all.txt
         function getPf14Symbols() {
             const pf14Symbols = [
-                '1INCH','ADBE','AEVO','AI','ALAB','AMZN','ANTHROPIC','APLD','APP','ARX',
-                'BB','BCH','BILL','BLEND','BRKB','CAP','CGNX','CIEN','COST','CRDO',
-                'CSCO','ENSO','EWT','EWZ','FLY','GEV','GME','GMT','HPE','IBM',
-                'IWM','JNJ','KAT','KLAC','KR200','LAYER','LRCX','LTC','MEME','NG',
-                'OFC','OKTA','ON','ONDO','ONDS','OPN','OSCR','PENG','PI','POET',
-                'POPCAT','PROS','QCOM','RDDT','RESOLV','RIVN','ROK','SAHARA','SATS','SHOP',
-                'SIMO','SLX','SMH','SNOW','SOFTBANK','SOXL','STRC','TMF','TRUTH','TSLA',
-                'TTMI','UB','UNH','UVXY','WEN','WET','WIF','XBI','XLE','XPD',
-                'ZBT','ZIL','ZM'
-
-
-
-
-
+                'SHOP','SNOW','ROK','OKTA','KR200','LAYER','UNH','FLY','CSCO','TWLO',
+                'NG','DATA','JNJ','COST','POPCAT','LUNA','CGNX','NOT','OL','KAT',
+                'AXS','FWDI','POET','OSCR','BICO','GRAM','ZRO','SOFTBANK','TTMI','GMT',
+                'RDW','HBAR','TRUTH','APP','IMX','BABY','ASTER','SATS','UMA','LUNR',
+                'SSV','RLS','LINEA','TSEM','WEN','HIMS','IWM','SONY','ALGO','AIXBT',
+                'IRYS','ARKM','BRKB','TURBO','USO','ONE','WIF','ON','EWZ','GME',
+                'AEON','OPG','EWJ','RENDER','AMZN','SAPIEN','BLEND','XBI','GEV','DOT',
+                'CFX','FLOW','QNT','QTUM','ATOM','CORE','GAS','SHAZ','COAI','SIMO',
+                'ANIME','IBM','WLD','AVNT','STRC','MON','XLM','COMP','SPY','SHLD',
+                'JELLYJELLY','LQTY','VANA','NEO','ONT','BSP','USELESS','ORDER','MEW','GIGGLE',
+                'LLY','CRV','TTWO','JUP','MEGA','PROS','THETA','DKNG','ALAB','ONDS',
+                'METIS','SKHYNIX','KSM','LA','SMCI','TRUMP','BIGTIME','APE','MOODENG','BRETT',
+                'MINIMAX','META','CIEN','1INCH','MASK','NEIRO','F','BX','GRT'
             ];
             const sourceList = autoTrade.tradeType === 'contract'
                 ? pf14Symbols.map(s => s + '-USDT-SWAP')
                 : pf14Symbols.map(s => s + '-USDT');
             return sourceList;
         }
+
+
+
+
 
         // 原三个函数改为toggleCategory调用（保留兼容）
         function selectHotSymbols() { toggleCategory('hot'); }

@@ -1,8 +1,8 @@
 {
   "atr_floor_long": 0.35,
   "atr_floor_short": 0.25,
-  "dev_atr_mult": 2.5,
-  "dev_atr_mult_short": 2.5,
+  "dev_atr_mult": 2.0,
+  "dev_atr_mult_short": 3.0,
   "ema_fast": 6,
   "ema_slow": 12,
   "margin_per_pos_pct": 0.35,
@@ -10,9 +10,9 @@
   "max_positions": 4,
   "max_spread_pct": 1.5,
   "mr_fee": 0.0004,
-  "mr_max_hold_min": 30,
-  "mr_max_hold_min_long": 30,
-  "mr_max_hold_min_short": 30,
+  "mr_max_hold_min": 60,
+  "mr_max_hold_min_long": 60,
+  "mr_max_hold_min_short": 60,
   "okx": {
     "api_key": "6e30772a-dec8-4767-9294-2e6f9abf3e69",
     "demo": true,
@@ -114,5 +114,5 @@
     "ZIL-USDT-SWAP",
     "ZM-USDT-SWAP"
   ],
-  "tp_atr_mult": 7
+  "tp_atr_mult": 5
 }

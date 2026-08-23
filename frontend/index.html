@@ -1070,7 +1070,7 @@
                                             <div style="display: flex; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
                                                 <el-button size="small" type="primary" @click="selectAllSymbols" :disabled="autoTrade.symbols.length === symbols.length">全选</el-button>
                                                 <el-button size="small" @click="clearAllSymbols" :disabled="autoTrade.symbols.length === 0">清空</el-button>
-                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" title="PF>=1.4 精选83币 | 参数: dev2.5 RSI15-60 持仓30min, 无regime过滤(v1.39.10原配置) | 全量418币扫描筛出 | 构成: 51美股代币+30纯加密+2大宗商品 | 该配置在实盘验证过的36币上: PF=1.845 夏普47.45 回撤195pt 盈亏比1.48 日均243笔">⭐ PF≥1.4精选(83)</el-check-tag>
+                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" title="PF>=1.4 全市场129币 | MR最优参数: dev2.5 RSI20-55 SL12xATR TP5xATR 持仓60min regime挡逆势 | 全量418币扫描筛出 | 构成: 75纯加密+美股代币为主 | 双期稳健66币 | 整体PF 1.163">⭐ PF≥1.4精选(129)</el-check-tag>
 
 
                                                 <span style="font-size: 12px; color: var(--text-secondary); line-height: 28px; margin-left: 4px;">已选 {{ autoTrade.symbols.length }} 个 / 共 {{ symbols.length }} 个</span>

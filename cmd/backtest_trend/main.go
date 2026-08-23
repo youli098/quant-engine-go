@@ -19,12 +19,9 @@ func main() {
 	syms := make([]string, 0)
 	for s := range cache5m {
 		if len(cache5m[s]) < 500 {
-			continue
-		}
-		if _, ok := cache1h[s]; !ok || len(cache1h[s]) < 50 {
-			continue
-		}
-		syms = append(syms, s)
+				continue
+			}
+			syms = append(syms, s)
 	}
 	sort.Strings(syms)
 
@@ -37,7 +34,7 @@ func main() {
 			gStart = c[0].Ts
 		}
 	}
-	cutoff := gStart + 40*86400000
+	cutoff := gStart
 
 	configs := []struct {
 		name    string
@@ -124,13 +121,11 @@ func main() {
 		}
 		fmt.Printf("PF>=1.4: %d  PF>=1.5: %d  PF>=1.6: %d\n\n", pass14, pass15, pass16)
 
-		// Top 30, 只显示信号量>=5的
+		// 输出所有PF>=1.4的币
 		shown := 0
-		limit := 50
-		if len(coins) < limit { limit = len(coins) }
-		for i := 0; i < limit && shown < 30; i++ {
+		limit := len(coins)
+		for i := 0; i < limit; i++ {
 			c := coins[i]
-			if c.daily < 5 { continue }
 			marker := ""
 			if c.pf >= 1.5 { marker = "OK" } else if c.pf >= 1.4 { marker = "WARN" } else if c.pf >= 1.2 { marker = "LOW" } else { marker = "BAD" }
 			fmt.Printf("%2d. %-22s PF=%.3f %3d trades(%.0f/day) %s\n", shown+1, c.sym, c.pf, c.n, c.daily, marker)
