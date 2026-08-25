@@ -1,0 +1,1227 @@
+{
+  "config": {
+    "sl_atr_mult_long": 12.0,
+    "sl_atr_mult": 8.0,
+    "tp_atr_mult": 5.0,
+    "fee_pct": 0.04,
+    "max_hold_long": 192,
+    "max_hold_short": 120
+  },
+  "summary": {
+    "pf": 1.6088,
+    "win_rate": 65.19,
+    "total_trades": 6806,
+    "daily_signals": 219.5,
+    "avg_pnl_pct": 0.323,
+    "profit_factor_detail": "总盈5809.50% / 总亏3611.09%"
+  },
+  "exit_reasons": {
+    "硬超时": 3330,
+    "TP": 951,
+    "盈利回撤": 984,
+    "评分器": 1344,
+    "SL": 197
+  },
+  "trade_list": [
+    {
+      "side": "sell",
+      "pnl_pct": 0.1297413190398467,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.6193363817563612,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.6409426106011171,
+      "reason": "TP",
+      "held_min": 70.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4744840887174329,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.21882859191967535,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.810947548052324,
+      "reason": "TP",
+      "held_min": 50.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4199999999999902,
+      "reason": "TP",
+      "held_min": 70.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -1.2225850987859976,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.43711401132725763,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.5045771144278534,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.16204284158294563,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.34578356002365146,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.093371647509569,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.3670588235294004,
+      "reason": "盈利回撤",
+      "held_min": 15.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.5066789370758019,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.6265483182142626,
+      "reason": "TP",
+      "held_min": 70.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.3241095890410914,
+      "reason": "评分器",
+      "held_min": 75.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.7663913988333461,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.5019699132535439,
+      "reason": "盈利回撤",
+      "held_min": 135.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.465572532859396,
+      "reason": "TP",
+      "held_min": 55.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.44991830426143414,
+      "reason": "盈利回撤",
+      "held_min": 35.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.106031188227532,
+      "reason": "评分器",
+      "held_min": 110.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.960613368430233,
+      "reason": "TP",
+      "held_min": 5.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4541314608034997,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 3.533898739048671,
+      "reason": "TP",
+      "held_min": 30.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.7699999999999952,
+      "reason": "盈利回撤",
+      "held_min": 70.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.5474119847527016,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 2.0482645469664407,
+      "reason": "TP",
+      "held_min": 95.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -4.8338616612635255,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -1.6645979147310896,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.9951872090669857,
+      "reason": "评分器",
+      "held_min": 60.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.4620548345144169,
+      "reason": "评分器",
+      "held_min": 75.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.459559014267188,
+      "reason": "盈利回撤",
+      "held_min": 180.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.12918367346938192,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.2551527800074869,
+      "reason": "评分器",
+      "held_min": 160.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.0575831723545837,
+      "reason": "评分器",
+      "held_min": 55.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.019140276417465,
+      "reason": "评分器",
+      "held_min": 190.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -3.0800000000000027,
+      "reason": "SL",
+      "held_min": 85.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.7624773929363425,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.0816174045726346,
+      "reason": "评分器",
+      "held_min": 90.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.6251220370744024,
+      "reason": "TP",
+      "held_min": 25.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.1887342335658158,
+      "reason": "评分器",
+      "held_min": 135.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.563917045500176,
+      "reason": "TP",
+      "held_min": 140.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.3592107090687167,
+      "reason": "评分器",
+      "held_min": 145.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.003213905968293476,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.7629423242728172,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 2.01218628046135,
+      "reason": "评分器",
+      "held_min": 85.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4912586803712005,
+      "reason": "盈利回撤",
+      "held_min": 45.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.189085428452854,
+      "reason": "评分器",
+      "held_min": 180.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.5954208922833025,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.7127250734404812,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.5761650127833006,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.9809446529691314,
+      "reason": "评分器",
+      "held_min": 65.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 2.7761643835616434,
+      "reason": "评分器",
+      "held_min": 45.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.8090319703928349,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4232219869298915,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4200000000000013,
+      "reason": "TP",
+      "held_min": 50.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 2.806722939887143,
+      "reason": "评分器",
+      "held_min": 65.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -1.1762322586395069,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.1734521936724432,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.4199999999999902,
+      "reason": "TP",
+      "held_min": 35.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4702269418514949,
+      "reason": "盈利回撤",
+      "held_min": 100.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.7032422586520949,
+      "reason": "盈利回撤",
+      "held_min": 50.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -1.034578356858482,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.7431462478807905,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.0003234866442246992,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.24069420863989338,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -3.0800000000000027,
+      "reason": "SL",
+      "held_min": 90.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.833553425987302,
+      "reason": "TP",
+      "held_min": 60.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.1292558076101322,
+      "reason": "评分器",
+      "held_min": 180.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -1.1938669673055213,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.4199999999999902,
+      "reason": "TP",
+      "held_min": 50.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.6428915662650382,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.6876767676767623,
+      "reason": "评分器",
+      "held_min": 65.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.3553083434099236,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.019280218416475384,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.48234718826405626,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.14048015678588494,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.38534410972323135,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.4154096789650152,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.1496051075904479,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4832183908045993,
+      "reason": "评分器",
+      "held_min": 75.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -1.58129017124091,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.17529742149603683,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.4459203606311047,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -3.0800000000000027,
+      "reason": "SL",
+      "held_min": 50.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.7531291350159309,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.12842615012108366,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -1.2696264572924143,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.4199999999999902,
+      "reason": "TP",
+      "held_min": 25.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.46058991436726865,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.277667482750946,
+      "reason": "评分器",
+      "held_min": 145.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.16017467248907963,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.29445421402530586,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -1.645474931246036,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.2466550522648126,
+      "reason": "盈利回撤",
+      "held_min": 50.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.8967744736270956,
+      "reason": "盈利回撤",
+      "held_min": 65.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 2.0419566674112177,
+      "reason": "评分器",
+      "held_min": 100.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.095842012714722,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4199999999999902,
+      "reason": "TP",
+      "held_min": 40.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.3953497215808977,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.12949720670392356,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.31669972948603403,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.2498878381350345,
+      "reason": "盈利回撤",
+      "held_min": 40.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4961843790012877,
+      "reason": "盈利回撤",
+      "held_min": 95.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.37662100456620445,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.045823650034169036,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.3477532013969697,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.11564215278601957,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4893069306930587,
+      "reason": "盈利回撤",
+      "held_min": 60.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.21172237753736228,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.26514232816477795,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.3540977615349527,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.3197335109926614,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.7370676350431228,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.8411693325979107,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.3672242647058765,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.0498802998098267,
+      "reason": "评分器",
+      "held_min": 100.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.2623485107839741,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.30722108611679116,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.2751665725578643,
+      "reason": "评分器",
+      "held_min": 65.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.6448956273346549,
+      "reason": "评分器",
+      "held_min": 70.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.08808488286583767,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.2575268487265992,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.13905805038335833,
+      "reason": "盈利回撤",
+      "held_min": 145.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.5439032949892698,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -2.191305701498356,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.7749331404066115,
+      "reason": "TP",
+      "held_min": 60.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.5479434850863353,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.46440417353102775,
+      "reason": "盈利回撤",
+      "held_min": 125.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4200000000000124,
+      "reason": "TP",
+      "held_min": 115.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.5764551422319376,
+      "reason": "盈利回撤",
+      "held_min": 105.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.40000000000000263,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.37180722891566825,
+      "reason": "盈利回撤",
+      "held_min": 15.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.16378352023404213,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 6.0887213161350395,
+      "reason": "TP",
+      "held_min": 75.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 6.191186440677956,
+      "reason": "评分器",
+      "held_min": 30.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 2.174196642685857,
+      "reason": "评分器",
+      "held_min": 95.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.024986876640433822,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.2894240837696493,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.23120331950207357,
+      "reason": "盈利回撤",
+      "held_min": 35.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.6662686567164312,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -2.7576519052523096,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -1.0474134419551895,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.1682621648460803,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.42352467270895483,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.9994896957801781,
+      "reason": "评分器",
+      "held_min": 45.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.22360938247965917,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4991052827170526,
+      "reason": "TP",
+      "held_min": 105.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.40709206039940776,
+      "reason": "盈利回撤",
+      "held_min": 85.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.07440041173442331,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -1.7176122556787998,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.4486150605581862,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.6872634271099766,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.08,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.3230226700251882,
+      "reason": "盈利回撤",
+      "held_min": 105.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.632250712250695,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.645689404934693,
+      "reason": "盈利回撤",
+      "held_min": 45.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -1.4904372355430162,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.505849481748546,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.31647577092510876,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -1.2432916846187059,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.6810993657505283,
+      "reason": "盈利回撤",
+      "held_min": 35.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.2110602910602966,
+      "reason": "盈利回撤",
+      "held_min": 25.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.4175124378109541,
+      "reason": "盈利回撤",
+      "held_min": 25.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.8840618470539106,
+      "reason": "评分器",
+      "held_min": 50.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.3963416957764388,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4200000000000013,
+      "reason": "TP",
+      "held_min": 30.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 2.1009246186168085,
+      "reason": "TP",
+      "held_min": 50.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.8249773755656077,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.7634712084347096,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4200000000000013,
+      "reason": "TP",
+      "held_min": 55.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.23923566878981445,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.030066577896135024,
+      "reason": "盈利回撤",
+      "held_min": 80.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 2.2318609230161846,
+      "reason": "TP",
+      "held_min": 65.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.34220911176662033,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.4199999999999902,
+      "reason": "TP",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4200000000000013,
+      "reason": "TP",
+      "held_min": 55.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.5629916138969713,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.46173015066869555,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.6146688206785235,
+      "reason": "盈利回撤",
+      "held_min": 105.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.030340479192938544,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.5000641123492545,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.3311466423024179,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.12429009193053682,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 2.047659574468099,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -2.3968801266369333,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.18655443322110005,
+      "reason": "盈利回撤",
+      "held_min": 155.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4200000000000013,
+      "reason": "TP",
+      "held_min": 70.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.3036823710331182,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.12666850372001998,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.4200000000000013,
+      "reason": "TP",
+      "held_min": 75.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 0.021493402928820585,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": -0.3603186780761302,
+      "reason": "硬超时",
+      "held_min": 195.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 1.1058279103398538,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": -0.5156033105851642,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.9895599089693095,
+      "reason": "TP",
+      "held_min": 130.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.6269309973874228,
+      "reason": "硬超时",
+      "held_min": 120.0
+    },
+    {
+      "side": "buy",
+      "pnl_pct": 1.4199999999999902,
+      "reason": "TP",
+      "held_min": 100.0
+    },
+    {
+      "side": "sell",
+      "pnl_pct": 0.77086633663366,
+      "reason": "硬超时",
+      "held_min": 120.0
+    }
+  ]
+}

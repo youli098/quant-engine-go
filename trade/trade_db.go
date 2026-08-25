@@ -50,7 +50,18 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 		return nil, err
 	}
 	// [2026-08-14 版本标识] 老库无 version 字段时补列(ALTER TABLE 兼容已有数据)
-	db.Exec(`ALTER TABLE trades ADD COLUMN version TEXT DEFAULT 'unknown'`)
+	// [2026-08-29 F-09 Fix] SQLite不支持ALTER TABLE ADD COLUMN IF NOT EXISTS，
+	// 用 pragma_table_info 前置检查，避免"duplicate column name"崩溃
+	var colCount int
+	err = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('trades') WHERE name='version'`).Scan(&colCount)
+	if err != nil {
+		return nil, err
+	}
+	if colCount == 0 {
+		if _, err := db.Exec(`ALTER TABLE trades ADD COLUMN version TEXT DEFAULT 'unknown'`); err != nil {
+			return nil, err
+		}
+	}
 	return &TradeDB{db: db}, nil
 }
 

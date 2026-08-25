@@ -1,0 +1,104 @@
+=== MR回测 + Regime过滤: 1H vs 4H ===
+Cache总币: 418
+
+=== 无过滤 ===
+Overall: 418 coins OOS=70860 trades daily3543 PF=1.052
+
+PF>=1.4: 79  PF>=1.5: 61  PF>=1.6: 42
+
+ 1. ROK-USDT-SWAP          PF=3.869 266 trades(13/day) OK
+ 2. CGNX-USDT-SWAP         PF=3.826 265 trades(13/day) OK
+ 3. COST-USDT-SWAP         PF=3.556 297 trades(15/day) OK
+ 4. UNH-USDT-SWAP          PF=3.400 208 trades(10/day) OK
+ 5. SHOP-USDT-SWAP         PF=3.253 169 trades(8/day) OK
+ 6. OKTA-USDT-SWAP         PF=2.994 312 trades(16/day) OK
+ 7. BRKB-USDT-SWAP         PF=2.891 179 trades(9/day) OK
+ 8. AMZN-USDT-SWAP         PF=2.639 185 trades(9/day) OK
+ 9. FLY-USDT-SWAP          PF=2.473 203 trades(10/day) OK
+10. UVXY-USDT-SWAP         PF=2.456 189 trades(9/day) OK
+11. EWZ-USDT-SWAP          PF=2.372 365 trades(18/day) OK
+12. TRUTH-USDT-SWAP        PF=2.359 122 trades(6/day) OK
+13. SIMO-USDT-SWAP         PF=2.245 244 trades(12/day) OK
+14. SOFTBANK-USDT-SWAP     PF=2.197 293 trades(15/day) OK
+15. OSCR-USDT-SWAP         PF=2.136 271 trades(14/day) OK
+16. JNJ-USDT-SWAP          PF=2.121 292 trades(15/day) OK
+17. AEVO-USDT-SWAP         PF=2.030 140 trades(7/day) OK
+18. TMF-USDT-SWAP          PF=2.014 339 trades(17/day) OK
+19. APP-USDT-SWAP          PF=1.935 228 trades(11/day) OK
+20. ONDS-USDT-SWAP         PF=1.894 312 trades(16/day) OK
+21. RDDT-USDT-SWAP         PF=1.858 227 trades(11/day) OK
+22. IWM-USDT-SWAP          PF=1.855 327 trades(16/day) OK
+23. OL-USDT-SWAP           PF=1.846 132 trades(7/day) OK
+24. LRCX-USDT-SWAP         PF=1.834 335 trades(17/day) OK
+25. BILL-USDT-SWAP         PF=1.828 114 trades(6/day) OK
+26. PROS-USDT-SWAP         PF=1.826 126 trades(6/day) OK
+27. STRC-USDT-SWAP         PF=1.825 280 trades(14/day) OK
+28. OFC-USDT-SWAP          PF=1.807 112 trades(6/day) OK
+29. GEV-USDT-SWAP          PF=1.792 317 trades(16/day) OK
+30. BB-USDT-SWAP           PF=1.770 234 trades(12/day) OK
+
+=== regime过滤(1H) ===
+Overall: 418 coins OOS=34467 trades daily1723 PF=1.384
+
+PF>=1.4: 201  PF>=1.5: 181  PF>=1.6: 155
+
+ 1. CGNX-USDT-SWAP         PF=4.880 182 trades(9/day) OK
+ 2. BRKB-USDT-SWAP         PF=4.415 136 trades(7/day) OK
+ 3. ROK-USDT-SWAP          PF=4.350 192 trades(10/day) OK
+ 4. SHOP-USDT-SWAP         PF=4.283 118 trades(6/day) OK
+ 5. FLY-USDT-SWAP          PF=4.031 103 trades(5/day) OK
+ 6. COST-USDT-SWAP         PF=3.877 199 trades(10/day) OK
+ 7. SOFTBANK-USDT-SWAP     PF=3.814 160 trades(8/day) OK
+ 8. AMZN-USDT-SWAP         PF=3.784 118 trades(6/day) OK
+ 9. GEV-USDT-SWAP          PF=3.463 162 trades(8/day) OK
+10. ONDS-USDT-SWAP         PF=3.458 144 trades(7/day) OK
+11. HPE-USDT-SWAP          PF=3.378 118 trades(6/day) OK
+12. EWZ-USDT-SWAP          PF=3.366 262 trades(13/day) OK
+13. ZM-USDT-SWAP           PF=3.339 143 trades(7/day) OK
+14. OSCR-USDT-SWAP         PF=3.017 181 trades(9/day) OK
+15. OKTA-USDT-SWAP         PF=2.883 169 trades(8/day) OK
+16. XBI-USDT-SWAP          PF=2.851 131 trades(7/day) OK
+17. EWT-USDT-SWAP          PF=2.838 152 trades(8/day) OK
+18. UNH-USDT-SWAP          PF=2.788 158 trades(8/day) OK
+19. CSCO-USDT-SWAP         PF=2.713 182 trades(9/day) OK
+20. IWM-USDT-SWAP          PF=2.604 168 trades(8/day) OK
+21. RIVN-USDT-SWAP         PF=2.548 195 trades(10/day) OK
+22. UVXY-USDT-SWAP         PF=2.496 153 trades(8/day) OK
+23. RDDT-USDT-SWAP         PF=2.408 133 trades(7/day) OK
+
+=== regime过滤(4H) ===
+Overall: 418 coins OOS=60219 trades daily3011 PF=1.072
+
+PF>=1.4: 102  PF>=1.5: 80  PF>=1.6: 65
+
+ 1. CGNX-USDT-SWAP         PF=3.930 204 trades(10/day) OK
+ 2. ROK-USDT-SWAP          PF=3.869 266 trades(13/day) OK
+ 3. UNH-USDT-SWAP          PF=3.400 208 trades(10/day) OK
+ 4. SHOP-USDT-SWAP         PF=3.253 169 trades(8/day) OK
+ 5. COST-USDT-SWAP         PF=3.141 256 trades(13/day) OK
+ 6. AMZN-USDT-SWAP         PF=3.057 109 trades(5/day) OK
+ 7. OKTA-USDT-SWAP         PF=2.994 312 trades(16/day) OK
+ 8. BRKB-USDT-SWAP         PF=2.891 179 trades(9/day) OK
+ 9. CSCO-USDT-SWAP         PF=2.548 160 trades(8/day) OK
+10. EWZ-USDT-SWAP          PF=2.490 295 trades(15/day) OK
+11. FLY-USDT-SWAP          PF=2.473 203 trades(10/day) OK
+12. UVXY-USDT-SWAP         PF=2.456 189 trades(9/day) OK
+13. TRUTH-USDT-SWAP        PF=2.359 122 trades(6/day) OK
+14. APP-USDT-SWAP          PF=2.249 200 trades(10/day) OK
+15. SIMO-USDT-SWAP         PF=2.245 244 trades(12/day) OK
+16. SOFTBANK-USDT-SWAP     PF=2.197 293 trades(15/day) OK
+17. GME-USDT-SWAP          PF=2.146 217 trades(11/day) OK
+18. OSCR-USDT-SWAP         PF=2.136 271 trades(14/day) OK
+19. JNJ-USDT-SWAP          PF=2.121 292 trades(15/day) OK
+20. TMF-USDT-SWAP          PF=2.014 339 trades(17/day) OK
+21. ONDS-USDT-SWAP         PF=1.894 312 trades(16/day) OK
+22. RDDT-USDT-SWAP         PF=1.858 227 trades(11/day) OK
+23. IWM-USDT-SWAP          PF=1.855 327 trades(16/day) OK
+24. OL-USDT-SWAP           PF=1.846 132 trades(7/day) OK
+25. LRCX-USDT-SWAP         PF=1.834 335 trades(17/day) OK
+26. PROS-USDT-SWAP         PF=1.826 126 trades(6/day) OK
+27. STRC-USDT-SWAP         PF=1.825 280 trades(14/day) OK
+28. OFC-USDT-SWAP          PF=1.807 112 trades(6/day) OK
+29. EWT-USDT-SWAP          PF=1.769 344 trades(17/day) OK
+30. KLAC-USDT-SWAP         PF=1.738 331 trades(17/day) OK
+

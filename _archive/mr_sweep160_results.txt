@@ -1,0 +1,78 @@
+=== MR均值回归参数寻优 (60天, 当前白名单160币, 289配置) ===
+基线(引擎实盘): dev2.5 / RSI15-60 / SL12&8xATR(floor3) / TP7xATR(cap8) / 30min / regime挡逆势
+入场: 偏离EMA20达dev x ATR% 且 RSI超买超卖 | 杠12x 费0.04
+训练: 前40天 | OOS: 后20天 | 稳健=双期PF>=1.4 (训练>=5笔,OOS>=3笔)
+注意: 白名单本身是用MR全期选出的, 本表存在选择偏差, 双期稳健列更可信
+
+[基线] BASE引擎当前:dev2.5|RSI15-60|SL12/8|TP7cap8|30min|regime: 整体PF=1.491 总33600笔 PF>=1.4全期=96币 双期稳健=41币
+
+配置                                                       整体PF     总笔数   PF14全期     双期稳健
+--------------------------------------------------------------------------------------------------
+dev2.5|RSI20-55|SL12|TP5cap8|60min|regime               1.478   29006       96       53
+dev2.5|RSI20-55|SL8|TP5cap8|60min|regime                1.477   29007       96       53
+dev3.0|RSI20-55|SL12|TP5cap12|30min|无过滤                 1.467   42440       87       53
+dev3.0|RSI20-55|SL8|TP5cap12|30min|无过滤                  1.467   42440       87       53
+dev3.0|RSI20-55|SL12|TP7cap12|30min|无过滤                 1.463   42428       87       53
+dev3.0|RSI20-55|SL8|TP7cap12|30min|无过滤                  1.463   42428       87       53
+dev3.0|RSI20-55|SL12|TP9cap12|30min|无过滤                 1.461   42422       87       53
+dev3.0|RSI20-55|SL8|TP9cap12|30min|无过滤                  1.461   42422       87       53
+dev2.5|RSI20-55|SL12|TP5cap12|60min|regime              1.478   29005       96       52
+dev2.5|RSI20-55|SL8|TP5cap12|60min|regime               1.476   29006       96       52
+dev2.5|RSI20-55|SL12|TP7cap8|60min|regime               1.460   28983       92       51
+dev2.5|RSI20-55|SL8|TP7cap8|60min|regime                1.459   28984       92       51
+dev2.5|RSI20-55|SL12|TP9cap8|60min|regime               1.457   28977       91       51
+dev2.5|RSI20-55|SL8|TP9cap8|60min|regime                1.456   28978       91       51
+dev3.0|RSI20-55|SL12|TP5cap8|30min|无过滤                  1.460   42440       87       51
+dev3.0|RSI20-55|SL8|TP5cap8|30min|无过滤                   1.460   42440       87       51
+dev3.0|RSI20-55|SL12|TP7cap8|30min|无过滤                  1.457   42428       87       51
+dev3.0|RSI20-55|SL8|TP7cap8|30min|无过滤                   1.457   42428       87       51
+dev3.0|RSI20-55|SL12|TP9cap8|30min|无过滤                  1.455   42422       87       51
+dev3.0|RSI20-55|SL8|TP9cap8|30min|无过滤                   1.455   42422       87       51
+dev2.5|RSI15-60|SL12|TP5cap8|60min|regime               1.495   26473       91       50
+dev2.5|RSI15-60|SL8|TP5cap8|60min|regime                1.493   26473       91       50
+dev2.5|RSI15-60|SL12|TP7cap8|60min|regime               1.476   26464       91       50
+dev2.5|RSI15-60|SL8|TP7cap8|60min|regime                1.475   26464       91       50
+dev2.5|RSI20-55|SL12|TP7cap12|60min|regime              1.457   28981       91       50
+dev2.5|RSI20-55|SL8|TP7cap12|60min|regime               1.456   28982       91       50
+dev2.5|RSI20-55|SL12|TP9cap12|60min|regime              1.454   28975       90       50
+dev2.5|RSI20-55|SL8|TP9cap12|60min|regime               1.453   28976       90       50
+dev2.5|RSI15-60|SL8|TP9cap8|60min|regime                1.470   26459       88       50
+dev2.5|RSI15-60|SL12|TP9cap8|60min|regime               1.472   26459       87       50
+基线排名: 137/289
+
+=== 最优配置: dev2.5|RSI20-55|SL12|TP5cap8|60min|regime ===
+整体PF: 1.478 | PF>=1.4(全期,>=5笔): 96币 | 双期稳健: 53币 | 总29006笔
+
+#    币种                         全期PF     训练PF   OOS PF    笔数  OOS笔
+1    SHOP-USDT-SWAP            3.610    0.000    3.610    77    77 
+2    SNOW-USDT-SWAP            3.422    6.383    2.041   167   101 ★双期
+3    ROK-USDT-SWAP             3.288    3.445    2.923   373   133 ★双期
+4    OKTA-USDT-SWAP            2.986    8.109    2.504   141   121 ★双期
+5    LAYER-USDT-SWAP           2.776    2.797    2.718   134    45 ★双期
+6    UNH-USDT-SWAP             2.766    2.906    2.429   233    92 ★双期
+7    FLY-USDT-SWAP             2.764    0.840    5.580    87    68 
+8    CSCO-USDT-SWAP            2.651    2.774    2.334   397   125 ★双期
+9    TWLO-USDT-SWAP            2.468    2.946    1.630   256    75 ★双期
+10   NG-USDT-SWAP              2.395    2.223    2.808   244    87 ★双期
+11   DATA-USDT-SWAP            2.392    2.832    1.829   130    61 ★双期
+12   JNJ-USDT-SWAP             2.374    2.574    2.046   222   102 ★双期
+13   COST-USDT-SWAP            2.295    2.413    2.105   357   132 ★双期
+14   POPCAT-USDT-SWAP          2.293    2.342    2.066   143    38 ★双期
+15   LUNA-USDT-SWAP            2.264    4.523    1.057   134    43 
+16   CGNX-USDT-SWAP            2.237    1.679    4.092   400   114 ★双期
+17   NOT-USDT-SWAP             2.211    1.957    3.490   104    30 ★双期
+18   OL-USDT-SWAP              2.210    2.509    1.874   177    61 ★双期
+19   KAT-USDT-SWAP             2.185    3.053    0.713   117    30 
+20   AXS-USDT-SWAP             2.178    3.972    0.682   116    32 
+21   FWDI-USDT-SWAP            2.145    2.161    2.138   131    98 ★双期
+22   POET-USDT-SWAP            2.143    1.897    4.304   257    51 ★双期
+23   OSCR-USDT-SWAP            2.139    2.347    1.933   247   120 ★双期
+24   BICO-USDT-SWAP            2.106    1.920    2.598   109    19 ★双期
+25   GRAM-USDT-SWAP            2.048    1.584    5.019   104    32 ★双期
+26   ZRO-USDT-SWAP             2.039    2.202    1.484    90    27 ★双期
+27   SOFTBANK-USDT-SWAP        1.966    2.167    1.613   274   107 ★双期
+28   TTMI-USDT-SWAP            1.956    2.147    1.359   358    79 
+29   RDW-USDT-SWAP             1.953    2.249    1.467   228    62 ★双期
+30   HBAR-USDT-SWAP            1.924    2.519    0.785   132    38 
+
+最优参数已保存: scripts/mr_opt_params.json

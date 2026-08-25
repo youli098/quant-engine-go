@@ -73,3 +73,13 @@ bt_adx2
 bt_scan
 # cmd/backtest 是回测器源码，必须入库（上面的 /backtest 只匹配根目录同名二进制）
 !cmd/backtest/
+
+# 训练/回测缓存产物（本地保留，不入库；已tracked文件不受影响）
+*.pkl
+scripts/ml_*_results/*.json
+scripts/ml_*_results/*.csv
+scripts/ml_shortterm_results/
+scripts/scan_long_out/
+scripts/bt_archive/
+results/
+scripts/__pycache__/

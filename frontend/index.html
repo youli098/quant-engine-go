@@ -1769,13 +1769,13 @@
                         </div>
                         <div class="monitor-stat">
                             <span class="monitor-stat-label">WS推送延迟</span>
-                            <span class="monitor-stat-value" :class="monitor.latency.ws < 100 ? 'good' : monitor.latency.ws < 500 ? 'warn' : 'bad'">
+                            <span class="monitor-stat-value" :class="latencyClass('ws')">
                                 {{ monitor.latency.ws }}ms
                             </span>
                         </div>
                         <div class="monitor-stat">
                             <span class="monitor-stat-label">REST响应</span>
-                            <span class="monitor-stat-value" :class="monitor.latency.rest < 200 ? 'good' : monitor.latency.rest < 1000 ? 'warn' : 'bad'">
+                            <span class="monitor-stat-value" :class="latencyClass('rest')">
                                 {{ monitor.latency.rest }}ms
                             </span>
                         </div>
@@ -1816,32 +1816,55 @@
                             </span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">置信度阈值</span>
-                            <span class="monitor-stat-value">{{ (mlStats.current_threshold * 100).toFixed(0) }}%</span>
+                            <span class="monitor-stat-label">模型</span>
+                            <span class="monitor-stat-value">{{ mlStats.model }}</span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">ML胜率</span>
-                            <span class="monitor-stat-value" :class="mlStats.win_rate >= 0.6 ? 'good' : mlStats.win_rate >= 0.5 ? 'warn' : 'bad'">
-                                {{ (mlStats.win_rate * 100).toFixed(1) }}%
+                            <span class="monitor-stat-label">特征数</span>
+                            <span class="monitor-stat-value">{{ mlStats.feature_count }}D / {{ mlStats.num_class }}类</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">做多阈值 / 做空阈值</span>
+                            <span class="monitor-stat-value">{{ (mlStats.threshold_long * 100).toFixed(0) }}% / {{ (mlStats.threshold_short * 100).toFixed(0) }}%</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">累计ML信号</span>
+                            <span class="monitor-stat-value">{{ mlStats.signal_count }}个</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">模型否决</span>
+                            <span class="monitor-stat-value">{{ mlStats.hold_count }}个</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">信号放行率</span>
+                            <span class="monitor-stat-value" :class="mlStats.pass_rate >= 30 ? 'good' : 'warn'">
+                                {{ mlStats.pass_rate.toFixed(1) }}%
                             </span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">ML过滤信号</span>
-                            <span class="monitor-stat-value">{{ mlStats.ml_filtered }}个</span>
-                        </div>
-                        <div class="monitor-stat">
-                            <span class="monitor-stat-label">ML放行信号</span>
-                            <span class="monitor-stat-value">{{ mlStats.ml_passed }}个</span>
-                        </div>
-                        <div class="monitor-stat">
-                            <span class="monitor-stat-label">回滚次数</span>
-                            <span class="monitor-stat-value" :class="mlStats.rollback_count > 0 ? 'warn' : 'good'">
-                                {{ mlStats.rollback_count }}次
+                            <span class="monitor-stat-label">最近信号</span>
+                            <span class="monitor-stat-value">
+                                <span v-if="mlStats.last_dir" :class="mlStats.last_dir === 'buy' ? 'good' : 'bad'">
+                                    {{ mlStats.last_dir === 'buy' ? '做多' : '做空' }} {{ (mlStats.last_conf * 100).toFixed(1) }}%
+                                </span>
+                                <span v-else>-</span>
                             </span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">ML交易记录</span>
-                            <span class="monitor-stat-value">{{ mlStats.trade_count }}笔</span>
+                            <span class="monitor-stat-label">实盘交易</span>
+                            <span class="monitor-stat-value">{{ mlStats.trade_total }}笔 (胜{{ mlStats.trade_wins }} 负{{ mlStats.trade_losses }})</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">实盘胜率</span>
+                            <span class="monitor-stat-value" :class="parseFloat(mlStats.trade_win_rate) >= 55 ? 'good' : 'warn'">
+                                {{ mlStats.trade_win_rate }}%
+                            </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">实盘盈亏</span>
+                            <span class="monitor-stat-value" :class="parseFloat(mlStats.trade_pnl_pct) >= 0 ? 'good' : 'bad'">
+                                {{ mlStats.trade_pnl_pct }}%
+                            </span>
                         </div>
                     </div>
                 </div>

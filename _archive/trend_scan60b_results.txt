@@ -1,0 +1,190 @@
+=== 趋势跟随参数扫描 v2 (60天全量, 418币, 120配置) ===
+入场: 动量mom / 唐奇安突破don24/don48 / EMA9-21趋势状态emaX
+止损: 1.5/2.5x ATR% | 出场: 纯吊灯trailNoEma / 吊灯+EMA破位trail / 2R-4R固定止盈
+持仓: 360/720/1440分钟 | 顺势regime过滤 | 杠12x 费0.04 ATR%>5不进场
+训练: 前40天 | OOS: 后20天 | 稳健达标=双期PF>=1.4 (训练>=5笔,OOS>=3笔)
+
+配置                                           整体PF     总笔数   PF14全期   PF14纯币     双期稳健
+--------------------------------------------------------------------------------------
+don48|SL2.5xATR|tp4r|360min                 0.787   60179       13       10        3
+don48|SL2.5xATR|tp4r|1440min                0.787   60151       13       10        3
+don48|SL2.5xATR|tp4r|720min                 0.787   60151       13       10        3
+don48|SL1.5xATR|tp4r|360min                 0.818   61665       12        6        3
+don48|SL1.5xATR|tp4r|720min                 0.818   61638       12        6        3
+don48|SL1.5xATR|tp4r|1440min                0.818   61638       12        6        3
+don48|SL2.5xATR|tp2r|360min                 0.839   62810       11        7        3
+don48|SL2.5xATR|tp2r|1440min                0.839   62801       11        7        3
+don48|SL2.5xATR|tp2r|720min                 0.839   62801       11        7        3
+don48|SL2.5xATR|tp3r|360min                 0.804   60782       11        8        2
+don48|SL2.5xATR|tp3r|1440min                0.803   60761       11        8        2
+don48|SL2.5xATR|tp3r|720min                 0.803   60761       11        8        2
+don48|SL1.5xATR|tp2r|360min                 0.868   65496       10        6        2
+don48|SL1.5xATR|tp2r|720min                 0.868   65487       10        6        2
+don48|SL1.5xATR|tp2r|1440min                0.868   65487       10        6        2
+don24|SL1.5xATR|tp2r|360min                 0.890   91795        6        3        2
+don24|SL1.5xATR|tp2r|1440min                0.889   91777        6        3        2
+don24|SL1.5xATR|tp2r|720min                 0.889   91778        6        3        2
+don24|SL2.5xATR|tp2r|360min                 0.867   88619        6        3        2
+don24|SL2.5xATR|tp2r|1440min                0.867   88601        6        3        2
+don24|SL2.5xATR|tp2r|720min                 0.867   88602        6        3        2
+don24|SL1.5xATR|trailNoEma|1440min          0.663   73296        2        0        2
+don48|SL1.5xATR|tp3r|360min                 0.842   62860       13        8        1
+don48|SL1.5xATR|tp3r|720min                 0.841   62839       13        8        1
+don48|SL1.5xATR|tp3r|1440min                0.841   62839       13        8        1
+don24|SL1.5xATR|tp4r|720min                 0.844   86799       10        3        1
+don24|SL1.5xATR|tp4r|1440min                0.844   86798       10        3        1
+don24|SL1.5xATR|tp4r|360min                 0.844   86837        9        3        1
+don24|SL2.5xATR|tp4r|360min                 0.815   85156        8        5        1
+don24|SL2.5xATR|tp4r|720min                 0.814   85115        8        5        1
+don24|SL2.5xATR|tp4r|1440min                0.814   85114        8        5        1
+don24|SL2.5xATR|tp3r|360min                 0.829   85937        6        3        1
+don24|SL2.5xATR|tp3r|720min                 0.829   85909        6        3        1
+don24|SL2.5xATR|tp3r|1440min                0.829   85908        6        3        1
+don24|SL1.5xATR|tp3r|360min                 0.864   88378        5        2        1
+don24|SL1.5xATR|tp3r|720min                 0.864   88350        5        2        1
+don24|SL1.5xATR|tp3r|1440min                0.864   88349        5        2        1
+don48|SL1.5xATR|trailNoEma|360min           0.628   59939        5        2        1
+don48|SL1.5xATR|trailNoEma|1440min          0.621   56689        5        2        1
+emaX|SL2.5xATR|trailNoEma|1440min           0.735  123657        3        0        1
+don24|SL2.5xATR|trailNoEma|1440min          0.707   65429        3        1        1
+emaX|SL1.5xATR|trailNoEma|1440min           0.679  165168        3        0        1
+don48|SL1.5xATR|trailNoEma|720min           0.623   57683        3        1        1
+don24|SL1.5xATR|trailNoEma|360min           0.668   78400        2        0        1
+don24|SL1.5xATR|trailNoEma|720min           0.664   74753        1        0        1
+don24|SL1.5xATR|trail|360min                0.612   97026        1        0        1
+don24|SL1.5xATR|trail|1440min               0.611   96996        1        0        1
+don24|SL1.5xATR|trail|720min                0.611   96997        1        0        1
+emaX|SL2.5xATR|tp2r|1440min                 0.875  270268        3        2        0
+emaX|SL2.5xATR|tp2r|720min                  0.875  270269        3        2        0
+emaX|SL2.5xATR|tp2r|360min                  0.875  270322        3        2        0
+mom|SL2.5xATR|tp2r|1440min                  0.870  338249        3        2        0
+mom|SL2.5xATR|tp2r|720min                   0.870  338250        3        2        0
+mom|SL2.5xATR|tp2r|360min                   0.870  338306        3        2        0
+mom|SL1.5xATR|tp3r|1440min                  0.865  336018        3        2        0
+mom|SL1.5xATR|tp3r|360min                   0.865  336102        3        2        0
+mom|SL1.5xATR|tp3r|720min                   0.865  336020        3        2        0
+emaX|SL2.5xATR|tp3r|360min                  0.837  260922        3        2        0
+emaX|SL2.5xATR|tp3r|1440min                 0.837  260839        3        2        0
+emaX|SL2.5xATR|tp3r|720min                  0.837  260841        3        2        0
+mom|SL2.5xATR|tp3r|360min                   0.832  327649        3        2        0
+mom|SL2.5xATR|tp3r|1440min                  0.832  327564        3        2        0
+mom|SL2.5xATR|tp3r|720min                   0.832  327566        3        2        0
+mom|SL2.5xATR|tp4r|360min                   0.821  324693        3        2        0
+mom|SL2.5xATR|tp4r|1440min                  0.821  324567        3        2        0
+mom|SL2.5xATR|tp4r|720min                   0.821  324569        3        2        0
+don24|SL2.5xATR|trailNoEma|360min           0.712   70551        3        1        0
+don48|SL2.5xATR|trailNoEma|360min           0.682   53321        3        1        0
+don48|SL2.5xATR|trailNoEma|1440min          0.675   50053        3        1        0
+don48|SL1.5xATR|trail|360min                0.580   70101        3        2        0
+don48|SL1.5xATR|trail|720min                0.580   70081        3        2        0
+don48|SL1.5xATR|trail|1440min               0.580   70081        3        2        0
+emaX|SL1.5xATR|tp2r|1440min                 0.900  282984        2        1        0
+emaX|SL1.5xATR|tp2r|720min                  0.900  282985        2        1        0
+emaX|SL1.5xATR|tp2r|360min                  0.900  283037        2        1        0
+mom|SL1.5xATR|tp2r|1440min                  0.892  351573        2        1        0
+mom|SL1.5xATR|tp2r|720min                   0.892  351574        2        1        0
+mom|SL1.5xATR|tp2r|360min                   0.892  351629        2        1        0
+emaX|SL1.5xATR|tp3r|1440min                 0.871  268870        2        1        0
+emaX|SL1.5xATR|tp3r|720min                  0.871  268872        2        1        0
+emaX|SL1.5xATR|tp3r|360min                  0.870  268953        2        1        0
+emaX|SL1.5xATR|tp4r|360min                  0.847  262935        2        1        0
+emaX|SL1.5xATR|tp4r|1440min                 0.847  262819        2        1        0
+emaX|SL1.5xATR|tp4r|720min                  0.847  262821        2        1        0
+mom|SL1.5xATR|tp4r|360min                   0.840  329421        2        1        0
+mom|SL1.5xATR|tp4r|1440min                  0.840  329303        2        1        0
+mom|SL1.5xATR|tp4r|720min                   0.840  329305        2        1        0
+emaX|SL2.5xATR|tp4r|360min                  0.825  258295        2        1        0
+emaX|SL2.5xATR|tp4r|1440min                 0.825  258171        2        1        0
+emaX|SL2.5xATR|tp4r|720min                  0.825  258173        2        1        0
+don24|SL2.5xATR|trailNoEma|720min           0.708   66889        2        1        0
+don48|SL2.5xATR|trailNoEma|720min           0.677   51052        2        1        0
+don48|SL2.5xATR|trail|360min                0.642   63869        2        2        0
+don48|SL2.5xATR|trail|1440min               0.641   63846        2        2        0
+don48|SL2.5xATR|trail|720min                0.641   63846        2        2        0
+mom|SL2.5xATR|trailNoEma|360min             0.750  150445        1        0        0
+mom|SL2.5xATR|trailNoEma|720min             0.746  141870        1        0        0
+mom|SL2.5xATR|trailNoEma|1440min            0.745  139300        1        0        0
+emaX|SL2.5xATR|trailNoEma|360min            0.740  133702        1        0        0
+emaX|SL2.5xATR|trailNoEma|720min            0.736  126024        1        0        0
+mom|SL2.5xATR|trail|360min                  0.699  348471        1        0        0
+mom|SL2.5xATR|trail|1440min                 0.699  348350        1        0        0
+mom|SL2.5xATR|trail|720min                  0.699  348351        1        0        0
+emaX|SL2.5xATR|trail|360min                 0.697  281258        1        0        0
+emaX|SL2.5xATR|trail|1440min                0.697  281146        1        0        0
+emaX|SL2.5xATR|trail|720min                 0.697  281147        1        0        0
+mom|SL1.5xATR|trailNoEma|360min             0.691  195773        1        0        0
+mom|SL1.5xATR|trailNoEma|720min             0.687  187252        1        0        0
+mom|SL1.5xATR|trailNoEma|1440min            0.686  184690        1        0        0
+emaX|SL1.5xATR|trailNoEma|360min            0.684  175165        1        0        0
+emaX|SL1.5xATR|trailNoEma|720min            0.680  167529        1        0        0
+mom|SL1.5xATR|trail|360min                  0.646  384448        1        0        0
+mom|SL1.5xATR|trail|1440min                 0.646  384335        1        0        0
+mom|SL1.5xATR|trail|720min                  0.646  384336        1        0        0
+emaX|SL1.5xATR|trail|360min                 0.644  315673        1        0        0
+emaX|SL1.5xATR|trail|1440min                0.644  315568        1        0        0
+emaX|SL1.5xATR|trail|720min                 0.644  315569        1        0        0
+don24|SL2.5xATR|trail|360min                0.664   89746        0        0        0
+don24|SL2.5xATR|trail|1440min               0.664   89711        0        0        0
+don24|SL2.5xATR|trail|720min                0.664   89712        0        0        0
+
+=== 最优配置: don48|SL2.5xATR|tp4r|360min ===
+整体PF: 0.787 | PF>=1.4(全期,>=5笔): 13币 (纯加密10) | 双期稳健PF>=1.4: 3币 (纯加密2)
+
+#    币种                         全期PF     训练PF   OOS PF    笔数  OOS笔 分类
+1    XRP-USDT-SWAP             2.182    0.671    5.833   151    57 加密
+2    META-USDT-SWAP            2.063    2.162    1.816   141    54 美股★双期
+3    ICX-USDT-SWAP             1.905    0.802    3.034    78    48 加密
+4    UNI-USDT-SWAP             1.656    1.166    2.800   131    46 加密
+5    ZEC-USDT-SWAP             1.648    1.117    2.821   125    45 加密
+6    SKDD-USDT-SWAP            1.639    0.000    1.639    28    28 美股
+7    HYUNDAI-USDT-SWAP         1.607    1.385    1.913   122    64 美股
+8    APR-USDT-SWAP             1.594    1.217    1.951   106    35 加密
+9    KAITO-USDT-SWAP           1.514    1.454    1.626   145    52 加密★双期
+10   TRX-USDT-SWAP             1.497    1.319    1.925   152    55 加密
+11   ACT-USDT-SWAP             1.497    1.422    1.647   150    55 加密★双期
+12   BICO-USDT-SWAP            1.481    0.480    2.097   147    57 加密
+13   GRASS-USDT-SWAP           1.406    1.431    1.319   124    40 加密
+14   BOME-USDT-SWAP            1.387    0.714    2.385   150    52 加密
+15   NIGHT-USDT-SWAP           1.357    1.491    1.115   159    56 加密
+16   SMCI-USDT-SWAP            1.345    1.269    1.596   163    54 美股
+17   DYDX-USDT-SWAP            1.331    1.510    0.951   133    47 加密
+18   AXTI-USDT-SWAP            1.327    1.871    0.767   159    60 美股
+19   CRWV-USDT-SWAP            1.322    1.379    1.237   160    63 美股
+20   CRO-USDT-SWAP             1.311    0.928    1.923   152    60 加密
+21   BEAT-USDT-SWAP            1.248    0.614    2.018   153    59 加密
+22   WLD-USDT-SWAP             1.242    0.923    2.388   136    44 加密
+23   KIOXIA-USDT-SWAP          1.234    1.107    1.611   159    57 美股
+24   LINK-USDT-SWAP            1.216    0.809    1.847   162    61 加密
+25   TRUMP-USDT-SWAP           1.210    0.196    3.156   143    46 加密
+26   TSLA-USDT-SWAP            1.210    1.418    0.734   185    75 美股
+27   ENS-USDT-SWAP             1.200    0.510    3.927   159    53 加密
+28   SOPH-USDT-SWAP            1.198    1.088    1.337   161    57 加密
+29   SHIB-USDT-SWAP            1.177    1.187    1.164   136    52 加密
+30   ETH-USDT-SWAP             1.173    0.706    2.406   137    47 加密
+31   BTC-USDT-SWAP             1.171    0.611    3.389   159    48 加密
+32   ROBO-USDT-SWAP            1.168    1.040    1.339   124    45 加密
+33   AAOI-USDT-SWAP            1.163    1.018    1.435   162    52 美股
+34   DOGE-USDT-SWAP            1.153    0.701    1.967   144    49 加密
+35   BCH-USDT-SWAP             1.146    0.773    1.912   152    54 加密
+36   MSTR-USDT-SWAP            1.143    1.027    1.411   158    56 美股
+37   HMSTR-USDT-SWAP           1.122    1.358    0.761   156    65 加密
+38   ONE-USDT-SWAP             1.120    1.103    1.141   135    45 加密
+39   MUBARAK-USDT-SWAP         1.117    0.697    1.494   179    63 加密
+40   XLM-USDT-SWAP             1.114    1.005    1.345   156    60 加密
+
+=== 该配置全部 PF>=1.4 币种 (>=5笔) ===
+XRP-USDT-SWAP          PF=2.182 训练=0.671 OOS=5.833 151笔
+META-USDT-SWAP         PF=2.063 训练=2.162 OOS=1.816 141笔 (双期稳健)
+ICX-USDT-SWAP          PF=1.905 训练=0.802 OOS=3.034 78笔
+UNI-USDT-SWAP          PF=1.656 训练=1.166 OOS=2.800 131笔
+ZEC-USDT-SWAP          PF=1.648 训练=1.117 OOS=2.821 125笔
+SKDD-USDT-SWAP         PF=1.639 训练=0.000 OOS=1.639 28笔
+HYUNDAI-USDT-SWAP      PF=1.607 训练=1.385 OOS=1.913 122笔
+APR-USDT-SWAP          PF=1.594 训练=1.217 OOS=1.951 106笔
+KAITO-USDT-SWAP        PF=1.514 训练=1.454 OOS=1.626 145笔 (双期稳健)
+TRX-USDT-SWAP          PF=1.497 训练=1.319 OOS=1.925 152笔
+ACT-USDT-SWAP          PF=1.497 训练=1.422 OOS=1.647 150笔 (双期稳健)
+BICO-USDT-SWAP         PF=1.481 训练=0.480 OOS=2.097 147笔
+GRASS-USDT-SWAP        PF=1.406 训练=1.431 OOS=1.319 124笔
+
+PF>=1.4名单已保存: scripts/trend_pf14_60d_v2.txt (13币)

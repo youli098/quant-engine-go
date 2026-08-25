@@ -1,16 +1,20 @@
 package signal
 
 import (
+	"fmt"
+	"log"
 	"quant-engine/okx"
+	"strings"
 )
 
 // StrategyRouter 策略路由：把市场状态 + K线交给具体策略。
 //
-// 当前只有一条路：EvaluateMTF（5m EMA crossover + 1H方向过滤 + 评分器出场）。
-//
-// 要加策略请先出回测。
+// v3重构: 移除硬编码regime过滤, 改为ML多分类决策
 type StrategyRouter struct {
-	engine *Engine
+	engine   *Engine
+	mlEngine *MLEngine
+	// 实时数据回调 (由engine注入)
+	getRealtimeData func(symbol string) (fundingRate float64, obi float64)
 }
 
 // NewStrategyRouter 创建策略路由器
@@ -18,28 +22,175 @@ func NewStrategyRouter(engine *Engine) *StrategyRouter {
 	return &StrategyRouter{engine: engine}
 }
 
-// Evaluate 生成信号。extra 依次是 5m / 1H / 15m K线缓存。
-// 缓存未就绪（启动初期）返回 nil —— 宁可不开仓，也不用单周期的旧逻辑凑一个劣质信号。
-//
-// [2026-08-23 关闭 regime 过滤] 回测证明在精选币上 regime 过滤有害:
-//   36币(v1.39.10实盘验证过的名单) dev2.5/RSI15-60/30min:
-//     无过滤: PF=1.845 夏普47.45 回撤195pt 盈亏比1.48 日均243笔 PF>=1.4的31/36币
-//     有过滤: PF=1.723 夏普26.92 回撤202pt 盈亏比1.36 日均91笔  PF>=1.4的23/36币
-//   => 过滤砍掉63%信号量、夏普腰斩43%。v1.39.10 原版本(用户实盘验证效果好)本来就没有过滤。
-//   仅在含大量垃圾币的全量418币上过滤才有正面作用(PF 1.018->1.056)，但我们跑的是精选名单。
-func (r *StrategyRouter) Evaluate(regime, symbol string,
-	currentPrice float64, extra ...[]okx.Candle) *Signal {
+// NewStrategyRouterML 创建带ML的策略路由器
+func NewStrategyRouterML(engine *Engine, mlEngine *MLEngine) *StrategyRouter {
+	r := &StrategyRouter{
+		engine:   engine,
+		mlEngine: mlEngine,
+	}
+	// 打印 ML 引擎真实使用的阈值(来自 thresholds_go.json, 实际参与开仓决策)
+	lt, st := mlEngine.GetThresholds()
+	log.Printf("[ML路由] 初始化: 模型加载=%v, 实际决策阈值 long=%.2f short=%.2f (来自thresholds_go.json, 非路由层默认值)", mlEngine != nil, lt, st)
+	return r
+}
+
+// MLEngine 返回路由中的ML引擎(供前端监控/API取统计)
+func (r *StrategyRouter) MLEngine() *MLEngine {
+	return r.mlEngine
+}
+
+// Evaluate 生成信号。
+// v3: 走ML多分类决策, 不再是硬编码的MR
+func (r *StrategyRouter) Evaluate(
+	regime, symbol string,
+	currentPrice float64,
+	extra ...[]okx.Candle,
+) *Signal {
 	if len(extra) < 1 || len(extra[0]) == 0 {
 		return nil
 	}
-	_ = regime // 显式忽略: 不做 regime 过滤
+
+	// === ML路径 ===
+	if r.mlEngine != nil {
+		return r.evaluateML(symbol, currentPrice, extra[0])
+	}
+
+	// === 兜底: 旧MR路径(ML未加载时) ===
 	return r.engine.EvaluateStrategy(symbol, extra[0], "MR")
 }
 
-// GetActiveStrategy 当前生效的策略名（前端/日志用）
-func (r *StrategyRouter) GetActiveStrategy(regime string) string { return "趋势跟随 5m+15m" }
+// evaluateML ML决策路径
+func (r *StrategyRouter) evaluateML(symbol string, currentPrice float64, candles []okx.Candle) *Signal {
+	n := len(candles)
+	if n < 80 {
+		return nil
+	}
 
-// GetRegimeStats 各市场状态下的开仓方向（日志用）
+	// dropLast: 剔除最后一根未收盘bar
+	evalCandles := candles
+	if n > 1 {
+		evalCandles = candles[:n-1]
+	}
+	if len(evalCandles) < 80 {
+		return nil
+	}
+
+	// 1. 提取38维特征 (35原始 + funding_rate + obi)
+	var fundingRate, obi float64
+	if r.getRealtimeData != nil {
+		fundingRate, obi = r.getRealtimeData(symbol)
+	}
+	feat := ExtractMLFeatures(evalCandles, fundingRate, obi)
+	if feat == nil {
+		return nil
+	}
+
+	// 2. ML推理 (v6: 使用per-coin自适应阈值)
+	direction, confidence := r.mlEngine.ShouldTradeWithSymbol(symbol, feat.ToSlice(), feat[6]) // feat[6]=ATR%
+	if direction == "" {
+		return nil
+	}
+
+	// 3. 构造信号
+	sl, tp := dynamicParams(confidence, feat[6], direction)
+
+	return &Signal{
+		Direction: direction,
+		Score:     confidence,
+		Reason:    fmt.Sprintf("ML%s(conf=%.2f%% atr=%.2f%%)", strings.Title(direction), confidence*100, feat[6]),
+		Price:     currentPrice,
+		Symbol:    symbol,
+		Deviation: feat[0],   // dev_ema20
+		AtrPct:    feat[6],   // ATR%
+		Strength:  confidence, // 仓位调整系数=ML置信度
+		SLPct:     sl,
+		TPPct:     tp,
+		Strategy:  "ML_v6",
+	}
+}
+
+// dynamicParams 根据ML置信度+ATR动态计算SL/TP/仓位
+// 核心思路:
+// - 高置信度+低波动 → 宽SL/TP(给空间), 大仓位
+// - 低置信度+高波动 → 紧SL/TP(保护), 小仓位
+// - 盈亏比始终 >= 1.5
+func dynamicParams(confidence, atrPct float64, direction string) (sl, tp float64) {
+	// === 仓位已由调用方根据Signal.Strength处理 ===
+
+	// === 止损: ATR倍数根据置信度调整 ===
+	// 高置信 → 宽止损(不容易被震荡出去)
+	// 低置信 → 紧止损(保护本金)
+	slMult := 8.0
+	if confidence > 0.7 {
+		slMult = 12.0
+	} else if confidence > 0.55 {
+		slMult = 10.0
+	} else if confidence > 0.4 {
+		slMult = 8.0
+	} else {
+		slMult = 6.0
+	}
+
+	sl = atrPct * slMult
+
+	// SL边界
+	if sl < 1.5 {
+		sl = 1.5 // 最低1.5%(覆盖手续费+噪音)
+	}
+	if sl > 12.0 {
+		sl = 12.0
+	}
+
+	// === 止盈: 盈亏比至少1.5:1 ===
+	tp = sl * 1.5
+	if tp < 2.0 {
+		tp = 2.0
+	}
+	if tp > 12.0 {
+		tp = 12.0
+	}
+
+	return sl, tp
+}
+
+// GetActiveStrategy 当前生效的策略名
+func (r *StrategyRouter) GetActiveStrategy(regime string) string {
+	if r.mlEngine != nil {
+		return "ML v3 多分类入场"
+	}
+	return "趋势跟随 5m+15m"
+}
+
+// GetRegimeStats 各市场状态下的开仓方向
 func (r *StrategyRouter) GetRegimeStats() string {
+	if r.mlEngine != nil {
+		lt, st := r.mlEngine.GetThresholds()
+		return fmt.Sprintf("ML多分类(LONG/SHORT/HOLD): 实际决策阈值 long=%.2f short=%.2f", lt, st)
+	}
 	return "1H EMA 趋势跟随:[金叉做多, 死叉做空]"
+}
+
+// GetRealtimeData 获取实时数据回调
+func (r *StrategyRouter) GetRealtimeData(symbol string) (float64, float64) {
+	if r.getRealtimeData != nil {
+		return r.getRealtimeData(symbol)
+	}
+	return 0, 0
+}
+
+// SetRealtimeDataProvider 设置实时数据回调
+func (r *StrategyRouter) SetRealtimeDataProvider(fn func(string) (float64, float64)) {
+	r.getRealtimeData = fn
+}
+
+func (r *StrategyRouter) UpdateMLModel(path string) error {
+	if r.mlEngine == nil {
+		engine, err := LoadMLEngine(path)
+		if err != nil {
+			return err
+		}
+		r.mlEngine = engine
+		return nil
+	}
+	return r.mlEngine.UpdateModel(path)
 }

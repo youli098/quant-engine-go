@@ -107,6 +107,37 @@ func main() {
 		cfg.MarginPerPosPct, cfg.MaxAccountLeverage, int(cfg.WSCandidateLimit))
 	eng.SetDemoMode(true) // 与 L79 的 client.SetDemo(true) 保持一致
 
+	// === [2026-08-26] 加载 ML v38 模型 (38特征/3分类/funding+OBI) ===
+	// 38维回测: PF=16.18 (100币) / PF=8.49→16.18 (35维→38维 +91%)
+	const mlModelPath = "scripts/ml_v38_results/model_v38.json"
+	const mlThreshPath = "scripts/ml_v38_results/thresholds_go.json"
+	const mlMaxRetry = 10
+	var mlEng *signal.MLEngine
+	for attempt := 1; attempt <= mlMaxRetry; attempt++ {
+		loaded, err := signal.LoadMLEngine(mlModelPath)
+		if err != nil {
+			log.Printf("[ML] 模型加载失败 (第%d/%d次): %v", attempt, mlMaxRetry, err)
+		} else if terr := loaded.LoadPerCoinThresholds(mlThreshPath); terr != nil {
+			log.Printf("[ML] per-coin阈值加载失败 (第%d/%d次): %v", attempt, mlMaxRetry, terr)
+		} else {
+			mlEng = loaded
+			break
+		}
+		backoff := time.Duration(attempt) * time.Second
+		if backoff > 10*time.Second {
+			backoff = 10 * time.Second
+		}
+		log.Printf("[ML] %v 后重试...", backoff)
+		time.Sleep(backoff)
+	}
+	if mlEng == nil {
+		log.Fatalf("[ML] 致命错误: 重试%d次仍无法加载v38模型, 拒绝以旧MR策略启动。\n"+
+			"  请检查文件是否存在且完整:\n    %s\n    %s",
+			mlMaxRetry, mlModelPath, mlThreshPath)
+	}
+	eng.SetMLEngine(mlEng)
+	log.Printf("[ML] v38模型加载成功: %d特征 → 策略路由已切到ML决策", mlEng.FeatureCount())
+
 	// 启动前端WebSocket（挂到主mux上，同一个端口8081）
 	frontendWS = engine.NewFrontendWSServer("")
 	eng.SetFrontendWS(frontendWS)
@@ -660,7 +691,29 @@ func handleMonitorStats(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleMLStats(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]interface{}{"model": "none", "accuracy": 0})
+	if eng == nil {
+		writeJSON(w, map[string]interface{}{"ml_enabled": false, "model": "none"})
+		return
+	}
+	// ML引擎统计
+	ml := eng.GetMLEngine()
+	if ml == nil {
+		writeJSON(w, map[string]interface{}{"ml_enabled": false, "model": "none"})
+		return
+	}
+	stats := ml.Stats()
+	// 叠加实盘交易统计(胜率/PF/笔数)
+	total, wins, losses, pnl := eng.GetExecutor().GetTradeStats()
+	wr := 0.0
+	if total > 0 {
+		wr = float64(wins) / float64(total) * 100
+	}
+	stats["trade_total"] = total
+	stats["trade_wins"] = wins
+	stats["trade_losses"] = losses
+	stats["trade_win_rate"] = fmt.Sprintf("%.1f", wr)
+	stats["trade_pnl_pct"] = fmt.Sprintf("%.2f", pnl)
+	writeJSON(w, stats)
 }
 
 func handleAlerts(w http.ResponseWriter, r *http.Request) {

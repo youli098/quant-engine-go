@@ -64,17 +64,16 @@ type Engine struct {
 	emaSlowInt       int
 	// [2026-08-21] 价格回溯过滤（分钟）：信号方向需与近N分钟价格变化方向一致
 	dirLookback      int
-	// [2026-08-18 Fix] 包级 var 并发读写保护：将 EvaluateMTF 读取的参数复制到 Engine 字段，
-	// 避免 NewEngine 写入包级 var 与 EvaluateMTF 并发读取产生 data race。
-	// 这些字段在 NewEngine 初始化时一次性写入，EvaluateMTF 运行时只读。
-	rsiLongBase    float64
-	slAtrMult      float64
-	tpAtrMultShort float64
-	slAtrMultLong  float64
-	tpAtrMult      float64
-	devAtrMultLong float64
-	devAtrMultShort float64
-	slFloorPct     float64
+
+	// [2026-08-24] SL/TP/RSI参数 (恢复被意外删除的字段)
+	rsiLongBase      float64 // RSI做多基础阈值
+	slAtrMult        float64 // SL ATR倍数(做空)
+	tpAtrMultShort   float64 // TP ATR倍数(做空)
+	slAtrMultLong    float64 // SL ATR倍数(做多)
+	tpAtrMult        float64 // TP ATR倍数
+	devAtrMultLong   float64 // 回撤ATR倍数(做多)
+	devAtrMultShort  float64 // 回撤ATR倍数(做空)
+	slFloorPct       float64 // SL下限百分比
 }
 
 // oiSample OI/多空比采样(用于测量期日志 + 后续融合)

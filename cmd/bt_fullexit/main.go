@@ -212,7 +212,7 @@ func main() {
 }
 
 // runMR 完整出场版: SL/TP + 盈利回撤保护 + 评分器 + 超时硬平
-// 对齐实盘 executor.go: ddThresholdLong=1.0 ddThresholdShort=3.0
+// 对齐实盘 executor.go: ddThresholdLong=2.0 ddThresholdShort=3.0
 // ddRatio=max(0.10, 0.50-peak*0.05), gate=40, minHold=5min, maxHold=60min
 // 权重 W_PNL25/W_DD25/W_WICK20/W_MOM0/W_OBI15/W_TIME15
 func runMR(c []Candle, devL, devS, slL, slS, tpM float64, rsiL, rsiS, maxH int, atrMax, tpCap float64, regimes []string) []Trade {

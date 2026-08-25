@@ -478,14 +478,14 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		StopLoss:    sl,
 		TakeProfit:  tp,
 		EntryTime:   time.Now(),
-		HoldMaxMin:  e.maxHoldMinLong, // 做多硬超时基数(config mr_max_hold_min_long=96分钟); 仅持仓超此值×2(=192分钟)且评分器未平仓才兜底强平, 平时由评分器timeTerm动态决定
+		HoldMaxMin:  e.maxHoldMinLong, // 做多硬超时上限(config mr_max_hold_min_long=120分钟); 持仓达此值即触发超时平仓(评分器路径L2178或兜底路径L1903, 均无×2); 平时由评分器timeTerm动态决定提前平
 		LotSz:       lotSz,
 		Leverage:    leverage,              // 实际动态杠杆，不是写死的10
 		CtVal:       e.ctValOf(sig.Symbol), // 合约面值: 记账/VaR/保证金需用张数×价格×CtVal; 查不到=0(下方GetTotalMarginUsed会再兜底)
 		OCOManaging: true,                  // placeOCO goroutine 即将管理此仓位
 	}
 	if sig.Direction == "sell" {
-		pos.HoldMaxMin = e.maxHoldMinShort // 做空硬超时基数(config mr_max_hold_min_short=60分钟); 仅持仓超此值×2(=120分钟)且评分器未平仓才兜底强平
+		pos.HoldMaxMin = e.maxHoldMinShort // 做空硬超时上限(config mr_max_hold_min_short=120分钟); 持仓达此值即触发超时平仓(无×2); 平时由评分器timeTerm动态决定提前平
 	}
 	e.positions[sig.Symbol] = pos
 	log.Printf("[持仓记录] %s %s 信号价=%s 张数=%s SL=%s TP=%s",
@@ -522,6 +522,14 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				// 避免两个 goroutine 各减一次导致 pendingCount 变负→持仓上限失效
 				e.mu.Lock()
 				if p, ok := e.positions[sym]; ok && p.EntryPrice == currentPrice {
+					if p.AlgoID != "" {
+						// 部分成交后 placeOCO 已挂保护单(algoId已填), 此时订单可能因剩余量被撤而报 canceled,
+						// 但仓位真实存在且有OCO保护, 删记录会导致仓位裸奔(止盈/止损/超时全部失效)。
+						// 保留本地记录, 由 placeOCO / SyncFromOKX 继续管理。
+						log.Printf("[maker超时] %s 订单canceled但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, p.AlgoID)
+						e.mu.Unlock()
+						return
+					}
 					delete(e.positions, sym)
 				}
 				e.mu.Unlock()
@@ -1125,6 +1133,26 @@ const slOrdPxMarket = "-1"
 // placeOCOWithPrice 用预计算的SL/TP直接挂OCO（重试用，不重新获取成交价）
 // PlaceOCOWithPrice 用预计算的SL/TP直接挂OCO（导出方法，供 engine 启动对账调用）
 func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl, tp float64) (string, float64) {
+	// [2026-08-24 修复] 校验TP相对当前市价合法性:
+	// OKX拒绝 TP触发价在市价另一侧(做空TP≥现价 / 做多TP≤现价), 报51277.
+	// 若越界则降到市价内侧0.1%(至少能挂上), 仍不合法则置0(只挂SL).
+	if curPx, tErr := e.client.GetTickerPrice(symbol); tErr == nil && curPx > 0 {
+		if direction == "sell" && tp >= curPx && tp > 0 {
+			tpAdj := curPx * 0.999
+			if tpAdj < curPx {
+				tp = tpAdj
+			} else {
+				tp = 0
+			}
+		} else if direction == "buy" && tp <= curPx && tp > 0 {
+			tpAdj := curPx * 1.001
+			if tpAdj > curPx {
+				tp = tpAdj
+			} else {
+				tp = 0
+			}
+		}
+	}
 	// 确认没有已存在的OCO单（防重复挂单）。
 	// [2026-08-19 修复P3] 查询失败≠无单，失败时不挂（防双挂反向开仓），交看门狗。
 	existing, exErr := e.client.GetPendingProtectAlgos(symbol)
@@ -1482,8 +1510,9 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	// [2026-08-18 Fix] 延长到30s窗口, 给OKX端OCO上链留更充裕的时间, 降低孤儿单残留概率。
 	// 若进程在重试期间被杀, 重启时engine.Start()的清理段(无活持仓币的OCO全撤)兜底。
 	go func() {
-		for attempt := 0; attempt < 10; attempt++ {
-			time.Sleep(3 * time.Second)
+		// [2026-08-29 F-03 Fix] 重试窗口从30秒延长到60秒(12次×5秒)，覆盖OCO上链延迟
+		for attempt := 0; attempt < 12; attempt++ {
+			time.Sleep(5 * time.Second)
 			algos, aerr := e.client.GetPendingProtectAlgos(symbol)
 			if aerr != nil {
 				continue
@@ -1544,10 +1573,16 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 		exitPrice, _ = e.reconcileByFills(pos)
 	}
 	if exitPrice <= 0 {
-		log.Printf("[平仓] %s %s 已平仓但成交价未知(fills+reconcile均无记录) 原因=%s 盈亏以OKX账单为准，不记账",
+		log.Printf("[平仓] %s %s 已平仓但成交价未知(fills+reconcile均无记录) 原因=%s 写入待对账记录",
 			symbol, pos.Side, reason)
 		if e.onCloseLog != nil {
 			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", symbol, pos.Side, reason))
+		}
+		// [2026-08-29 F-05 Fix] 拿不到真实成交价时不放弃记账，写 PENDING_RECONCILE 临时记录
+		// 避免 trades.db 大面积缺失平仓记录导致盈亏统计失真；SyncFromOKX/看门狗后续用真实成交价补全
+		if e.db != nil {
+			_ = e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
+				"PENDING_RECONCILE", pos.Leverage, e.fee, pos.EntryTime, e.Version)
 		}
 		e.mu.Lock()
 		e.cooldowns[symbol] = time.Now().Add(5 * time.Minute)
@@ -1896,7 +1931,7 @@ func (e *Executor) CheckPositions() {
 	}
 	var cands []timeoutCand
 	for sym, pos := range e.positions {
-		// [2026-08-13 B落地] 常规超时(做多96min/做空60min)已交给评分器timeTerm动态处理。
+		// [2026-08-24 修复] 常规超时(做多/做空均120min, 取自config mr_max_hold_min_*)已交给评分器timeTerm动态处理。
 		// 此处仅保留极端兜底: 持仓超 HoldMaxMin 仍不平(评分器永久不触发/管线挂了)→强制平, 防裸奔到强平。
 		holdMin := now.Sub(pos.EntryTime).Minutes()
 		if pos.Closing { continue } // [P0-1 Fix] 跳过已处于Close流程的持仓, 防重复强平
@@ -2034,7 +2069,7 @@ func (e *Executor) UpdateLastPPLog(symbol string) {
 // 做多降低至1.0%（扫描实证：gate1.0%做多胜率66.9%总+100%，优于线上gate2.0的55.5%胜率+124%——
 // 小资金账户浮盈常仅+1~2%就回落，gate2.0导致大部分做多单够不到保护线；gate1.0让更多单享受保护）。
 // 做空保持2.0%（扫描实证：做空gate2.0+回吐50%总+204%为各档最高，低gate反而降收益）。
-const ddThresholdLong = 1.0  // 做多启用门槛(2026-08-13 回测网格144组全扫描: gate1.0/base0.50/tA0.8/tP0.5 → PF1.50总218.7% 三段WF1.45/1.39/1.64全>1, 优于原gate0.5的PF1.40; 小资金单子浮盈0.5~1%被过早截断, 提门槛让利润多跑)
+const ddThresholdLong = 2.0  // 做多启用门槛(2026-08-24 全量418币回测: dd=2.0+hold=120min → PF1.90 WF mean=1.777 全窗口>1.4, 优于dd=1.0的PF1.50; 让小资金单子浮盈多跑)
 const ddThresholdShort = 3.0 // 做空盈利回撤保护启用门槛: 峰值>3%才激活(2026-08-18: 2.0→3.0 让赚钱单多跑)
 
 // ddRatioFor 盈利回撤保护的回吐比例；返回 0 表示该方向关闭此机制。
@@ -2441,7 +2476,7 @@ func (e *Executor) SyncFromOKX() error {
 
 	// 删除幽灵持仓（包括有pending限价单的）
 	// ⚠️ 旧逻辑会"保护"有pending限价单的本地持仓，导致：
-	//   OKX返回4个 + 本地pending1个 = positions膨胀到5 → 超过max_positions=4
+	//   OKX返回N个 + 本地pending1个 = positions膨胀到N+1 → 超过max_positions(当前5)
 	//   placeOCO goroutine 自己会处理pending订单（成交→sync下次补回, 超时→删除）
 	//
 	// 但如果 placeOCO goroutine 还在运行（OCOManaging==true），不能删：
@@ -2566,9 +2601,25 @@ func (e *Executor) SyncFromOKX() error {
 			}
 
 			// 新持仓（引擎重启恢复）：用 config 默认 SL/TP
-		slPct := e.defaultSLPct
-		tpPct := e.defaultTPPct
-		sl, tp := calcStops(p.AvgPrice, side, slPct, tpPct)
+			slPct := e.defaultSLPct
+			tpPct := e.defaultTPPct
+			sl, tp := calcStops(p.AvgPrice, side, slPct, tpPct)
+			// [2026-08-24 修复] 同步回来的仓位价格可能已大幅移动:
+			// 做空仓若现价已跌破TP触发价(TP≥现价), OKX拒绝挂OCO(51277) → 仓位裸奔.
+			// 用当前ticker价校验, TP越过现价则降到现价下方0.1%(至少能挂上), 仍不合法则只挂SL.
+			if curPx, tErr := e.client.GetTickerPrice(p.Symbol); tErr == nil && curPx > 0 {
+				if side == "sell" && tp >= curPx {
+					tp = curPx * 0.999
+					if tp >= curPx {
+						tp = 0
+					}
+				} else if side == "buy" && tp <= curPx {
+					tp = curPx * 1.001
+					if tp <= curPx {
+						tp = 0
+					}
+				}
+			}
 		holdMin := e.maxHoldMinLong
 		if side == "sell" {
 			holdMin = e.maxHoldMinShort

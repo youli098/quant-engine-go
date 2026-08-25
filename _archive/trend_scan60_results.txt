@@ -1,0 +1,108 @@
+=== 趋势跟随参数扫描 (60天全量, 418币) ===
+入场: EMA20多空 + RSI50 (momSlope加EMA20斜率确认)
+止损: 1.5/2.5/3.5 x ATR%; 出场: 吊灯移动止损 或 2R固定止盈 + EMA20破位 + 超时
+杠杆12x, 费用0.04, 波动过滤ATR%>5不进场
+训练期: 前40天 | OOS: 后20天 | 稳健达标=训练PF>=1.4 且 OOS PF>=1.4 (训练>=5笔,OOS>=3笔)
+
+配置                                         整体PF    总笔数   PF14全期   PF14纯币     双期稳健
+------------------------------------------------------------------------------------
+momSlope|SL1.5xATR|tp2r|120min|顺势         0.903 280251        3        2        0
+momSlope|SL1.5xATR|tp2r|360min|顺势         0.899 270448        3        2        0
+momSlope|SL2.5xATR|tp2r|120min|顺势         0.876 268699        3        2        0
+mom|SL2.5xATR|tp2r|120min|顺势              0.873 349697        3        2        0
+momSlope|SL2.5xATR|tp2r|360min|顺势         0.873 258042        3        2        0
+mom|SL2.5xATR|tp2r|360min|顺势              0.870 338306        3        2        0
+mom|SL3.5xATR|tp2r|120min|顺势              0.846 344481        3        2        0
+mom|SL3.5xATR|tp2r|360min|顺势              0.840 330470        3        2        0
+mom|SL1.5xATR|tp2r|120min|顺势              0.896 362190        2        1        0
+mom|SL1.5xATR|tp2r|360min|顺势              0.892 351629        2        1        0
+momSlope|SL3.5xATR|tp2r|120min|顺势         0.850 264200        2        1        0
+momSlope|SL3.5xATR|tp2r|360min|顺势         0.843 251087        2        1        0
+mom|SL3.5xATR|trail|120min|顺势             0.771 349173        1        0        0
+momSlope|SL3.5xATR|trail|120min|顺势        0.770 268789        1        0        0
+mom|SL3.5xATR|trail|360min|顺势             0.748 331451        1        0        0
+momSlope|SL3.5xATR|trail|360min|顺势        0.746 252606        1        0        0
+mom|SL2.5xATR|trail|120min|顺势             0.716 362714        1        0        0
+momSlope|SL2.5xATR|trail|120min|顺势        0.713 281725        1        0        0
+mom|SL2.5xATR|trail|360min|顺势             0.699 348471        1        0        0
+momSlope|SL2.5xATR|trail|360min|顺势        0.695 268764        1        0        0
+mom|SL1.5xATR|trail|120min|顺势             0.654 396384        1        0        0
+momSlope|SL1.5xATR|trail|120min|顺势        0.652 313520        1        0        0
+mom|SL1.5xATR|trail|360min|顺势             0.646 384448        1        0        0
+momSlope|SL1.5xATR|trail|360min|顺势        0.643 302698        1        0        0
+mom|SL1.5xATR|tp2r|120min|无过滤             0.885 798885        0        0        0
+momSlope|SL1.5xATR|tp2r|120min|无过滤        0.884 712343        0        0        0
+mom|SL1.5xATR|tp2r|360min|无过滤             0.882 769824        0        0        0
+momSlope|SL1.5xATR|tp2r|360min|无过滤        0.880 684654        0        0        0
+mom|SL2.5xATR|tp2r|120min|无过滤             0.869 771783        0        0        0
+mom|SL2.5xATR|tp2r|360min|无过滤             0.865 740948        0        0        0
+momSlope|SL2.5xATR|tp2r|120min|无过滤        0.865 686557        0        0        0
+momSlope|SL2.5xATR|tp2r|360min|无过滤        0.862 657165        0        0        0
+mom|SL3.5xATR|tp2r|120min|无过滤             0.846 760662        0        0        0
+momSlope|SL3.5xATR|tp2r|120min|无过滤        0.842 676296        0        0        0
+mom|SL3.5xATR|tp2r|360min|无过滤             0.841 724296        0        0        0
+momSlope|SL3.5xATR|tp2r|360min|无过滤        0.836 641621        0        0        0
+mom|SL3.5xATR|trail|120min|无过滤            0.777 770828        0        0        0
+momSlope|SL3.5xATR|trail|120min|无过滤       0.771 686062        0        0        0
+mom|SL3.5xATR|trail|360min|无过滤            0.755 724873        0        0        0
+momSlope|SL3.5xATR|trail|360min|无过滤       0.749 642637        0        0        0
+mom|SL2.5xATR|trail|120min|无过滤            0.719 801761        0        0        0
+momSlope|SL2.5xATR|trail|120min|无过滤       0.712 715664        0        0        0
+mom|SL2.5xATR|trail|360min|无过滤            0.702 764098        0        0        0
+momSlope|SL2.5xATR|trail|360min|无过滤       0.694 680160        0        0        0
+mom|SL1.5xATR|trail|120min|无过滤            0.654 878395        0        0        0
+momSlope|SL1.5xATR|trail|120min|无过滤       0.650 788028        0        0        0
+mom|SL1.5xATR|trail|360min|无过滤            0.644 845876        0        0        0
+momSlope|SL1.5xATR|trail|360min|无过滤       0.639 757405        0        0        0
+
+=== 最优配置: momSlope|SL1.5xATR|tp2r|120min|顺势 ===
+整体PF: 0.903 | PF>=1.4(全期,>=5笔): 3币 (纯加密2) | 双期稳健PF>=1.4: 0币 (纯加密0)
+
+#    币种                         全期PF     训练PF   OOS PF    笔数  OOS笔 分类
+1    OPENAI-USDT-SWAP          1.740    2.233    0.781   620   194 美股
+2    LAB-USDT-SWAP             1.641    1.716    1.314   804   269 加密
+3    BICO-USDT-SWAP            1.447    0.842    1.786   767   298 加密
+4    AEON-USDT-SWAP            1.299    1.193    1.330   363   296 加密
+5    BEAT-USDT-SWAP            1.294    0.866    1.758   817   309 加密
+6    TSLA-USDT-SWAP            1.275    1.370    1.035   752   280 美股
+7    SLX-USDT-SWAP             1.234    1.288    1.024   803   263 加密
+8    CRO-USDT-SWAP             1.227    0.971    1.652   733   271 加密
+9    MMT-USDT-SWAP             1.217    1.284    1.121   743   255 加密
+10   MRVL-USDT-SWAP            1.213    1.184    1.309   636   197 美股
+11   XRP-USDT-SWAP             1.203    0.932    1.491   707   272 加密
+12   KAITO-USDT-SWAP           1.195    1.059    1.479   850   308 加密
+13   KORU-USDT-SWAP            1.194    1.248    1.064   715   267 美股
+14   HBAR-USDT-SWAP            1.192    1.162    1.246   671   279 加密
+15   SNDK-USDT-SWAP            1.181    1.184    1.174   805   297 美股
+16   MVLL-USDT-SWAP            1.172    1.249    1.040   655   271 美股
+17   AMD-USDT-SWAP             1.172    1.302    0.868   678   244 美股
+18   SNXX-USDT-SWAP            1.163    1.330    1.002   540   318 美股
+19   MUU-USDT-SWAP             1.159    1.246    0.986   608   242 美股
+20   RAM-USDT-SWAP             1.155    1.223    1.043   652   299 美股
+21   BABY-USDT-SWAP            1.152    0.850    1.508   662   278 加密
+22   NBIS-USDT-SWAP            1.151    1.229    0.988   797   282 美股
+23   GALA-USDT-SWAP            1.150    0.931    1.513   739   259 加密
+24   OP-USDT-SWAP              1.148    1.016    1.385   723   277 加密
+25   ASTS-USDT-SWAP            1.145    1.308    0.872   627   231 美股
+26   NIGHT-USDT-SWAP           1.143    1.243    0.955   683   252 加密
+27   WDC-USDT-SWAP             1.139    1.183    1.035   703   275 美股
+28   BOME-USDT-SWAP            1.135    0.983    1.291   772   273 加密
+29   CRWV-USDT-SWAP            1.133    1.218    0.998   749   301 美股
+30   HMSTR-USDT-SWAP           1.132    1.161    1.060   762   269 加密
+31   KIOXIA-USDT-SWAP          1.128    1.100    1.198   691   250 美股
+32   QQQ-USDT-SWAP             1.120    1.148    1.035   639   222 美股
+33   ZEC-USDT-SWAP             1.118    0.977    1.337   760   279 加密
+34   MOODENG-USDT-SWAP         1.117    1.020    1.261   722   278 加密
+35   RVN-USDT-SWAP             1.116    0.827    1.554   718   258 加密
+36   MOVE-USDT-SWAP            1.113    0.914    1.457   746   262 加密
+37   HOME-USDT-SWAP            1.111    1.177    1.045   809   291 加密
+38   TRUMP-USDT-SWAP           1.111    0.672    1.887   773   259 加密
+39   PI-USDT-SWAP              1.109    1.109    1.106   774   248 加密
+40   AAOI-USDT-SWAP            1.108    1.163    1.031   791   301 美股
+
+=== 该配置全部 PF>=1.4 币种 (>=5笔) ===
+OPENAI-USDT-SWAP       PF=1.740 训练=2.233 OOS=0.781 620笔
+LAB-USDT-SWAP          PF=1.641 训练=1.716 OOS=1.314 804笔
+BICO-USDT-SWAP         PF=1.447 训练=0.842 OOS=1.786 767笔
+
+PF>=1.4名单已保存: scripts/trend_pf14_60d.txt (3币)

@@ -107,6 +107,12 @@ type Engine struct {
 	openedSinceStartMu sync.Mutex        // 保护openedSinceStart并发读写
 	recentCloses      map[string]int64   // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
 	recentClosesMu    sync.Mutex         // 保护recentCloses
+	// 实时数据缓存 (用于ML特征)
+	realtimeDataMu    sync.RWMutex
+	realtimeData      map[string]struct {
+		fundingRate float64
+		obi         float64
+	}
 }
 
 const (
@@ -196,6 +202,10 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		signalCooldown:     make(map[string]int64),
 		openedSinceStart:   make(map[string]bool),
 		recentCloses:       make(map[string]int64),
+		realtimeData:       make(map[string]struct {
+			fundingRate float64
+			obi         float64
+		}),
 		Version:            "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db
 	}
 	// 平仓后自动同步余额
@@ -801,6 +811,9 @@ func (e *Engine) scanCycle() {
 			// 费率检查已禁用（每8小时才结算一次，REST API调用拖慢扫描）
 			// 费率风险由OCO止损单控制，不需要扫描时过滤
 
+			// 获取实时数据 (funding rate + OBI)
+			e.FetchRealtimeData(symbol)
+
 			// 再次检查黑名单（用快照，无锁）
 			if e.executor.IsCooldownFast(symbol) {
 				return
@@ -914,10 +927,10 @@ func (e *Engine) scanCycle() {
 		totalEquity = e.getPaperBal()
 	}
 
-	// 碎片化保护：低余额时暂停新开仓（只平不开）
-	if totalEquity > 0 && e.getPaperBal() < totalEquity*0.2 {
-		e.addLog(fmt.Sprintf("[跳过] 可用余额$%.2f < 总权益×20%%=$%.2f, 暂停新开仓（碎片化保护）",
-			e.getPaperBal(), totalEquity*0.2))
+	// 碎片化保护：可用余额不足以开最低保证金仓位时暂停新开仓（只平不开）
+	if totalEquity > 0 && e.getPaperBal() < minMarginPerPos {
+		e.addLog(fmt.Sprintf("[跳过] 可用余额$%.2f < 最低保证金$%.2f, 暂停新开仓（碎片化保护）",
+			e.getPaperBal(), minMarginPerPos))
 		return
 	}
 
@@ -2178,6 +2191,65 @@ func (e *Engine) SetFrontendWS(ws *FrontendWSServer) {
 // SetOnLog 设置日志回调
 func (e *Engine) SetOnLog(fn func(string)) {
 	e.onLog = fn
+}
+
+// SetMLEngine 注入ML引擎, 把策略路由切到ML决策路径 (main.go 启动时调用)
+// [2026-08-26 v38] 38维特征 (35原始 + funding_rate + obi)
+func (e *Engine) SetMLEngine(ml *signal.MLEngine) {
+	if ml == nil {
+		return
+	}
+	e.strategyRouter = signal.NewStrategyRouterML(e.sigEngine, ml)
+	// 注入实时数据回调
+	e.strategyRouter.SetRealtimeDataProvider(e.GetRealtimeData)
+	e.addLog("[ML] v38模型已注入策略路由 (38特征/3分类/funding+OBI)")
+}
+
+// GetRealtimeData 获取指定币种的实时数据 (funding rate + OBI)
+func (e *Engine) GetRealtimeData(symbol string) (fundingRate float64, obi float64) {
+	e.realtimeDataMu.RLock()
+	defer e.realtimeDataMu.RUnlock()
+	if data, ok := e.realtimeData[symbol]; ok {
+		return data.fundingRate, data.obi
+	}
+	return 0, 0
+}
+
+// SetRealtimeData 设置实时数据
+func (e *Engine) SetRealtimeData(symbol string, fundingRate float64, obi float64) {
+	e.realtimeDataMu.Lock()
+	defer e.realtimeDataMu.Unlock()
+	e.realtimeData[symbol] = struct {
+		fundingRate float64
+		obi         float64
+	}{fundingRate, obi}
+}
+
+// FetchRealtimeData 从OKX获取funding rate和OBI
+func (e *Engine) FetchRealtimeData(symbol string) {
+	// funding rate
+	funding, err := e.client.GetFundingRate(symbol)
+	if err == nil && funding != nil {
+		// 同时获取OBI
+		bids, asks, err := e.client.GetOrderBook(symbol, 5)
+		var obi float64
+		if err == nil && len(bids) > 0 && len(asks) > 0 {
+			bidVol, askVol := 0.0, 0.0
+			for _, b := range bids { bidVol += b }
+			for _, a := range asks { askVol += a }
+			if bidVol+askVol > 0 {
+				obi = (bidVol - askVol) / (bidVol + askVol)
+			}
+		}
+		fundingRate, _ := strconv.ParseFloat(funding.Rate, 64)
+		e.SetRealtimeData(symbol, fundingRate, obi)
+	}
+}
+func (e *Engine) GetMLEngine() *signal.MLEngine {
+	if e.strategyRouter == nil {
+		return nil
+	}
+	return e.strategyRouter.MLEngine()
 }
 
 // SetDemoMode 记录当前下单账户环境（main.go 切 Key 时调用）

@@ -205,17 +205,25 @@ const app = createApp({
             latencyHistory: { ws: [], rest: [] }  // 近60秒延迟数据
         });
         
-        // ML监控数据
+        // ML监控数据 (与 /api/ml/stats 后端返回对齐)
         const mlStats = reactive({
             ml_enabled: false,
-            current_threshold: 0.7,
-            base_threshold: 0.7,
-            win_rate: 0.5,
-            total_trades: 0,
-            ml_filtered: 0,
-            ml_passed: 0,
-            rollback_count: 0,
-            trade_count: 0
+            model: 'none',
+            feature_count: 0,
+            num_class: 0,
+            threshold_long: 0,
+            threshold_short: 0,
+            threshold_hold: 0,
+            signal_count: 0,
+            hold_count: 0,
+            pass_rate: 0,
+            last_dir: '',
+            last_conf: 0,
+            trade_total: 0,
+            trade_wins: 0,
+            trade_losses: 0,
+            trade_win_rate: '0.0',
+            trade_pnl_pct: '0.00'
         });
         
         // 合约币种搜索
@@ -765,7 +773,13 @@ const app = createApp({
             return '';
         }
 
-        // 获取当前价格（监控面板用）- 自动适配-SWAP/-USDT后缀
+        // 延迟颜色分级（避免在Vue模板属性值中用<符号导致编译报错）
+        function latencyClass(type) {
+            const v = monitor.latency[type];
+            if (type === 'ws') return v < 100 ? 'good' : v < 500 ? 'warn' : 'bad';
+            if (type === 'rest') return v < 200 ? 'good' : v < 1000 ? 'warn' : 'bad';
+            return 'good';
+        }
         function getCurrentPrice(symbol) {
             // 直接查
             let ticker = realtimePrices.value[symbol];
@@ -1770,7 +1784,7 @@ const app = createApp({
             const allSymbols = new Set();
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
-                // [2026-08-23] 前端只保留一个分类: pf14 (MR最优参数 全市场129币 PF>=1.4)
+                // [2026-08-23] 前端只保留一个分类: pf14 (ML v6模型: 全量418币全链路PF≥1.4 → 筛选223币)
                         if (cat === 'pf14') syms = getPf14Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
@@ -1848,29 +1862,23 @@ const app = createApp({
                 .filter(s => symbols.value.includes(s));
         }
 
-        // PF≥1.4 全市场129币 (MR最优参数: dev2.5 / RSI20-55 / SL12xATR floor3 / TP5xATR cap8 / 60min / regime挡逆势)
-        // 全量418币扫描 -> PF>=1.4 得129币 (75纯加密 + 美股代币为主)
-        // 双期稳健66币(训练40d+OOS20d都>=1.4), 整体PF 1.163, 名单文件 scripts/mr_pf14_all.txt
+        // PF≥1.4 币 (ML多分类v6模型筛选) —— 动态读取 smart_coins.json 的 ml_pf14 分类
+        // 不再硬编码, 与后端 config.json / frontend/smart_coins.json 保持同步 (当前234币)
         function getPf14Symbols() {
-            const pf14Symbols = [
-                'SHOP','SNOW','ROK','OKTA','KR200','LAYER','UNH','FLY','CSCO','TWLO',
-                'NG','DATA','JNJ','COST','POPCAT','LUNA','CGNX','NOT','OL','KAT',
-                'AXS','FWDI','POET','OSCR','BICO','GRAM','ZRO','SOFTBANK','TTMI','GMT',
-                'RDW','HBAR','TRUTH','APP','IMX','BABY','ASTER','SATS','UMA','LUNR',
-                'SSV','RLS','LINEA','TSEM','WEN','HIMS','IWM','SONY','ALGO','AIXBT',
-                'IRYS','ARKM','BRKB','TURBO','USO','ONE','WIF','ON','EWZ','GME',
-                'AEON','OPG','EWJ','RENDER','AMZN','SAPIEN','BLEND','XBI','GEV','DOT',
-                'CFX','FLOW','QNT','QTUM','ATOM','CORE','GAS','SHAZ','COAI','SIMO',
-                'ANIME','IBM','WLD','AVNT','STRC','MON','XLM','COMP','SPY','SHLD',
-                'JELLYJELLY','LQTY','VANA','NEO','ONT','BSP','USELESS','ORDER','MEW','GIGGLE',
-                'LLY','CRV','TTWO','JUP','MEGA','PROS','THETA','DKNG','ALAB','ONDS',
-                'METIS','SKHYNIX','KSM','LA','SMCI','TRUMP','BIGTIME','APE','MOODENG','BRETT',
-                'MINIMAX','META','CIEN','1INCH','MASK','NEIRO','F','BX','GRT'
-            ];
-            const sourceList = autoTrade.tradeType === 'contract'
-                ? pf14Symbols.map(s => s + '-USDT-SWAP')
-                : pf14Symbols.map(s => s + '-USDT');
-            return sourceList;
+            try {
+                const meta = smartCoinsMeta.value;
+                const cat = meta && meta.categories && meta.categories.ml_pf14;
+                if (cat && Array.isArray(cat.coins) && cat.coins.length > 0) {
+                    const sourceList = cat.coins.map(c => c.symbol);
+                    return autoTrade.tradeType === 'contract'
+                        ? sourceList
+                        : sourceList.map(s => s.replace('-USDT-SWAP', '-USDT'));
+                }
+            } catch (e) {
+                console.warn('getPf14Symbols: 动态读取ml_pf14失败, 回退', e);
+            }
+            // 兜底(理论上不会走到): 返回空, 由调用方处理
+            return [];
         }
 
 
@@ -2626,6 +2634,7 @@ const app = createApp({
             loadMonitorStats,
             connectWebSocket,
             disconnectWebSocket,
+            latencyClass,
             monitor,
             mlStats
         };

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 )
 
@@ -12,7 +13,15 @@ type Candle struct{ Ts int64; O, H, L, C float64 }
 type Trade struct{ Dir string; Entry float64; PnLPct float64 }
 
 func main() {
-	okx := loadInstruments("C:/Users/YOULI/AppData/Local/Temp/okx_swap.json")
+	okxPath := os.Getenv("OKX_INSTRUMENTS")
+	if okxPath == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			okxPath = filepath.Join(home, "AppData", "Local", "Temp", "okx_swap.json")
+		} else {
+			okxPath = "C:/Users/A/AppData/Local/Temp/okx_swap.json"
+		}
+	}
+	okx := loadInstruments(okxPath)
 	cache5m := loadCache("scripts/.cache_5m_60d.json")
 
 	syms := make([]string, 0)

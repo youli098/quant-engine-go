@@ -61,6 +61,10 @@ type WSManager struct {
 	lastBatchReconnect map[int]int64 // batchID -> 上次主动重连的unix秒（冷却防抖）
 	// [P1-6 Fix] 健康检查重连与主动重连互斥：防止假活检测(15s)与ReconnectStaleBatch(20s)叠加风暴
 	healthReconnecting map[int]int64 // batchID -> 健康检查触发重连的时间戳(atomic)
+	// [2026-08-29 F-06 Fix] 行情更新异步通道：WS读取goroutine→worker pool解耦，防回调阻塞
+	updateCh chan *MarketData
+	// workerPool 控制并发worker数量（默认8），通过channel分发行情更新
+	workerStopCh chan struct{}
 }
 
 // NewWSManager 创建WS管理器
@@ -71,6 +75,9 @@ func NewWSManager(proxyURL string) *WSManager {
 		wsConnsByBatch:      make(map[int]*websocket.Conn),
 		lastBatchReconnect:  make(map[int]int64),
 		healthReconnecting:  make(map[int]int64),
+		// [2026-08-29 F-06 Fix] 行情更新异步通道：缓冲区1024防短时洪峰
+		updateCh:     make(chan *MarketData, 1024),
+		workerStopCh: make(chan struct{}),
 	}
 }
 
@@ -184,6 +191,37 @@ func (w *WSManager) Start(symbols []string, onUpdate func(string, *MarketData)) 
 	if atomic.CompareAndSwapInt32(&w.restRunning, 0, 1) {
 		w.goRefreshTickersREST()
 	}
+	// [2026-08-29 F-06 Fix] 启动行情更新worker pool：从updateCh消费并调用onUpdate
+	// 解耦WS读取goroutine和行情处理逻辑，防止回调阻塞导致WS读取延迟
+	w.startUpdateWorkers(8)
+}
+
+// startUpdateWorkers 启动N个worker goroutine消费updateCh中的行情更新
+// 每个worker独立调用w.onUpdate处理分配到的行情数据
+func (w *WSManager) startUpdateWorkers(n int) {
+	// 先停止旧的worker pool（如果存在）
+	select {
+	case <-w.workerStopCh:
+	default:
+	}
+	w.workerStopCh = make(chan struct{})
+	for i := 0; i < n; i++ {
+		go func(id int) {
+			for {
+				select {
+				case <-w.workerStopCh:
+					return
+				case md := <-w.updateCh:
+					if md == nil {
+						continue
+					}
+					if w.onUpdate != nil {
+						w.onUpdate(md.Symbol, md)
+					}
+				}
+			}
+		}(i)
+	}
 }
 
 // goRefreshTickersREST 独立拉起批量 REST 兜底（不受 WS 代际切换影响）
@@ -200,6 +238,13 @@ func (w *WSManager) Stop() {
 	}
 	w.wsConns = nil
 	w.mu.Unlock()
+	// [2026-08-29 F-06 Fix] 停止行情更新worker pool
+	select {
+	case <-w.workerStopCh:
+		// 已关闭或未启动
+	default:
+		close(w.workerStopCh)
+	}
 }
 
 // GetPrice 获取最新价格
@@ -685,7 +730,13 @@ func (w *WSManager) readMessages(conn *websocket.Conn, batchID int) {
 
 			// 回调（异步，不阻塞WS读取）
 			if w.onUpdate != nil {
-				go w.onUpdate(ticker.InstID, md)
+				// [2026-08-29 F-06 Fix] 通过channel + worker pool限流，避免goroutine爆炸
+				select {
+				case w.updateCh <- md:
+					// 成功入队
+				default:
+					// channel满时丢弃，避免阻塞WS读取
+				}
 			}
 		}
 	}
