@@ -107,10 +107,10 @@ func main() {
 		cfg.MarginPerPosPct, cfg.MaxAccountLeverage, int(cfg.WSCandidateLimit))
 	eng.SetDemoMode(true) // 与 L79 的 client.SetDemo(true) 保持一致
 
-	// === [2026-08-26] 加载 ML v38 模型 (38特征/3分类/funding+OBI) ===
-	// 38维回测: PF=16.18 (100币) / PF=8.49→16.18 (35维→38维 +91%)
-	const mlModelPath = "scripts/ml_v38_results/model_v38.json"
-	const mlThreshPath = "scripts/ml_v38_results/thresholds_go.json"
+	// === [2026-08-26] 回退到 v6 模型 (35特征/3分类) ===
+	// 严谨OOS对比: v38 全面不如 v6 (in-sample 全输; OOS v38 PF=3.01/76.2%/53币 vs v6 PF=4.74/83.0%/278币)
+	const mlModelPath = "scripts/ml_v6_results/model_v6.json"
+	const mlThreshPath = "scripts/ml_v6_results/thresholds_go.json"
 	const mlMaxRetry = 10
 	var mlEng *signal.MLEngine
 	for attempt := 1; attempt <= mlMaxRetry; attempt++ {

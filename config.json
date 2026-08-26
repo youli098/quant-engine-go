@@ -10,7 +10,7 @@
   "max_positions": 5,
   "max_spread_pct": 1.5,
   "mr_fee": 0.0004,
-  "mr_max_hold_min": 60,
+  "mr_max_hold_min": 120,
   "mr_max_hold_min_long": 120,
   "mr_max_hold_min_short": 120,
   "okx": {

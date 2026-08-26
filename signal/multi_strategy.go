@@ -117,9 +117,7 @@ func (r *StrategyRouter) evaluateML(symbol string, currentPrice float64, candles
 func dynamicParams(confidence, atrPct float64, direction string) (sl, tp float64) {
 	// === 仓位已由调用方根据Signal.Strength处理 ===
 
-	// === 止损: ATR倍数根据置信度调整 ===
-	// 高置信 → 宽止损(不容易被震荡出去)
-	// 低置信 → 紧止损(保护本金)
+	// === 止损: ATR倍数根据置信度调整 (v6原逻辑) ===
 	slMult := 8.0
 	if confidence > 0.7 {
 		slMult = 12.0
@@ -135,7 +133,7 @@ func dynamicParams(confidence, atrPct float64, direction string) (sl, tp float64
 
 	// SL边界
 	if sl < 1.5 {
-		sl = 1.5 // 最低1.5%(覆盖手续费+噪音)
+		sl = 1.5
 	}
 	if sl > 12.0 {
 		sl = 12.0
