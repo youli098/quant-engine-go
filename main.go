@@ -291,10 +291,9 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	{
-		// 更新symbols
-		if len(body.Symbols) > 0 {
-			eng.UpdateSymbols(body.Symbols)
-		}
+		// 更新symbols: 强制用config白名单(278个PF>=1.4), 不信任前端传入
+		// [2026-08-26 修复] 前端localStorage残留5560币 -> UpdateSymbols(5560) -> WS订阅5560 -> 进程崩溃
+		eng.UpdateSymbols(cfg.Symbols)
 		// 更新杠杆
 		if body.Leverage != "" {
 			eng.SetLeverage(body.Leverage)
@@ -311,9 +310,7 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			eng.SetDemoMode(false)
 			eng.SyncBalance()
 			// 切换实盘key后重新过滤币种（实盘live合约远多于模拟盘，之前用模拟盘client过滤会误杀）
-			if len(body.Symbols) > 0 {
-				eng.UpdateSymbols(body.Symbols)
-			}
+			eng.UpdateSymbols(cfg.Symbols)
 			log.Printf("[启动] 切换到实盘Key")
 		} else if body.Mode == "demo" {
 			// 模拟盘：优先用demo key，没有就用real key
