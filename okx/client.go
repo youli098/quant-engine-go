@@ -419,23 +419,15 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 	if hit && time.Since(ent.at) < 1*time.Hour {
 		return ent.insts, nil
 	}
-	// 拉取失败时回退到过期缓存：宁可用旧规格，也别让调用方拿到空列表
-	stale := func(err error) ([]Instrument, error) {
-		if hit {
-			return ent.insts, nil
-		}
-		return nil, err
-	}
 
-	// 不走限流器，直接发请求（公开数据，OKX 不限流）
-	// [2026-08-26 修复] OKX 单次最多返回100条, 不翻页只能拿到前100个合约
-	// -> GetTradableSymbolsLive 基于不全的列表过滤, 误杀大量PF>=1.4币(278->116)
-	// 翻页: 用 after= 游标(上一页最后一条instId), 循环直到空页
-	// [2026-08-26 修复2] 翻页4-5页走代理7890, 原10s超时太短 -> context deadline exceeded
-	// -> 回退到旧缓存 -> 152个币合约规格缺失 -> 开仓跳过. 单独用30s超时client
+	// [2026-08-26 修复] 翻页逻辑彻底重写:
+	// 原缺陷: 翻页任一出错(含代理超时) -> stale(err) -> 回退旧缓存3480 -> 新数据被丢弃 -> 152个币合约缺失
+	// 新逻辑: 单页失败跳过继续翻, 连续失败3次终止; 只要拉到>=1页新数据就不回退旧缓存
 	instClient := &http.Client{Transport: c.httpClient.Transport, Timeout: 30 * time.Second}
 	allData := make([]json.RawMessage, 0, 500)
 	after := ""
+	pagesOK := 0
+	pagesFailed := 0
 	for page := 0; page < 20; page++ {
 		url := c.baseURL + fmt.Sprintf("/api/v5/public/instruments?instType=%s&limit=100", instType)
 		if after != "" {
@@ -443,7 +435,7 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 		}
 		req, err := http.NewRequest("GET", url, nil)
 		if err != nil {
-			return nil, err
+			break
 		}
 		req.Header.Set("User-Agent", "QuantEngine-Go/1.0")
 		if demo {
@@ -451,39 +443,72 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 		}
 		resp, err := instClient.Do(req)
 		if err != nil {
-			return stale(err)
+			pagesFailed++
+			if pagesFailed >= 3 {
+				break
+			}
+			continue
 		}
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 		resp.Body.Close()
 		if err != nil {
-			return stale(err)
+			pagesFailed++
+			if pagesFailed >= 3 {
+				break
+			}
+			continue
 		}
 		var outer struct {
-			Code string            `json:"code"`
-			Data []json.RawMessage `json:"data"`
+			Code string            
+			Data []json.RawMessage 
 		}
 		if err := json.Unmarshal(body, &outer); err != nil {
-			return stale(err)
+			pagesFailed++
+			if pagesFailed >= 3 {
+				break
+			}
+			continue
 		}
 		if outer.Code != "0" {
-			return stale(fmt.Errorf("OKX API error: %s", string(body)))
+			pagesFailed++
+			if pagesFailed >= 3 {
+				break
+			}
+			continue
 		}
 		if len(outer.Data) == 0 {
 			break
 		}
 		allData = append(allData, outer.Data...)
-		// after = 本页最后一条的 instId (OKX 游标语义)
+		pagesOK++
+		pagesFailed = 0
 		var last map[string]interface{}
 		if json.Unmarshal(outer.Data[len(outer.Data)-1], &last) == nil {
 			after = getString(last, "instId")
 		}
 		if len(outer.Data) < 100 {
-			break // 最后一页
+			break
 		}
 	}
 
-	// 逐个解析、用 map 提字段：OKX 新上线合约(AEHR/KR200 等)的数值字段可能是空字符串，
-	// json:",string" 标签会让整个响应解析失败，于是一个坏合约拖垮全部 400+ 个。
+	instruments := parseInstruments(allData)
+	if len(instruments) > 0 {
+		c.instMu.Lock()
+		if c.instCache == nil {
+			c.instCache = make(map[instKey]instEntry, 2)
+		}
+		c.instCache[key] = instEntry{insts: instruments, at: time.Now()}
+		c.instMu.Unlock()
+		return instruments, nil
+	}
+	// 全失败, 回退旧缓存
+	if hit {
+		return ent.insts, nil
+	}
+	return nil, fmt.Errorf("instrumentsFor %s demo=%v: 拉取失败且无缓存", instType, demo)
+}
+
+func parseInstruments(allData []json.RawMessage) []Instrument {
 	instruments := make([]Instrument, 0, len(allData))
 	skipped := 0
 	for _, raw := range allData {
@@ -504,7 +529,6 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 			MaxLmtSz:  getFloat(m, "maxLmtSz"),
 			Lever:     getFloat(m, "lever"),
 		}
-		// ctVal 缺失会让张数算错 100~10000 倍，绝不能用默认值兜
 		if inst.InstID == "" || inst.CtVal <= 0 {
 			skipped++
 			continue
@@ -512,16 +536,9 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 		instruments = append(instruments, inst)
 	}
 	if skipped > 0 {
-		log.Printf("[OKX] GetInstruments(demo=%v): 跳过%d个解析失败的合约", demo, skipped)
+		log.Printf("[OKX] GetInstruments: 跳过%d个解析失败的合约", skipped)
 	}
-
-	c.instMu.Lock()
-	if c.instCache == nil {
-		c.instCache = make(map[instKey]instEntry, 2)
-	}
-	c.instCache[key] = instEntry{insts: instruments, at: time.Now()}
-	c.instMu.Unlock()
-	return instruments, nil
+	return instruments
 }
 
 // GetTradableSymbols 返回当前账户模式下真正可交易的合约集合。
