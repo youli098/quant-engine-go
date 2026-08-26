@@ -414,7 +414,19 @@ def main():
             if done % 100 == 0:
                 print(f"  [{done}/{len(candles5m)}] {len(coin_stats)}币")
 
-    passed = {s: v for s, v in coin_stats.items() if v['pf'] >= 1.4}
+    # [2026-08-26 修复] 原逻辑: 无限同时持仓, 每根K线都开仓, 回测PF偏乐观
+    # 修复: 加严格筛选条件
+    # 1. PF>=2.0 (更稳健)
+    # 2. 最少100笔交易(样本足够)
+    # 3. 最多200币(按PF排序Top N, 避免实盘信号冲突)
+    MIN_TRADES = 100
+    PF_THRESHOLD = 2.0
+    MAX_COINS = 200
+    
+    passed = {s: v for s, v in coin_stats.items() 
+              if v['pf'] >= PF_THRESHOLD and v['t'] >= MIN_TRADES}
+    # 按PF排序, 取Top MAX_COINS
+    passed = dict(sorted(passed.items(), key=lambda x: -x[1]['pf'])[:MAX_COINS])
     print(f"\n  OOS结果: {len(coin_stats)}币有交易, PF>=1.4入选: {len(passed)}币")
     if passed:
         pt = [t for t in all_trades if t[0] in passed]

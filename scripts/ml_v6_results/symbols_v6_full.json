@@ -1,2159 +1,834 @@
 {
   "pf14": {
-    "AAPL-USDT-SWAP": {
-      "pf": 2.326,
-      "wr": 60.4,
-      "t": 240
-    },
-    "A-USDT-SWAP": {
-      "pf": 1.745,
-      "wr": 68.1,
-      "t": 1947
-    },
-    "AAVE-USDT-SWAP": {
-      "pf": 1.93,
-      "wr": 66.2,
-      "t": 2078
-    },
-    "ACT-USDT-SWAP": {
-      "pf": 2.312,
-      "wr": 71.5,
-      "t": 2495
-    },
-    "ACH-USDT-SWAP": {
-      "pf": 2.345,
-      "wr": 69.0,
-      "t": 2006
-    },
-    "ADA-USDT-SWAP": {
-      "pf": 1.504,
-      "wr": 65.4,
-      "t": 2270
-    },
-    "AAOI-USDT-SWAP": {
-      "pf": 1.479,
-      "wr": 67.2,
-      "t": 2050
-    },
-    "ADBE-USDT-SWAP": {
-      "pf": 2.754,
-      "wr": 67.7,
-      "t": 538
-    },
-    "ANIME-USDT-SWAP": {
-      "pf": 1.849,
-      "wr": 67.8,
-      "t": 1836
-    },
-    "APP-USDT-SWAP": {
-      "pf": 3.261,
-      "wr": 67.7,
-      "t": 629
-    },
-    "API3-USDT-SWAP": {
-      "pf": 2.236,
-      "wr": 70.1,
-      "t": 2108
-    },
-    "ANTHROPIC-USDT-SWAP": {
-      "pf": 2.883,
-      "wr": 65.0,
-      "t": 927
-    },
-    "APR-USDT-SWAP": {
-      "pf": 2.05,
-      "wr": 69.5,
-      "t": 2751
-    },
-    "1INCH-USDT-SWAP": {
-      "pf": 2.139,
-      "wr": 66.4,
-      "t": 1467
-    },
-    "ASTER-USDT-SWAP": {
-      "pf": 2.273,
-      "wr": 70.8,
-      "t": 1868
-    },
-    "AMZN-USDT-SWAP": {
-      "pf": 3.69,
-      "wr": 69.7,
-      "t": 271
-    },
-    "APLD-USDT-SWAP": {
-      "pf": 2.247,
-      "wr": 67.9,
-      "t": 1537
-    },
-    "ACU-USDT-SWAP": {
-      "pf": 1.49,
-      "wr": 68.1,
-      "t": 2809
-    },
-    "ALGO-USDT-SWAP": {
-      "pf": 1.958,
-      "wr": 68.2,
-      "t": 1925
-    },
-    "AMD-USDT-SWAP": {
-      "pf": 2.46,
-      "wr": 63.7,
-      "t": 874
-    },
-    "APT-USDT-SWAP": {
-      "pf": 1.684,
-      "wr": 66.0,
-      "t": 2123
-    },
-    "AI-USDT-SWAP": {
-      "pf": 2.328,
-      "wr": 68.6,
-      "t": 2153
-    },
-    "ARM-USDT-SWAP": {
-      "pf": 1.703,
-      "wr": 61.8,
-      "t": 1153
-    },
-    "ARB-USDT-SWAP": {
-      "pf": 1.855,
-      "wr": 65.3,
-      "t": 2243
-    },
-    "AR-USDT-SWAP": {
-      "pf": 1.558,
-      "wr": 65.7,
-      "t": 2112
-    },
-    "ASML-USDT-SWAP": {
-      "pf": 2.981,
-      "wr": 64.6,
-      "t": 534
-    },
-    "AEON-USDT-SWAP": {
-      "pf": 1.868,
-      "wr": 69.1,
-      "t": 2876
-    },
-    "AT-USDT-SWAP": {
-      "pf": 1.966,
-      "wr": 69.4,
-      "t": 2401
-    },
-    "ARX-USDT-SWAP": {
-      "pf": 2.202,
-      "wr": 71.9,
-      "t": 2730
-    },
-    "ARKM-USDT-SWAP": {
-      "pf": 1.687,
-      "wr": 65.9,
-      "t": 2214
-    },
-    "APE-USDT-SWAP": {
-      "pf": 1.951,
-      "wr": 64.4,
-      "t": 1923
-    },
-    "ASTS-USDT-SWAP": {
-      "pf": 2.089,
-      "wr": 67.8,
-      "t": 1241
-    },
-    "ATH-USDT-SWAP": {
-      "pf": 1.768,
-      "wr": 68.9,
-      "t": 2388
-    },
-    "AUCTION-USDT-SWAP": {
-      "pf": 2.052,
-      "wr": 69.4,
-      "t": 1668
-    },
-    "AVNT-USDT-SWAP": {
-      "pf": 1.794,
-      "wr": 67.4,
-      "t": 2557
-    },
-    "BCH-USDT-SWAP": {
-      "pf": 2.463,
-      "wr": 69.9,
-      "t": 1749
-    },
-    "AXS-USDT-SWAP": {
-      "pf": 1.996,
-      "wr": 68.1,
-      "t": 1964
-    },
-    "AMAT-USDT-SWAP": {
-      "pf": 1.873,
-      "wr": 62.4,
-      "t": 1017
-    },
-    "AEHR-USDT-SWAP": {
-      "pf": 1.715,
-      "wr": 68.2,
-      "t": 2108
-    },
-    "BAND-USDT-SWAP": {
-      "pf": 1.902,
-      "wr": 68.7,
-      "t": 1854
-    },
-    "AGLD-USDT-SWAP": {
-      "pf": 1.816,
-      "wr": 68.2,
-      "t": 1860
-    },
-    "BB-USDT-SWAP": {
-      "pf": 2.435,
-      "wr": 66.3,
-      "t": 953
-    },
-    "AEVO-USDT-SWAP": {
-      "pf": 1.831,
-      "wr": 67.6,
-      "t": 2264
-    },
-    "BAT-USDT-SWAP": {
-      "pf": 1.732,
-      "wr": 66.2,
-      "t": 1979
-    },
-    "AVGO-USDT-SWAP": {
-      "pf": 2.699,
-      "wr": 64.0,
-      "t": 470
-    },
-    "AXTI-USDT-SWAP": {
-      "pf": 1.975,
-      "wr": 69.9,
-      "t": 2165
-    },
-    "BIO-USDT-SWAP": {
-      "pf": 2.012,
-      "wr": 68.8,
-      "t": 2343
-    },
-    "BERA-USDT-SWAP": {
-      "pf": 1.469,
-      "wr": 63.4,
-      "t": 2398
-    },
-    "ALAB-USDT-SWAP": {
-      "pf": 2.009,
-      "wr": 66.9,
-      "t": 1437
-    },
-    "BASED-USDT-SWAP": {
-      "pf": 1.906,
-      "wr": 67.5,
-      "t": 2533
-    },
-    "BLUR-USDT-SWAP": {
-      "pf": 1.863,
-      "wr": 68.4,
-      "t": 2028
-    },
-    "BARD-USDT-SWAP": {
-      "pf": 1.687,
-      "wr": 65.5,
-      "t": 2042
-    },
-    "BE-USDT-SWAP": {
-      "pf": 1.862,
-      "wr": 67.6,
-      "t": 1597
-    },
-    "BEAT-USDT-SWAP": {
-      "pf": 2.369,
-      "wr": 72.4,
-      "t": 2878
-    },
-    "BICO-USDT-SWAP": {
-      "pf": 1.447,
-      "wr": 65.2,
-      "t": 2863
-    },
-    "BNB-USDT-SWAP": {
-      "pf": 1.963,
-      "wr": 64.2,
-      "t": 1027
-    },
-    "BLEND-USDT-SWAP": {
-      "pf": 1.547,
-      "wr": 65.2,
-      "t": 1748
-    },
-    "0G-USDT-SWAP": {
-      "pf": 1.805,
-      "wr": 69.6,
-      "t": 2375
-    },
-    "BSP-USDT-SWAP": {
-      "pf": 2.507,
-      "wr": 68.2,
-      "t": 1414
-    },
-    "2Z-USDT-SWAP": {
-      "pf": 1.72,
-      "wr": 66.9,
-      "t": 2343
-    },
-    "BRKB-USDT-SWAP": {
-      "pf": 3.495,
-      "wr": 60.0,
-      "t": 75
-    },
-    "ATOM-USDT-SWAP": {
-      "pf": 1.984,
-      "wr": 66.4,
-      "t": 1956
-    },
-    "BOME-USDT-SWAP": {
-      "pf": 1.931,
-      "wr": 68.4,
-      "t": 2665
-    },
-    "AZTEC-USDT-SWAP": {
-      "pf": 1.657,
-      "wr": 66.9,
-      "t": 2067
-    },
-    "BX-USDT-SWAP": {
-      "pf": 2.741,
-      "wr": 63.6,
-      "t": 664
-    },
-    "BZ-USDT-SWAP": {
-      "pf": 1.865,
-      "wr": 62.8,
-      "t": 559
-    },
-    "BRETT-USDT-SWAP": {
-      "pf": 2.171,
-      "wr": 73.0,
-      "t": 2472
-    },
-    "BILL-USDT-SWAP": {
-      "pf": 2.113,
-      "wr": 69.6,
-      "t": 2527
-    },
-    "CELO-USDT-SWAP": {
-      "pf": 1.854,
-      "wr": 69.2,
-      "t": 1869
-    },
-    "AVAX-USDT-SWAP": {
-      "pf": 1.967,
-      "wr": 66.5,
-      "t": 1784
-    },
-    "CHZ-USDT-SWAP": {
-      "pf": 1.77,
-      "wr": 65.2,
-      "t": 2085
-    },
-    "CL-USDT-SWAP": {
-      "pf": 1.886,
-      "wr": 64.5,
-      "t": 659
-    },
-    "BREV-USDT-SWAP": {
-      "pf": 1.811,
-      "wr": 65.1,
-      "t": 1814
-    },
-    "CC-USDT-SWAP": {
-      "pf": 1.571,
-      "wr": 64.9,
-      "t": 2293
-    },
-    "COHR-USDT-SWAP": {
-      "pf": 1.79,
-      "wr": 70.3,
-      "t": 1570
-    },
-    "CAP-USDT-SWAP": {
-      "pf": 1.902,
-      "wr": 68.6,
-      "t": 2786
-    },
-    "COST-USDT-SWAP": {
-      "pf": 3.428,
-      "wr": 64.6,
-      "t": 302
-    },
-    "CRM-USDT-SWAP": {
-      "pf": 2.346,
-      "wr": 63.2,
-      "t": 692
-    },
-    "CIEN-USDT-SWAP": {
-      "pf": 2.194,
-      "wr": 67.2,
-      "t": 1239
-    },
-    "CRWD-USDT-SWAP": {
-      "pf": 2.976,
-      "wr": 69.0,
-      "t": 670
-    },
-    "CRDO-USDT-SWAP": {
-      "pf": 1.783,
-      "wr": 66.5,
-      "t": 1414
-    },
-    "COMP-USDT-SWAP": {
-      "pf": 2.077,
-      "wr": 68.9,
-      "t": 2127
-    },
-    "CHIP-USDT-SWAP": {
-      "pf": 1.871,
-      "wr": 69.8,
-      "t": 2834
-    },
-    "CSCO-USDT-SWAP": {
-      "pf": 2.652,
-      "wr": 60.0,
-      "t": 285
-    },
-    "DASH-USDT-SWAP": {
-      "pf": 1.587,
-      "wr": 64.9,
-      "t": 2038
-    },
-    "AERO-USDT-SWAP": {
-      "pf": 1.666,
-      "wr": 68.4,
-      "t": 2094
-    },
-    "BIGTIME-USDT-SWAP": {
-      "pf": 2.15,
-      "wr": 67.8,
-      "t": 2458
-    },
-    "DELL-USDT-SWAP": {
-      "pf": 2.31,
-      "wr": 65.4,
-      "t": 1022
-    },
-    "CRWV-USDT-SWAP": {
-      "pf": 3.196,
-      "wr": 73.6,
-      "t": 1346
-    },
-    "CRO-USDT-SWAP": {
-      "pf": 1.938,
-      "wr": 68.9,
-      "t": 1882
-    },
-    "DKNG-USDT-SWAP": {
-      "pf": 2.459,
-      "wr": 67.8,
-      "t": 902
-    },
-    "DATA-USDT-SWAP": {
-      "pf": 1.777,
-      "wr": 69.2,
-      "t": 2039
-    },
-    "DOGE-USDT-SWAP": {
-      "pf": 1.583,
-      "wr": 65.4,
-      "t": 1816
-    },
-    "COIN-USDT-SWAP": {
-      "pf": 1.846,
-      "wr": 66.1,
-      "t": 1388
-    },
-    "CVX-USDT-SWAP": {
-      "pf": 1.564,
-      "wr": 67.9,
-      "t": 2348
-    },
-    "DOOD-USDT-SWAP": {
-      "pf": 1.876,
-      "wr": 69.4,
-      "t": 2132
-    },
-    "BMNR-USDT-SWAP": {
-      "pf": 1.773,
-      "wr": 67.9,
-      "t": 1783
-    },
-    "DRAM-USDT-SWAP": {
-      "pf": 1.714,
-      "wr": 66.2,
-      "t": 1434
-    },
-    "EDGE-USDT-SWAP": {
-      "pf": 1.95,
-      "wr": 69.6,
-      "t": 2628
-    },
-    "BTC-USDT-SWAP": {
-      "pf": 1.974,
-      "wr": 63.9,
-      "t": 958
-    },
-    "DOS-USDT-SWAP": {
-      "pf": 1.786,
-      "wr": 65.6,
-      "t": 2777
-    },
-    "EDEN-USDT-SWAP": {
-      "pf": 2.138,
-      "wr": 70.7,
-      "t": 2829
-    },
-    "DOT-USDT-SWAP": {
-      "pf": 1.554,
-      "wr": 64.0,
-      "t": 1970
-    },
-    "ALLO-USDT-SWAP": {
-      "pf": 2.114,
-      "wr": 66.6,
-      "t": 2586
-    },
-    "ETH-USDT-SWAP": {
-      "pf": 1.871,
-      "wr": 64.3,
-      "t": 1285
-    },
-    "DYDX-USDT-SWAP": {
-      "pf": 1.544,
-      "wr": 62.3,
-      "t": 2364
-    },
-    "CRV-USDT-SWAP": {
-      "pf": 1.526,
-      "wr": 64.3,
-      "t": 2502
-    },
-    "EWT-USDT-SWAP": {
-      "pf": 2.451,
-      "wr": 63.3,
-      "t": 556
-    },
-    "ENA-USDT-SWAP": {
-      "pf": 2.001,
-      "wr": 68.6,
-      "t": 2438
-    },
-    "BABY-USDT-SWAP": {
-      "pf": 2.077,
-      "wr": 68.0,
-      "t": 2389
-    },
-    "CGNX-USDT-SWAP": {
-      "pf": 2.46,
-      "wr": 66.0,
-      "t": 1024
-    },
-    "ENS-USDT-SWAP": {
-      "pf": 1.864,
-      "wr": 68.5,
-      "t": 2160
-    },
-    "ETC-USDT-SWAP": {
-      "pf": 1.604,
-      "wr": 67.1,
-      "t": 1874
-    },
-    "EWZ-USDT-SWAP": {
-      "pf": 3.087,
-      "wr": 69.9,
-      "t": 452
-    },
-    "CFX-USDT-SWAP": {
-      "pf": 1.716,
-      "wr": 68.7,
-      "t": 1945
-    },
-    "BOT-USDT-SWAP": {
-      "pf": 1.632,
+    "STRC-USDT-SWAP": {
+      "pf": 6.687,
       "wr": 67.3,
-      "t": 1618
-    },
-    "ESP-USDT-SWAP": {
-      "pf": 1.892,
-      "wr": 69.6,
-      "t": 2574
-    },
-    "ENSO-USDT-SWAP": {
-      "pf": 2.153,
-      "wr": 71.6,
-      "t": 2389
-    },
-    "EIGEN-USDT-SWAP": {
-      "pf": 1.719,
-      "wr": 66.3,
-      "t": 2483
-    },
-    "EWJ-USDT-SWAP": {
-      "pf": 4.632,
-      "wr": 68.6,
-      "t": 169
-    },
-    "ETHW-USDT-SWAP": {
-      "pf": 1.55,
-      "wr": 63.4,
-      "t": 2080
-    },
-    "ETHFI-USDT-SWAP": {
-      "pf": 1.544,
-      "wr": 63.9,
-      "t": 2620
-    },
-    "GEV-USDT-SWAP": {
-      "pf": 2.081,
-      "wr": 66.0,
-      "t": 838
-    },
-    "FARTCOIN-USDT-SWAP": {
-      "pf": 1.734,
-      "wr": 68.6,
-      "t": 2646
-    },
-    "EWY-USDT-SWAP": {
-      "pf": 1.915,
-      "wr": 64.8,
-      "t": 1097
-    },
-    "FLOW-USDT-SWAP": {
-      "pf": 1.676,
-      "wr": 65.5,
-      "t": 1864
-    },
-    "BONK-USDT-SWAP": {
-      "pf": 1.719,
-      "wr": 68.1,
-      "t": 2224
-    },
-    "GOOGL-USDT-SWAP": {
-      "pf": 4.643,
-      "wr": 70.7,
-      "t": 184
-    },
-    "CBRS-USDT-SWAP": {
-      "pf": 1.515,
-      "wr": 62.1,
-      "t": 1452
-    },
-    "CRCL-USDT-SWAP": {
-      "pf": 2.019,
-      "wr": 67.2,
-      "t": 1753
-    },
-    "CXMT-USDT-SWAP": {
-      "pf": 2.102,
-      "wr": 63.7,
-      "t": 1186
-    },
-    "FIL-USDT-SWAP": {
-      "pf": 1.6,
-      "wr": 64.8,
-      "t": 2126
-    },
-    "FWDI-USDT-SWAP": {
-      "pf": 2.436,
-      "wr": 71.0,
-      "t": 2037
-    },
-    "F-USDT-SWAP": {
-      "pf": 1.654,
-      "wr": 65.8,
-      "t": 2076
-    },
-    "ENJ-USDT-SWAP": {
-      "pf": 1.907,
-      "wr": 68.2,
-      "t": 1881
-    },
-    "FOGO-USDT-SWAP": {
-      "pf": 1.711,
-      "wr": 66.9,
-      "t": 2118
-    },
-    "COAI-USDT-SWAP": {
-      "pf": 1.773,
-      "wr": 67.4,
-      "t": 2264
-    },
-    "GMX-USDT-SWAP": {
-      "pf": 1.669,
-      "wr": 67.7,
-      "t": 1915
-    },
-    "GRAM-USDT-SWAP": {
-      "pf": 2.02,
-      "wr": 65.9,
-      "t": 1528
-    },
-    "EGLD-USDT-SWAP": {
-      "pf": 2.009,
-      "wr": 69.4,
-      "t": 2109
-    },
-    "HYUNDAI-USDT-SWAP": {
-      "pf": 2.412,
-      "wr": 67.6,
-      "t": 908
-    },
-    "GMT-USDT-SWAP": {
-      "pf": 1.866,
-      "wr": 65.8,
-      "t": 2156
-    },
-    "H-USDT-SWAP": {
-      "pf": 2.059,
-      "wr": 72.3,
-      "t": 2808
-    },
-    "FLY-USDT-SWAP": {
-      "pf": 2.389,
-      "wr": 70.4,
-      "t": 1590
-    },
-    "BSB-USDT-SWAP": {
-      "pf": 2.099,
-      "wr": 70.3,
-      "t": 2679
-    },
-    "GIGGLE-USDT-SWAP": {
-      "pf": 1.883,
-      "wr": 67.5,
-      "t": 2583
-    },
-    "HYPE-USDT-SWAP": {
-      "pf": 2.192,
-      "wr": 69.0,
-      "t": 2187
-    },
-    "GME-USDT-SWAP": {
-      "pf": 4.483,
-      "wr": 73.9,
-      "t": 380
-    },
-    "GRVT-USDT-SWAP": {
-      "pf": 1.804,
-      "wr": 69.7,
-      "t": 2691
-    },
-    "HBAR-USDT-SWAP": {
-      "pf": 1.733,
-      "wr": 64.8,
-      "t": 1862
-    },
-    "GRASS-USDT-SWAP": {
-      "pf": 2.087,
-      "wr": 70.8,
-      "t": 2606
-    },
-    "GRT-USDT-SWAP": {
-      "pf": 1.616,
-      "wr": 67.6,
-      "t": 2121
-    },
-    "CORE-USDT-SWAP": {
-      "pf": 1.857,
-      "wr": 67.4,
-      "t": 2672
-    },
-    "HUMA-USDT-SWAP": {
-      "pf": 2.569,
-      "wr": 68.2,
-      "t": 1881
-    },
-    "IBM-USDT-SWAP": {
-      "pf": 3.946,
-      "wr": 70.1,
-      "t": 274
-    },
-    "ICX-USDT-SWAP": {
-      "pf": 2.319,
-      "wr": 72.8,
-      "t": 2141
-    },
-    "JNJ-USDT-SWAP": {
-      "pf": 2.76,
-      "wr": 65.7,
-      "t": 645
-    },
-    "GPS-USDT-SWAP": {
-      "pf": 1.837,
-      "wr": 66.4,
-      "t": 2813
-    },
-    "ICP-USDT-SWAP": {
-      "pf": 1.962,
-      "wr": 65.9,
-      "t": 2173
-    },
-    "INFQ-USDT-SWAP": {
-      "pf": 2.251,
-      "wr": 68.7,
-      "t": 1299
-    },
-    "HOOD-USDT-SWAP": {
-      "pf": 1.897,
-      "wr": 68.3,
-      "t": 1079
-    },
-    "INIT-USDT-SWAP": {
-      "pf": 2.167,
-      "wr": 66.9,
-      "t": 1963
-    },
-    "FLNC-USDT-SWAP": {
-      "pf": 1.786,
-      "wr": 63.5,
-      "t": 1270
-    },
-    "INTW-USDT-SWAP": {
-      "pf": 1.453,
-      "wr": 66.3,
-      "t": 1952
-    },
-    "INTC-USDT-SWAP": {
-      "pf": 1.956,
-      "wr": 67.0,
-      "t": 1107
-    },
-    "IWM-USDT-SWAP": {
-      "pf": 3.136,
-      "wr": 63.0,
-      "t": 108
-    },
-    "ISRG-USDT-SWAP": {
-      "pf": 3.868,
-      "wr": 69.5,
-      "t": 439
-    },
-    "IMX-USDT-SWAP": {
-      "pf": 1.741,
-      "wr": 68.3,
-      "t": 2262
-    },
-    "JTO-USDT-SWAP": {
-      "pf": 1.657,
-      "wr": 70.1,
-      "t": 2553
-    },
-    "IREN-USDT-SWAP": {
-      "pf": 2.031,
-      "wr": 69.0,
-      "t": 1556
-    },
-    "IOTA-USDT-SWAP": {
-      "pf": 1.436,
-      "wr": 65.9,
-      "t": 2179
-    },
-    "KMNO-USDT-SWAP": {
-      "pf": 1.847,
-      "wr": 67.7,
-      "t": 1858
-    },
-    "JELLYJELLY-USDT-SWAP": {
-      "pf": 2.359,
-      "wr": 65.4,
-      "t": 1777
-    },
-    "INJ-USDT-SWAP": {
-      "pf": 1.671,
-      "wr": 65.7,
-      "t": 2313
-    },
-    "IRYS-USDT-SWAP": {
-      "pf": 1.703,
-      "wr": 65.9,
-      "t": 2199
-    },
-    "KSM-USDT-SWAP": {
-      "pf": 1.867,
-      "wr": 68.3,
-      "t": 1883
-    },
-    "KAITO-USDT-SWAP": {
-      "pf": 1.803,
-      "wr": 68.7,
-      "t": 2673
-    },
-    "KIOXIA-USDT-SWAP": {
-      "pf": 1.79,
-      "wr": 67.2,
-      "t": 1742
-    },
-    "KITE-USDT-SWAP": {
-      "pf": 2.312,
-      "wr": 71.7,
-      "t": 2076
-    },
-    "KLAC-USDT-SWAP": {
-      "pf": 2.246,
-      "wr": 63.2,
-      "t": 1073
-    },
-    "GLW-USDT-SWAP": {
-      "pf": 1.88,
-      "wr": 67.3,
-      "t": 1262
-    },
-    "KO-USDT-SWAP": {
-      "pf": 2.831,
-      "wr": 66.2,
-      "t": 263
-    },
-    "HIMS-USDT-SWAP": {
-      "pf": 2.443,
-      "wr": 70.0,
-      "t": 1072
-    },
-    "KAT-USDT-SWAP": {
-      "pf": 1.918,
-      "wr": 68.0,
-      "t": 2021
-    },
-    "HPE-USDT-SWAP": {
-      "pf": 2.772,
-      "wr": 69.4,
-      "t": 1061
-    },
-    "LITE-USDT-SWAP": {
-      "pf": 1.96,
-      "wr": 68.9,
-      "t": 1545
-    },
-    "HMSTR-USDT-SWAP": {
-      "pf": 1.845,
-      "wr": 63.3,
-      "t": 2108
-    },
-    "GLM-USDT-SWAP": {
-      "pf": 1.726,
-      "wr": 67.2,
-      "t": 1795
-    },
-    "IOST-USDT-SWAP": {
-      "pf": 1.916,
-      "wr": 64.3,
-      "t": 1743
-    },
-    "LIT-USDT-SWAP": {
-      "pf": 1.814,
-      "wr": 67.7,
-      "t": 2609
-    },
-    "LLY-USDT-SWAP": {
-      "pf": 2.196,
-      "wr": 62.1,
-      "t": 422
-    },
-    "FLOKI-USDT-SWAP": {
-      "pf": 1.709,
-      "wr": 68.6,
-      "t": 2061
-    },
-    "GALA-USDT-SWAP": {
-      "pf": 1.794,
-      "wr": 66.2,
-      "t": 2441
-    },
-    "LPT-USDT-SWAP": {
-      "pf": 2.327,
-      "wr": 72.0,
-      "t": 1826
-    },
-    "LAB-USDT-SWAP": {
-      "pf": 2.265,
-      "wr": 73.9,
-      "t": 2790
-    },
-    "LUNR-USDT-SWAP": {
-      "pf": 1.886,
-      "wr": 65.3,
-      "t": 1668
-    },
-    "LINEA-USDT-SWAP": {
-      "pf": 1.517,
-      "wr": 63.5,
-      "t": 1875
-    },
-    "LQTY-USDT-SWAP": {
-      "pf": 2.251,
-      "wr": 69.9,
-      "t": 2004
-    },
-    "LDO-USDT-SWAP": {
-      "pf": 1.716,
-      "wr": 66.0,
-      "t": 2284
-    },
-    "LTC-USDT-SWAP": {
-      "pf": 1.576,
-      "wr": 61.7,
-      "t": 1501
-    },
-    "LA-USDT-SWAP": {
-      "pf": 1.858,
-      "wr": 68.7,
-      "t": 2615
-    },
-    "LRCX-USDT-SWAP": {
-      "pf": 2.381,
-      "wr": 66.6,
-      "t": 1085
-    },
-    "GAS-USDT-SWAP": {
-      "pf": 1.916,
-      "wr": 66.9,
-      "t": 2056
-    },
-    "LIGHT-USDT-SWAP": {
-      "pf": 2.005,
-      "wr": 70.9,
-      "t": 2701
-    },
-    "LUNA-USDT-SWAP": {
-      "pf": 1.755,
-      "wr": 65.3,
-      "t": 1921
-    },
-    "LINK-USDT-SWAP": {
-      "pf": 1.651,
-      "wr": 63.5,
-      "t": 1996
-    },
-    "META-USDT-SWAP": {
-      "pf": 4.034,
-      "wr": 68.8,
-      "t": 346
-    },
-    "MON-USDT-SWAP": {
-      "pf": 1.744,
-      "wr": 67.4,
-      "t": 2603
-    },
-    "KR200-USDT-SWAP": {
-      "pf": 1.82,
-      "wr": 63.9,
-      "t": 1212
-    },
-    "MOODENG-USDT-SWAP": {
-      "pf": 1.894,
-      "wr": 68.8,
-      "t": 2295
-    },
-    "ME-USDT-SWAP": {
-      "pf": 1.488,
-      "wr": 66.1,
-      "t": 2238
-    },
-    "MOONSHOT-USDT-SWAP": {
-      "pf": 2.454,
-      "wr": 65.3,
-      "t": 1183
-    },
-    "MINIMAX-USDT-SWAP": {
-      "pf": 1.885,
-      "wr": 65.8,
-      "t": 1546
-    },
-    "MRVL-USDT-SWAP": {
-      "pf": 1.741,
-      "wr": 66.7,
-      "t": 1547
-    },
-    "MSTR-USDT-SWAP": {
-      "pf": 1.879,
-      "wr": 66.5,
-      "t": 1757
-    },
-    "METIS-USDT-SWAP": {
-      "pf": 1.969,
-      "wr": 70.7,
-      "t": 2108
-    },
-    "HOME-USDT-SWAP": {
-      "pf": 1.806,
-      "wr": 67.7,
-      "t": 2752
-    },
-    "KGEN-USDT-SWAP": {
-      "pf": 1.891,
-      "wr": 67.0,
-      "t": 2268
-    },
-    "MORPHO-USDT-SWAP": {
-      "pf": 1.648,
-      "wr": 68.4,
-      "t": 2469
-    },
-    "MANA-USDT-SWAP": {
-      "pf": 1.75,
-      "wr": 65.3,
-      "t": 1777
-    },
-    "MASK-USDT-SWAP": {
-      "pf": 1.735,
-      "wr": 66.7,
-      "t": 2060
-    },
-    "MEGA-USDT-SWAP": {
-      "pf": 1.895,
-      "wr": 68.7,
-      "t": 2501
+      "t": 110
     },
     "MSFT-USDT-SWAP": {
       "pf": 6.601,
       "wr": 75.1,
       "t": 221
     },
-    "MOVE-USDT-SWAP": {
-      "pf": 1.876,
-      "wr": 68.9,
-      "t": 2339
-    },
-    "MUU-USDT-SWAP": {
-      "pf": 1.883,
-      "wr": 71.0,
-      "t": 2080
-    },
-    "MMT-USDT-SWAP": {
-      "pf": 2.013,
-      "wr": 68.5,
-      "t": 2566
-    },
-    "LYTE-USDT-SWAP": {
-      "pf": 1.841,
-      "wr": 65.6,
-      "t": 1286
-    },
-    "MINA-USDT-SWAP": {
-      "pf": 1.632,
-      "wr": 65.7,
-      "t": 2155
-    },
-    "LAYER-USDT-SWAP": {
-      "pf": 1.913,
-      "wr": 68.3,
-      "t": 1917
-    },
-    "NFLX-USDT-SWAP": {
-      "pf": 2.436,
-      "wr": 62.9,
-      "t": 364
-    },
-    "NG-USDT-SWAP": {
-      "pf": 2.319,
-      "wr": 65.6,
-      "t": 544
-    },
-    "KORU-USDT-SWAP": {
-      "pf": 1.605,
-      "wr": 67.6,
-      "t": 2273
-    },
-    "MEME-USDT-SWAP": {
-      "pf": 1.707,
-      "wr": 67.0,
-      "t": 2187
-    },
-    "NEAR-USDT-SWAP": {
-      "pf": 1.817,
-      "wr": 67.6,
-      "t": 2305
-    },
-    "NOW-USDT-SWAP": {
-      "pf": 2.35,
-      "wr": 66.3,
-      "t": 725
-    },
-    "MVLL-USDT-SWAP": {
-      "pf": 1.891,
-      "wr": 70.9,
-      "t": 2202
-    },
-    "NOT-USDT-SWAP": {
-      "pf": 1.958,
-      "wr": 66.9,
-      "t": 2085
-    },
-    "NET-USDT-SWAP": {
-      "pf": 1.956,
-      "wr": 63.7,
-      "t": 1255
-    },
-    "NBIS-USDT-SWAP": {
-      "pf": 1.951,
-      "wr": 67.5,
-      "t": 1820
-    },
-    "MAGIC-USDT-SWAP": {
-      "pf": 2.101,
-      "wr": 65.9,
-      "t": 1678
-    },
-    "NEIRO-USDT-SWAP": {
-      "pf": 1.745,
-      "wr": 66.1,
-      "t": 2398
-    },
-    "OFC-USDT-SWAP": {
-      "pf": 2.279,
-      "wr": 71.9,
-      "t": 2539
-    },
-    "ONDS-USDT-SWAP": {
-      "pf": 1.785,
-      "wr": 65.0,
-      "t": 1227
-    },
-    "NIGHT-USDT-SWAP": {
-      "pf": 1.677,
-      "wr": 66.4,
-      "t": 2250
-    },
-    "OKTA-USDT-SWAP": {
-      "pf": 2.791,
-      "wr": 69.0,
-      "t": 1200
-    },
-    "OP-USDT-SWAP": {
-      "pf": 2.005,
-      "wr": 68.3,
-      "t": 2247
-    },
-    "NVDA-USDT-SWAP": {
-      "pf": 2.504,
-      "wr": 59.3,
-      "t": 356
-    },
-    "O-USDT-SWAP": {
-      "pf": 1.913,
-      "wr": 70.1,
-      "t": 2611
-    },
-    "NOK-USDT-SWAP": {
-      "pf": 2.001,
-      "wr": 65.6,
-      "t": 1020
-    },
-    "ONE-USDT-SWAP": {
-      "pf": 1.918,
-      "wr": 67.7,
-      "t": 2621
-    },
-    "OL-USDT-SWAP": {
-      "pf": 1.898,
-      "wr": 68.6,
-      "t": 2636
-    },
-    "OKB-USDT-SWAP": {
-      "pf": 2.114,
-      "wr": 68.7,
-      "t": 1922
-    },
-    "ON-USDT-SWAP": {
-      "pf": 2.506,
-      "wr": 66.1,
-      "t": 1434
-    },
-    "ORDI-USDT-SWAP": {
-      "pf": 1.861,
-      "wr": 69.3,
-      "t": 2313
-    },
-    "JUP-USDT-SWAP": {
-      "pf": 2.092,
-      "wr": 70.8,
-      "t": 2126
-    },
-    "ONT-USDT-SWAP": {
-      "pf": 2.156,
-      "wr": 68.8,
-      "t": 2554
-    },
-    "MET-USDT-SWAP": {
-      "pf": 2.157,
-      "wr": 71.6,
-      "t": 2524
-    },
-    "ORDER-USDT-SWAP": {
-      "pf": 1.793,
-      "wr": 64.2,
-      "t": 1898
-    },
-    "OPG-USDT-SWAP": {
-      "pf": 1.979,
-      "wr": 67.5,
-      "t": 2371
-    },
-    "MU-USDT-SWAP": {
-      "pf": 1.761,
-      "wr": 64.9,
-      "t": 1333
-    },
-    "OSCR-USDT-SWAP": {
-      "pf": 1.784,
-      "wr": 64.8,
-      "t": 1393
-    },
-    "MUBARAK-USDT-SWAP": {
-      "pf": 2.163,
-      "wr": 69.7,
-      "t": 2849
-    },
-    "MEW-USDT-SWAP": {
-      "pf": 1.772,
-      "wr": 70.6,
-      "t": 2166
-    },
-    "OPN-USDT-SWAP": {
-      "pf": 1.931,
-      "wr": 67.4,
-      "t": 2598
-    },
-    "PENDLE-USDT-SWAP": {
-      "pf": 1.692,
-      "wr": 68.3,
-      "t": 2416
-    },
-    "PLTR-USDT-SWAP": {
-      "pf": 2.519,
-      "wr": 63.9,
-      "t": 570
-    },
-    "PI-USDT-SWAP": {
-      "pf": 2.229,
-      "wr": 66.8,
-      "t": 1761
-    },
-    "PEPE-USDT-SWAP": {
-      "pf": 1.696,
-      "wr": 64.3,
-      "t": 2273
-    },
-    "POET-USDT-SWAP": {
-      "pf": 2.199,
-      "wr": 68.3,
-      "t": 1492
-    },
-    "PIPPIN-USDT-SWAP": {
-      "pf": 2.022,
-      "wr": 70.2,
-      "t": 2523
-    },
-    "OUST-USDT-SWAP": {
-      "pf": 1.919,
-      "wr": 66.2,
-      "t": 1915
-    },
-    "QTUM-USDT-SWAP": {
-      "pf": 1.571,
-      "wr": 63.9,
-      "t": 1875
-    },
-    "PUMP-USDT-SWAP": {
-      "pf": 2.046,
-      "wr": 69.5,
-      "t": 2761
-    },
-    "PEOPLE-USDT-SWAP": {
-      "pf": 1.808,
-      "wr": 68.3,
-      "t": 2529
-    },
-    "NMR-USDT-SWAP": {
-      "pf": 2.205,
-      "wr": 66.3,
-      "t": 1523
-    },
-    "QCOM-USDT-SWAP": {
-      "pf": 2.631,
-      "wr": 67.1,
-      "t": 620
-    },
-    "NEO-USDT-SWAP": {
-      "pf": 1.542,
-      "wr": 66.9,
-      "t": 1903
-    },
-    "POPCAT-USDT-SWAP": {
-      "pf": 1.849,
-      "wr": 68.3,
-      "t": 2231
-    },
-    "PURR-USDT-SWAP": {
-      "pf": 2.178,
-      "wr": 69.3,
-      "t": 1396
-    },
-    "POL-USDT-SWAP": {
-      "pf": 2.155,
-      "wr": 67.8,
-      "t": 2195
-    },
-    "PNUT-USDT-SWAP": {
-      "pf": 2.008,
-      "wr": 69.4,
-      "t": 2392
-    },
-    "PLUME-USDT-SWAP": {
-      "pf": 1.774,
-      "wr": 68.8,
-      "t": 2670
-    },
-    "PROS-USDT-SWAP": {
-      "pf": 1.783,
-      "wr": 63.0,
-      "t": 2002
-    },
-    "ORCL-USDT-SWAP": {
-      "pf": 3.219,
-      "wr": 68.8,
-      "t": 711
-    },
-    "QNT-USDT-SWAP": {
-      "pf": 2.074,
-      "wr": 65.4,
-      "t": 1417
-    },
-    "QQQ-USDT-SWAP": {
-      "pf": 3.532,
-      "wr": 71.7,
-      "t": 92
-    },
-    "RAM-USDT-SWAP": {
-      "pf": 1.82,
-      "wr": 70.6,
-      "t": 2204
-    },
-    "RDW-USDT-SWAP": {
-      "pf": 2.158,
-      "wr": 67.4,
-      "t": 1296
-    },
-    "RENDER-USDT-SWAP": {
-      "pf": 2.119,
-      "wr": 69.9,
-      "t": 2067
-    },
-    "RDDT-USDT-SWAP": {
-      "pf": 1.823,
-      "wr": 68.0,
-      "t": 834
-    },
-    "RIVN-USDT-SWAP": {
-      "pf": 1.645,
-      "wr": 63.1,
-      "t": 1061
-    },
-    "PROVE-USDT-SWAP": {
-      "pf": 1.779,
-      "wr": 66.2,
-      "t": 1693
-    },
-    "RSR-USDT-SWAP": {
-      "pf": 1.715,
-      "wr": 67.0,
-      "t": 2108
-    },
-    "RESOLV-USDT-SWAP": {
-      "pf": 1.779,
-      "wr": 66.0,
-      "t": 2198
-    },
-    "SAND-USDT-SWAP": {
-      "pf": 1.95,
-      "wr": 68.1,
-      "t": 2209
-    },
-    "RLS-USDT-SWAP": {
-      "pf": 1.931,
-      "wr": 69.7,
-      "t": 2214
-    },
-    "OPENAI-USDT-SWAP": {
-      "pf": 1.883,
-      "wr": 62.9,
-      "t": 1124
-    },
-    "ROBO-USDT-SWAP": {
-      "pf": 1.964,
-      "wr": 70.4,
-      "t": 2696
-    },
-    "S-USDT-SWAP": {
-      "pf": 1.739,
-      "wr": 69.0,
-      "t": 2159
-    },
-    "SAMSUNG-USDT-SWAP": {
-      "pf": 1.726,
-      "wr": 68.1,
-      "t": 1515
-    },
-    "MERL-USDT-SWAP": {
-      "pf": 1.767,
-      "wr": 67.9,
-      "t": 2284
-    },
-    "RE-USDT-SWAP": {
-      "pf": 1.764,
-      "wr": 68.7,
-      "t": 2750
-    },
-    "RIOT-USDT-SWAP": {
-      "pf": 2.374,
-      "wr": 70.9,
-      "t": 1837
-    },
-    "SAHARA-USDT-SWAP": {
-      "pf": 1.561,
-      "wr": 64.5,
-      "t": 2032
-    },
-    "SAPIEN-USDT-SWAP": {
-      "pf": 2.125,
-      "wr": 67.2,
-      "t": 1901
-    },
-    "SHLD-USDT-SWAP": {
-      "pf": 2.186,
-      "wr": 65.6,
-      "t": 360
-    },
-    "RVN-USDT-SWAP": {
-      "pf": 1.852,
-      "wr": 69.7,
-      "t": 2274
-    },
-    "RKLB-USDT-SWAP": {
-      "pf": 1.696,
-      "wr": 64.6,
-      "t": 1153
-    },
-    "SEI-USDT-SWAP": {
-      "pf": 1.66,
-      "wr": 66.2,
-      "t": 1903
-    },
-    "ROK-USDT-SWAP": {
-      "pf": 2.396,
-      "wr": 61.0,
-      "t": 721
-    },
-    "POPMART-USDT-SWAP": {
-      "pf": 2.582,
-      "wr": 69.0,
-      "t": 768
-    },
-    "SIMO-USDT-SWAP": {
-      "pf": 2.005,
-      "wr": 67.9,
-      "t": 1605
-    },
-    "SHAZ-USDT-SWAP": {
-      "pf": 1.961,
-      "wr": 69.1,
-      "t": 1990
-    },
-    "PARTI-USDT-SWAP": {
-      "pf": 1.631,
-      "wr": 65.9,
-      "t": 2310
-    },
-    "SENT-USDT-SWAP": {
-      "pf": 1.716,
-      "wr": 66.8,
-      "t": 2018
-    },
-    "SIGN-USDT-SWAP": {
-      "pf": 2.04,
-      "wr": 68.2,
-      "t": 2059
-    },
-    "RAY-USDT-SWAP": {
-      "pf": 1.88,
-      "wr": 69.8,
-      "t": 1995
-    },
-    "SKHY-USDT-SWAP": {
-      "pf": 1.648,
-      "wr": 65.0,
-      "t": 1585
-    },
-    "SHIB-USDT-SWAP": {
-      "pf": 1.445,
-      "wr": 66.1,
-      "t": 2001
-    },
-    "SNOW-USDT-SWAP": {
-      "pf": 3.065,
-      "wr": 66.0,
-      "t": 796
-    },
-    "PIEVERSE-USDT-SWAP": {
-      "pf": 1.649,
-      "wr": 65.4,
-      "t": 2745
-    },
-    "SKY-USDT-SWAP": {
-      "pf": 1.631,
-      "wr": 66.3,
-      "t": 2013
-    },
-    "SMH-USDT-SWAP": {
-      "pf": 3.064,
-      "wr": 65.5,
-      "t": 501
-    },
-    "PENG-USDT-SWAP": {
-      "pf": 1.956,
-      "wr": 69.2,
-      "t": 1609
-    },
-    "SOXL-USDT-SWAP": {
-      "pf": 1.699,
-      "wr": 68.4,
-      "t": 2071
-    },
-    "RIVER-USDT-SWAP": {
-      "pf": 1.557,
-      "wr": 66.6,
-      "t": 2455
-    },
-    "SLX-USDT-SWAP": {
-      "pf": 1.81,
-      "wr": 66.4,
-      "t": 2438
-    },
-    "SKDD-USDT-SWAP": {
-      "pf": 1.624,
-      "wr": 70.0,
-      "t": 2361
-    },
-    "SOFTBANK-USDT-SWAP": {
-      "pf": 2.098,
-      "wr": 68.4,
-      "t": 1161
-    },
-    "PYTH-USDT-SWAP": {
-      "pf": 1.69,
-      "wr": 66.7,
-      "t": 2352
-    },
-    "SOXS-USDT-SWAP": {
-      "pf": 2.069,
-      "wr": 71.2,
-      "t": 2044
-    },
-    "SNXX-USDT-SWAP": {
-      "pf": 2.177,
-      "wr": 70.9,
-      "t": 2346
-    },
-    "ONDO-USDT-SWAP": {
-      "pf": 1.56,
-      "wr": 65.3,
-      "t": 2314
-    },
-    "SHOP-USDT-SWAP": {
-      "pf": 2.939,
-      "wr": 66.3,
-      "t": 992
-    },
-    "PENGU-USDT-SWAP": {
-      "pf": 1.857,
-      "wr": 65.8,
-      "t": 2384
-    },
-    "SNDK-USDT-SWAP": {
-      "pf": 2.116,
-      "wr": 69.2,
-      "t": 1787
-    },
-    "SMCI-USDT-SWAP": {
-      "pf": 2.679,
-      "wr": 68.8,
-      "t": 1296
-    },
-    "SOPH-USDT-SWAP": {
-      "pf": 1.791,
-      "wr": 66.0,
-      "t": 2154
-    },
-    "SONY-USDT-SWAP": {
-      "pf": 2.202,
-      "wr": 62.7,
-      "t": 509
-    },
-    "SHELL-USDT-SWAP": {
-      "pf": 1.736,
-      "wr": 67.5,
-      "t": 2242
-    },
-    "SPACE-USDT-SWAP": {
-      "pf": 1.836,
-      "wr": 68.9,
-      "t": 2242
-    },
-    "RAVE-USDT-SWAP": {
-      "pf": 2.061,
-      "wr": 68.4,
-      "t": 2203
-    },
-    "SPK-USDT-SWAP": {
-      "pf": 1.969,
-      "wr": 69.1,
-      "t": 2174
-    },
-    "SNX-USDT-SWAP": {
-      "pf": 1.59,
-      "wr": 65.4,
-      "t": 1911
-    },
-    "RECALL-USDT-SWAP": {
-      "pf": 1.869,
-      "wr": 70.2,
-      "t": 2283
-    },
-    "STABLE-USDT-SWAP": {
-      "pf": 1.909,
-      "wr": 71.4,
-      "t": 2302
-    },
-    "STRC-USDT-SWAP": {
-      "pf": 6.687,
-      "wr": 67.3,
-      "t": 110
-    },
-    "TSM-USDT-SWAP": {
-      "pf": 3.194,
-      "wr": 64.2,
-      "t": 386
-    },
-    "SPX-USDT-SWAP": {
-      "pf": 1.757,
-      "wr": 67.9,
-      "t": 2361
-    },
-    "STRK-USDT-SWAP": {
-      "pf": 1.722,
-      "wr": 67.4,
-      "t": 2135
-    },
-    "TSEM-USDT-SWAP": {
-      "pf": 1.804,
-      "wr": 68.4,
-      "t": 1343
-    },
-    "SSV-USDT-SWAP": {
-      "pf": 1.809,
-      "wr": 66.0,
-      "t": 2129
-    },
-    "SUI-USDT-SWAP": {
-      "pf": 1.613,
-      "wr": 65.5,
-      "t": 2110
-    },
-    "TER-USDT-SWAP": {
-      "pf": 1.638,
-      "wr": 64.2,
-      "t": 1324
-    },
-    "SPCX-USDT-SWAP": {
-      "pf": 2.744,
-      "wr": 69.1,
-      "t": 957
-    },
-    "TRX-USDT-SWAP": {
-      "pf": 2.46,
-      "wr": 65.2,
-      "t": 158
-    },
-    "SYRUP-USDT-SWAP": {
-      "pf": 1.538,
-      "wr": 64.9,
-      "t": 2227
-    },
-    "TIA-USDT-SWAP": {
-      "pf": 1.599,
-      "wr": 67.6,
-      "t": 2302
-    },
-    "SUSHI-USDT-SWAP": {
-      "pf": 1.526,
-      "wr": 65.0,
-      "t": 1986
-    },
-    "THETA-USDT-SWAP": {
-      "pf": 1.638,
-      "wr": 66.6,
-      "t": 2007
-    },
-    "TQQQ-USDT-SWAP": {
-      "pf": 2.883,
-      "wr": 65.0,
-      "t": 913
-    },
-    "SKUU-USDT-SWAP": {
-      "pf": 1.598,
-      "wr": 67.7,
-      "t": 2295
-    },
-    "TTWO-USDT-SWAP": {
-      "pf": 2.383,
-      "wr": 64.9,
-      "t": 678
-    },
-    "TRUST-USDT-SWAP": {
-      "pf": 1.695,
-      "wr": 63.0,
-      "t": 1679
-    },
-    "TRIA-USDT-SWAP": {
-      "pf": 1.48,
-      "wr": 67.9,
-      "t": 2584
-    },
-    "TAO-USDT-SWAP": {
-      "pf": 1.656,
-      "wr": 66.2,
-      "t": 2085
-    },
-    "SOON-USDT-SWAP": {
-      "pf": 2.566,
-      "wr": 69.7,
-      "t": 2188
-    },
-    "TSLA-USDT-SWAP": {
-      "pf": 2.48,
-      "wr": 66.6,
-      "t": 497
-    },
-    "TMF-USDT-SWAP": {
-      "pf": 2.141,
-      "wr": 65.1,
-      "t": 637
-    },
-    "TRUMP-USDT-SWAP": {
-      "pf": 1.939,
-      "wr": 66.2,
-      "t": 2336
-    },
-    "TRUTH-USDT-SWAP": {
-      "pf": 2.788,
-      "wr": 66.9,
-      "t": 1246
-    },
-    "TTMI-USDT-SWAP": {
-      "pf": 1.949,
-      "wr": 67.9,
-      "t": 1674
-    },
-    "UNI-USDT-SWAP": {
-      "pf": 1.664,
-      "wr": 64.5,
-      "t": 2330
-    },
-    "UNITREE-USDT-SWAP": {
-      "pf": 1.43,
-      "wr": 65.7,
-      "t": 1471
-    },
-    "SOL-USDT-SWAP": {
-      "pf": 1.796,
-      "wr": 65.9,
-      "t": 1623
-    },
-    "TURBO-USDT-SWAP": {
-      "pf": 1.6,
-      "wr": 65.5,
-      "t": 2238
-    },
-    "URNM-USDT-SWAP": {
-      "pf": 2.315,
-      "wr": 67.6,
-      "t": 793
-    },
-    "USELESS-USDT-SWAP": {
-      "pf": 1.871,
-      "wr": 69.5,
-      "t": 2786
-    },
-    "SKHYNIX-USDT-SWAP": {
-      "pf": 1.604,
-      "wr": 64.8,
-      "t": 1764
-    },
-    "UP-USDT-SWAP": {
-      "pf": 1.949,
-      "wr": 68.4,
-      "t": 2624
-    },
-    "TWLO-USDT-SWAP": {
-      "pf": 2.456,
-      "wr": 67.4,
-      "t": 997
-    },
-    "UVXY-USDT-SWAP": {
-      "pf": 2.124,
-      "wr": 64.6,
-      "t": 690
-    },
-    "SQQQ-USDT-SWAP": {
-      "pf": 3.096,
-      "wr": 66.3,
-      "t": 904
-    },
-    "VANA-USDT-SWAP": {
-      "pf": 1.809,
-      "wr": 66.4,
-      "t": 1783
-    },
-    "UNH-USDT-SWAP": {
-      "pf": 3.65,
-      "wr": 67.2,
-      "t": 354
-    },
-    "UMA-USDT-SWAP": {
-      "pf": 1.82,
-      "wr": 66.1,
-      "t": 1522
-    },
-    "USAR-USDT-SWAP": {
-      "pf": 2.129,
-      "wr": 68.3,
-      "t": 1217
-    },
-    "WAL-USDT-SWAP": {
-      "pf": 1.755,
-      "wr": 69.7,
-      "t": 2312
-    },
-    "XBI-USDT-SWAP": {
-      "pf": 4.158,
-      "wr": 75.6,
-      "t": 438
-    },
-    "VIRTUAL-USDT-SWAP": {
-      "pf": 1.696,
-      "wr": 67.2,
-      "t": 2398
-    },
-    "W-USDT-SWAP": {
-      "pf": 1.837,
-      "wr": 68.0,
-      "t": 2176
-    },
-    "UB-USDT-SWAP": {
-      "pf": 1.903,
-      "wr": 70.2,
-      "t": 2792
-    },
-    "WET-USDT-SWAP": {
-      "pf": 1.72,
-      "wr": 66.2,
-      "t": 1973
-    },
-    "VRT-USDT-SWAP": {
-      "pf": 2.342,
-      "wr": 68.2,
-      "t": 985
-    },
-    "XPD-USDT-SWAP": {
-      "pf": 2.929,
-      "wr": 66.2,
-      "t": 604
+    "XCU-USDT-SWAP": {
+      "pf": 6.045,
+      "wr": 71.1,
+      "t": 218
     },
     "XAU-USDT-SWAP": {
       "pf": 4.89,
       "wr": 71.8,
       "t": 213
     },
-    "USO-USDT-SWAP": {
-      "pf": 2.427,
-      "wr": 66.6,
-      "t": 954
+    "GOOGL-USDT-SWAP": {
+      "pf": 4.643,
+      "wr": 70.7,
+      "t": 184
     },
-    "XCU-USDT-SWAP": {
-      "pf": 6.045,
-      "wr": 71.1,
-      "t": 218
+    "EWJ-USDT-SWAP": {
+      "pf": 4.632,
+      "wr": 68.6,
+      "t": 169
     },
-    "XLE-USDT-SWAP": {
-      "pf": 2.335,
-      "wr": 65.1,
-      "t": 298
+    "GME-USDT-SWAP": {
+      "pf": 4.483,
+      "wr": 73.9,
+      "t": 380
     },
-    "STX-USDT-SWAP": {
-      "pf": 1.452,
-      "wr": 65.1,
-      "t": 2285
+    "XBI-USDT-SWAP": {
+      "pf": 4.158,
+      "wr": 75.6,
+      "t": 438
     },
-    "XAG-USDT-SWAP": {
-      "pf": 2.47,
-      "wr": 68.0,
-      "t": 815
+    "META-USDT-SWAP": {
+      "pf": 4.034,
+      "wr": 68.8,
+      "t": 346
     },
-    "XIAOMI-USDT-SWAP": {
-      "pf": 1.841,
-      "wr": 63.5,
-      "t": 966
+    "IBM-USDT-SWAP": {
+      "pf": 3.946,
+      "wr": 70.1,
+      "t": 274
     },
-    "TRB-USDT-SWAP": {
-      "pf": 1.879,
-      "wr": 67.5,
-      "t": 2017
+    "ISRG-USDT-SWAP": {
+      "pf": 3.868,
+      "wr": 69.5,
+      "t": 439
+    },
+    "AMZN-USDT-SWAP": {
+      "pf": 3.69,
+      "wr": 69.7,
+      "t": 271
+    },
+    "UNH-USDT-SWAP": {
+      "pf": 3.65,
+      "wr": 67.2,
+      "t": 354
     },
     "XPT-USDT-SWAP": {
       "pf": 3.436,
       "wr": 71.5,
       "t": 607
     },
-    "YFI-USDT-SWAP": {
-      "pf": 2.181,
-      "wr": 67.2,
-      "t": 1760
+    "COST-USDT-SWAP": {
+      "pf": 3.428,
+      "wr": 64.6,
+      "t": 302
     },
-    "WOO-USDT-SWAP": {
-      "pf": 1.803,
-      "wr": 66.9,
-      "t": 1952
+    "APP-USDT-SWAP": {
+      "pf": 3.261,
+      "wr": 67.7,
+      "t": 629
     },
-    "XRP-USDT-SWAP": {
-      "pf": 1.801,
-      "wr": 65.5,
-      "t": 1970
+    "ORCL-USDT-SWAP": {
+      "pf": 3.219,
+      "wr": 68.8,
+      "t": 711
     },
-    "VVV-USDT-SWAP": {
-      "pf": 2.046,
-      "wr": 69.7,
-      "t": 2697
+    "CRWV-USDT-SWAP": {
+      "pf": 3.196,
+      "wr": 73.6,
+      "t": 1346
     },
-    "WLD-USDT-SWAP": {
-      "pf": 1.802,
-      "wr": 66.2,
-      "t": 2678
+    "TSM-USDT-SWAP": {
+      "pf": 3.194,
+      "wr": 64.2,
+      "t": 386
     },
-    "ZEC-USDT-SWAP": {
-      "pf": 1.611,
-      "wr": 65.2,
-      "t": 2339
+    "IWM-USDT-SWAP": {
+      "pf": 3.136,
+      "wr": 63.0,
+      "t": 108
     },
-    "ZHIPU-USDT-SWAP": {
-      "pf": 2.072,
+    "SQQQ-USDT-SWAP": {
+      "pf": 3.096,
       "wr": 66.3,
-      "t": 1806
+      "t": 904
+    },
+    "EWZ-USDT-SWAP": {
+      "pf": 3.087,
+      "wr": 69.9,
+      "t": 452
+    },
+    "SNOW-USDT-SWAP": {
+      "pf": 3.065,
+      "wr": 66.0,
+      "t": 796
+    },
+    "SMH-USDT-SWAP": {
+      "pf": 3.064,
+      "wr": 65.5,
+      "t": 501
+    },
+    "ASML-USDT-SWAP": {
+      "pf": 2.981,
+      "wr": 64.6,
+      "t": 534
+    },
+    "CRWD-USDT-SWAP": {
+      "pf": 2.976,
+      "wr": 69.0,
+      "t": 670
+    },
+    "SHOP-USDT-SWAP": {
+      "pf": 2.939,
+      "wr": 66.3,
+      "t": 992
+    },
+    "XPD-USDT-SWAP": {
+      "pf": 2.929,
+      "wr": 66.2,
+      "t": 604
     },
     "WEN-USDT-SWAP": {
       "pf": 2.919,
       "wr": 66.7,
       "t": 821
     },
-    "WDC-USDT-SWAP": {
-      "pf": 1.888,
-      "wr": 68.6,
-      "t": 1423
+    "TQQQ-USDT-SWAP": {
+      "pf": 2.883,
+      "wr": 65.0,
+      "t": 913
     },
-    "XTZ-USDT-SWAP": {
-      "pf": 1.701,
-      "wr": 65.6,
-      "t": 2003
+    "ANTHROPIC-USDT-SWAP": {
+      "pf": 2.883,
+      "wr": 65.0,
+      "t": 927
     },
-    "XPL-USDT-SWAP": {
-      "pf": 2.077,
+    "KO-USDT-SWAP": {
+      "pf": 2.831,
+      "wr": 66.2,
+      "t": 263
+    },
+    "OKTA-USDT-SWAP": {
+      "pf": 2.791,
+      "wr": 69.0,
+      "t": 1200
+    },
+    "TRUTH-USDT-SWAP": {
+      "pf": 2.788,
+      "wr": 66.9,
+      "t": 1246
+    },
+    "HPE-USDT-SWAP": {
+      "pf": 2.772,
+      "wr": 69.4,
+      "t": 1061
+    },
+    "JNJ-USDT-SWAP": {
+      "pf": 2.76,
+      "wr": 65.7,
+      "t": 645
+    },
+    "ADBE-USDT-SWAP": {
+      "pf": 2.754,
+      "wr": 67.7,
+      "t": 538
+    },
+    "SPCX-USDT-SWAP": {
+      "pf": 2.744,
+      "wr": 69.1,
+      "t": 957
+    },
+    "BX-USDT-SWAP": {
+      "pf": 2.741,
+      "wr": 63.6,
+      "t": 664
+    },
+    "AVGO-USDT-SWAP": {
+      "pf": 2.699,
+      "wr": 64.0,
+      "t": 470
+    },
+    "SMCI-USDT-SWAP": {
+      "pf": 2.679,
+      "wr": 68.8,
+      "t": 1296
+    },
+    "CSCO-USDT-SWAP": {
+      "pf": 2.652,
+      "wr": 60.0,
+      "t": 285
+    },
+    "QCOM-USDT-SWAP": {
+      "pf": 2.631,
+      "wr": 67.1,
+      "t": 620
+    },
+    "POPMART-USDT-SWAP": {
+      "pf": 2.582,
+      "wr": 69.0,
+      "t": 768
+    },
+    "HUMA-USDT-SWAP": {
+      "pf": 2.569,
+      "wr": 68.2,
+      "t": 1881
+    },
+    "SOON-USDT-SWAP": {
+      "pf": 2.566,
+      "wr": 69.7,
+      "t": 2188
+    },
+    "PLTR-USDT-SWAP": {
+      "pf": 2.519,
+      "wr": 63.9,
+      "t": 570
+    },
+    "BSP-USDT-SWAP": {
+      "pf": 2.507,
+      "wr": 68.2,
+      "t": 1414
+    },
+    "ON-USDT-SWAP": {
+      "pf": 2.506,
+      "wr": 66.1,
+      "t": 1434
+    },
+    "NVDA-USDT-SWAP": {
+      "pf": 2.504,
+      "wr": 59.3,
+      "t": 356
+    },
+    "TSLA-USDT-SWAP": {
+      "pf": 2.48,
+      "wr": 66.6,
+      "t": 497
+    },
+    "XAG-USDT-SWAP": {
+      "pf": 2.47,
+      "wr": 68.0,
+      "t": 815
+    },
+    "BCH-USDT-SWAP": {
+      "pf": 2.463,
+      "wr": 69.9,
+      "t": 1749
+    },
+    "AMD-USDT-SWAP": {
+      "pf": 2.46,
+      "wr": 63.7,
+      "t": 874
+    },
+    "CGNX-USDT-SWAP": {
+      "pf": 2.46,
+      "wr": 66.0,
+      "t": 1024
+    },
+    "TRX-USDT-SWAP": {
+      "pf": 2.46,
+      "wr": 65.2,
+      "t": 158
+    },
+    "DKNG-USDT-SWAP": {
+      "pf": 2.459,
+      "wr": 67.8,
+      "t": 902
+    },
+    "TWLO-USDT-SWAP": {
+      "pf": 2.456,
       "wr": 67.4,
-      "t": 2457
+      "t": 997
     },
-    "WCT-USDT-SWAP": {
-      "pf": 1.806,
+    "MOONSHOT-USDT-SWAP": {
+      "pf": 2.454,
+      "wr": 65.3,
+      "t": 1183
+    },
+    "EWT-USDT-SWAP": {
+      "pf": 2.451,
+      "wr": 63.3,
+      "t": 556
+    },
+    "HIMS-USDT-SWAP": {
+      "pf": 2.443,
+      "wr": 70.0,
+      "t": 1072
+    },
+    "NFLX-USDT-SWAP": {
+      "pf": 2.436,
+      "wr": 62.9,
+      "t": 364
+    },
+    "FWDI-USDT-SWAP": {
+      "pf": 2.436,
+      "wr": 71.0,
+      "t": 2037
+    },
+    "BB-USDT-SWAP": {
+      "pf": 2.435,
+      "wr": 66.3,
+      "t": 953
+    },
+    "USO-USDT-SWAP": {
+      "pf": 2.427,
+      "wr": 66.6,
+      "t": 954
+    },
+    "HYUNDAI-USDT-SWAP": {
+      "pf": 2.412,
       "wr": 67.6,
-      "t": 1976
+      "t": 908
     },
-    "ZIL-USDT-SWAP": {
-      "pf": 1.827,
-      "wr": 68.7,
-      "t": 1996
-    },
-    "ZETA-USDT-SWAP": {
-      "pf": 1.783,
-      "wr": 66.3,
-      "t": 2175
-    },
-    "WLFI-USDT-SWAP": {
-      "pf": 1.888,
-      "wr": 64.8,
-      "t": 2145
-    },
-    "ZM-USDT-SWAP": {
-      "pf": 2.114,
-      "wr": 64.7,
-      "t": 836
-    },
-    "ZKP-USDT-SWAP": {
-      "pf": 1.688,
-      "wr": 66.3,
-      "t": 2133
-    },
-    "ZEN-USDT-SWAP": {
-      "pf": 1.465,
-      "wr": 66.8,
-      "t": 2182
+    "ROK-USDT-SWAP": {
+      "pf": 2.396,
+      "wr": 61.0,
+      "t": 721
     },
     "ZBT-USDT-SWAP": {
       "pf": 2.39,
       "wr": 69.8,
       "t": 2421
     },
-    "ZAMA-USDT-SWAP": {
-      "pf": 1.736,
+    "FLY-USDT-SWAP": {
+      "pf": 2.389,
+      "wr": 70.4,
+      "t": 1590
+    },
+    "TTWO-USDT-SWAP": {
+      "pf": 2.383,
+      "wr": 64.9,
+      "t": 678
+    },
+    "LRCX-USDT-SWAP": {
+      "pf": 2.381,
+      "wr": 66.6,
+      "t": 1085
+    },
+    "RIOT-USDT-SWAP": {
+      "pf": 2.374,
+      "wr": 70.9,
+      "t": 1837
+    },
+    "BEAT-USDT-SWAP": {
+      "pf": 2.369,
+      "wr": 72.4,
+      "t": 2878
+    },
+    "JELLYJELLY-USDT-SWAP": {
+      "pf": 2.359,
+      "wr": 65.4,
+      "t": 1777
+    },
+    "NOW-USDT-SWAP": {
+      "pf": 2.35,
       "wr": 66.3,
-      "t": 2540
+      "t": 725
     },
-    "XLM-USDT-SWAP": {
-      "pf": 1.514,
-      "wr": 64.7,
-      "t": 2056
+    "CRM-USDT-SWAP": {
+      "pf": 2.346,
+      "wr": 63.2,
+      "t": 692
     },
-    "ZK-USDT-SWAP": {
-      "pf": 1.751,
-      "wr": 67.1,
-      "t": 2220
+    "ACH-USDT-SWAP": {
+      "pf": 2.345,
+      "wr": 69.0,
+      "t": 2006
     },
-    "ZRO-USDT-SWAP": {
-      "pf": 1.727,
-      "wr": 65.7,
-      "t": 2551
+    "VRT-USDT-SWAP": {
+      "pf": 2.342,
+      "wr": 68.2,
+      "t": 985
     },
-    "YGG-USDT-SWAP": {
-      "pf": 2.041,
-      "wr": 70.6,
+    "XLE-USDT-SWAP": {
+      "pf": 2.335,
+      "wr": 65.1,
+      "t": 298
+    },
+    "AI-USDT-SWAP": {
+      "pf": 2.328,
+      "wr": 68.6,
+      "t": 2153
+    },
+    "LPT-USDT-SWAP": {
+      "pf": 2.327,
+      "wr": 72.0,
+      "t": 1826
+    },
+    "AAPL-USDT-SWAP": {
+      "pf": 2.326,
+      "wr": 60.4,
+      "t": 240
+    },
+    "NG-USDT-SWAP": {
+      "pf": 2.319,
+      "wr": 65.6,
+      "t": 544
+    },
+    "ICX-USDT-SWAP": {
+      "pf": 2.319,
+      "wr": 72.8,
+      "t": 2141
+    },
+    "URNM-USDT-SWAP": {
+      "pf": 2.315,
+      "wr": 67.6,
+      "t": 793
+    },
+    "KITE-USDT-SWAP": {
+      "pf": 2.312,
+      "wr": 71.7,
+      "t": 2076
+    },
+    "ACT-USDT-SWAP": {
+      "pf": 2.312,
+      "wr": 71.5,
+      "t": 2495
+    },
+    "DELL-USDT-SWAP": {
+      "pf": 2.31,
+      "wr": 65.4,
+      "t": 1022
+    },
+    "OFC-USDT-SWAP": {
+      "pf": 2.279,
+      "wr": 71.9,
+      "t": 2539
+    },
+    "ASTER-USDT-SWAP": {
+      "pf": 2.273,
+      "wr": 70.8,
+      "t": 1868
+    },
+    "LAB-USDT-SWAP": {
+      "pf": 2.265,
+      "wr": 73.9,
+      "t": 2790
+    },
+    "INFQ-USDT-SWAP": {
+      "pf": 2.251,
+      "wr": 68.7,
+      "t": 1299
+    },
+    "LQTY-USDT-SWAP": {
+      "pf": 2.251,
+      "wr": 69.9,
+      "t": 2004
+    },
+    "APLD-USDT-SWAP": {
+      "pf": 2.247,
+      "wr": 67.9,
+      "t": 1537
+    },
+    "KLAC-USDT-SWAP": {
+      "pf": 2.246,
+      "wr": 63.2,
+      "t": 1073
+    },
+    "API3-USDT-SWAP": {
+      "pf": 2.236,
+      "wr": 70.1,
+      "t": 2108
+    },
+    "PI-USDT-SWAP": {
+      "pf": 2.229,
+      "wr": 66.8,
+      "t": 1761
+    },
+    "NMR-USDT-SWAP": {
+      "pf": 2.205,
+      "wr": 66.3,
+      "t": 1523
+    },
+    "SONY-USDT-SWAP": {
+      "pf": 2.202,
+      "wr": 62.7,
+      "t": 509
+    },
+    "ARX-USDT-SWAP": {
+      "pf": 2.202,
+      "wr": 71.9,
+      "t": 2730
+    },
+    "POET-USDT-SWAP": {
+      "pf": 2.199,
+      "wr": 68.3,
+      "t": 1492
+    },
+    "LLY-USDT-SWAP": {
+      "pf": 2.196,
+      "wr": 62.1,
+      "t": 422
+    },
+    "CIEN-USDT-SWAP": {
+      "pf": 2.194,
+      "wr": 67.2,
+      "t": 1239
+    },
+    "HYPE-USDT-SWAP": {
+      "pf": 2.192,
+      "wr": 69.0,
       "t": 2187
+    },
+    "SHLD-USDT-SWAP": {
+      "pf": 2.186,
+      "wr": 65.6,
+      "t": 360
+    },
+    "YFI-USDT-SWAP": {
+      "pf": 2.181,
+      "wr": 67.2,
+      "t": 1760
+    },
+    "PURR-USDT-SWAP": {
+      "pf": 2.178,
+      "wr": 69.3,
+      "t": 1396
+    },
+    "SNXX-USDT-SWAP": {
+      "pf": 2.177,
+      "wr": 70.9,
+      "t": 2346
+    },
+    "BRETT-USDT-SWAP": {
+      "pf": 2.171,
+      "wr": 73.0,
+      "t": 2472
+    },
+    "INIT-USDT-SWAP": {
+      "pf": 2.167,
+      "wr": 66.9,
+      "t": 1963
+    },
+    "MUBARAK-USDT-SWAP": {
+      "pf": 2.163,
+      "wr": 69.7,
+      "t": 2849
+    },
+    "RDW-USDT-SWAP": {
+      "pf": 2.158,
+      "wr": 67.4,
+      "t": 1296
+    },
+    "MET-USDT-SWAP": {
+      "pf": 2.157,
+      "wr": 71.6,
+      "t": 2524
+    },
+    "ONT-USDT-SWAP": {
+      "pf": 2.156,
+      "wr": 68.8,
+      "t": 2554
+    },
+    "POL-USDT-SWAP": {
+      "pf": 2.155,
+      "wr": 67.8,
+      "t": 2195
+    },
+    "ENSO-USDT-SWAP": {
+      "pf": 2.153,
+      "wr": 71.6,
+      "t": 2389
+    },
+    "BIGTIME-USDT-SWAP": {
+      "pf": 2.15,
+      "wr": 67.8,
+      "t": 2458
+    },
+    "TMF-USDT-SWAP": {
+      "pf": 2.141,
+      "wr": 65.1,
+      "t": 637
+    },
+    "1INCH-USDT-SWAP": {
+      "pf": 2.139,
+      "wr": 66.4,
+      "t": 1467
+    },
+    "EDEN-USDT-SWAP": {
+      "pf": 2.138,
+      "wr": 70.7,
+      "t": 2829
+    },
+    "USAR-USDT-SWAP": {
+      "pf": 2.129,
+      "wr": 68.3,
+      "t": 1217
+    },
+    "SAPIEN-USDT-SWAP": {
+      "pf": 2.125,
+      "wr": 67.2,
+      "t": 1901
+    },
+    "UVXY-USDT-SWAP": {
+      "pf": 2.124,
+      "wr": 64.6,
+      "t": 690
+    },
+    "RENDER-USDT-SWAP": {
+      "pf": 2.119,
+      "wr": 69.9,
+      "t": 2067
+    },
+    "SNDK-USDT-SWAP": {
+      "pf": 2.116,
+      "wr": 69.2,
+      "t": 1787
+    },
+    "ALLO-USDT-SWAP": {
+      "pf": 2.114,
+      "wr": 66.6,
+      "t": 2586
+    },
+    "ZM-USDT-SWAP": {
+      "pf": 2.114,
+      "wr": 64.7,
+      "t": 836
+    },
+    "OKB-USDT-SWAP": {
+      "pf": 2.114,
+      "wr": 68.7,
+      "t": 1922
     },
     "YB-USDT-SWAP": {
       "pf": 2.113,
       "wr": 67.7,
       "t": 2284
     },
-    "WIF-USDT-SWAP": {
-      "pf": 1.63,
-      "wr": 68.2,
-      "t": 2244
+    "BILL-USDT-SWAP": {
+      "pf": 2.113,
+      "wr": 69.6,
+      "t": 2527
     },
-    "ZRX-USDT-SWAP": {
-      "pf": 1.676,
-      "wr": 66.5,
-      "t": 1976
+    "CXMT-USDT-SWAP": {
+      "pf": 2.102,
+      "wr": 63.7,
+      "t": 1186
+    },
+    "MAGIC-USDT-SWAP": {
+      "pf": 2.101,
+      "wr": 65.9,
+      "t": 1678
+    },
+    "BSB-USDT-SWAP": {
+      "pf": 2.099,
+      "wr": 70.3,
+      "t": 2679
+    },
+    "SOFTBANK-USDT-SWAP": {
+      "pf": 2.098,
+      "wr": 68.4,
+      "t": 1161
+    },
+    "JUP-USDT-SWAP": {
+      "pf": 2.092,
+      "wr": 70.8,
+      "t": 2126
+    },
+    "ASTS-USDT-SWAP": {
+      "pf": 2.089,
+      "wr": 67.8,
+      "t": 1241
+    },
+    "GRASS-USDT-SWAP": {
+      "pf": 2.087,
+      "wr": 70.8,
+      "t": 2606
+    },
+    "GEV-USDT-SWAP": {
+      "pf": 2.081,
+      "wr": 66.0,
+      "t": 838
+    },
+    "COMP-USDT-SWAP": {
+      "pf": 2.077,
+      "wr": 68.9,
+      "t": 2127
+    },
+    "XPL-USDT-SWAP": {
+      "pf": 2.077,
+      "wr": 67.4,
+      "t": 2457
+    },
+    "BABY-USDT-SWAP": {
+      "pf": 2.077,
+      "wr": 68.0,
+      "t": 2389
+    },
+    "QNT-USDT-SWAP": {
+      "pf": 2.074,
+      "wr": 65.4,
+      "t": 1417
+    },
+    "ZHIPU-USDT-SWAP": {
+      "pf": 2.072,
+      "wr": 66.3,
+      "t": 1806
+    },
+    "SOXS-USDT-SWAP": {
+      "pf": 2.069,
+      "wr": 71.2,
+      "t": 2044
+    },
+    "RAVE-USDT-SWAP": {
+      "pf": 2.061,
+      "wr": 68.4,
+      "t": 2203
+    },
+    "H-USDT-SWAP": {
+      "pf": 2.059,
+      "wr": 72.3,
+      "t": 2808
+    },
+    "AUCTION-USDT-SWAP": {
+      "pf": 2.052,
+      "wr": 69.4,
+      "t": 1668
+    },
+    "APR-USDT-SWAP": {
+      "pf": 2.05,
+      "wr": 69.5,
+      "t": 2751
+    },
+    "VVV-USDT-SWAP": {
+      "pf": 2.046,
+      "wr": 69.7,
+      "t": 2697
+    },
+    "PUMP-USDT-SWAP": {
+      "pf": 2.046,
+      "wr": 69.5,
+      "t": 2761
+    },
+    "YGG-USDT-SWAP": {
+      "pf": 2.041,
+      "wr": 70.6,
+      "t": 2187
+    },
+    "SIGN-USDT-SWAP": {
+      "pf": 2.04,
+      "wr": 68.2,
+      "t": 2059
+    },
+    "IREN-USDT-SWAP": {
+      "pf": 2.031,
+      "wr": 69.0,
+      "t": 1556
+    },
+    "PIPPIN-USDT-SWAP": {
+      "pf": 2.022,
+      "wr": 70.2,
+      "t": 2523
+    },
+    "GRAM-USDT-SWAP": {
+      "pf": 2.02,
+      "wr": 65.9,
+      "t": 1528
+    },
+    "CRCL-USDT-SWAP": {
+      "pf": 2.019,
+      "wr": 67.2,
+      "t": 1753
+    },
+    "MMT-USDT-SWAP": {
+      "pf": 2.013,
+      "wr": 68.5,
+      "t": 2566
+    },
+    "BIO-USDT-SWAP": {
+      "pf": 2.012,
+      "wr": 68.8,
+      "t": 2343
+    },
+    "EGLD-USDT-SWAP": {
+      "pf": 2.009,
+      "wr": 69.4,
+      "t": 2109
+    },
+    "ALAB-USDT-SWAP": {
+      "pf": 2.009,
+      "wr": 66.9,
+      "t": 1437
+    },
+    "PNUT-USDT-SWAP": {
+      "pf": 2.008,
+      "wr": 69.4,
+      "t": 2392
+    },
+    "SIMO-USDT-SWAP": {
+      "pf": 2.005,
+      "wr": 67.9,
+      "t": 1605
+    },
+    "OP-USDT-SWAP": {
+      "pf": 2.005,
+      "wr": 68.3,
+      "t": 2247
+    },
+    "LIGHT-USDT-SWAP": {
+      "pf": 2.005,
+      "wr": 70.9,
+      "t": 2701
+    },
+    "NOK-USDT-SWAP": {
+      "pf": 2.001,
+      "wr": 65.6,
+      "t": 1020
+    },
+    "ENA-USDT-SWAP": {
+      "pf": 2.001,
+      "wr": 68.6,
+      "t": 2438
     }
   }
 }
