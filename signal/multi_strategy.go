@@ -85,8 +85,14 @@ func (r *StrategyRouter) evaluateML(symbol string, currentPrice float64, candles
 		return nil
 	}
 
-	// 2. ML推理 (v6: 使用per-coin自适应阈值)
-	direction, confidence := r.mlEngine.ShouldTradeWithSymbol(symbol, feat.ToSlice(), feat[6]) // feat[6]=ATR%
+	// 2. ML推理 (v6: 35维特征, 使用per-coin自适应阈值)
+	// [2026-08-26 修复] v6模型以35维训练(feature_count=35), 实盘ExtractMLFeatures返回38维(含funding/OBI)
+	// Predict严格校验len(features)==featLen, 38!=35时返回均匀概率->0信号. 截断到35维对齐v6.
+	featSlice := feat.ToSlice()
+	if len(featSlice) > 35 {
+		featSlice = featSlice[:35]
+	}
+	direction, confidence := r.mlEngine.ShouldTradeWithSymbol(symbol, featSlice, feat[6]) // feat[6]=ATR%
 	if direction == "" {
 		return nil
 	}

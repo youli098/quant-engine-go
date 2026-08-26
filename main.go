@@ -131,12 +131,12 @@ func main() {
 		time.Sleep(backoff)
 	}
 	if mlEng == nil {
-		log.Fatalf("[ML] 致命错误: 重试%d次仍无法加载v38模型, 拒绝以旧MR策略启动。\n"+
+		log.Fatalf("[ML] 致命错误: 重试%d次仍无法加载v6模型, 拒绝以旧MR策略启动。\n"+
 			"  请检查文件是否存在且完整:\n    %s\n    %s",
 			mlMaxRetry, mlModelPath, mlThreshPath)
 	}
 	eng.SetMLEngine(mlEng)
-	log.Printf("[ML] v38模型加载成功: %d特征 → 策略路由已切到ML决策", mlEng.FeatureCount())
+	log.Printf("[ML] v6模型加载成功: %d特征 → 策略路由已切到ML决策", mlEng.FeatureCount())
 
 	// 启动前端WebSocket（挂到主mux上，同一个端口8081）
 	frontendWS = engine.NewFrontendWSServer("")
@@ -524,17 +524,14 @@ func handleSymbolsSpot(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleSymbolsContract(w http.ResponseWriter, r *http.Request) {
-	// 同 handleSymbols：选币池子用实盘全量，不跟随当前盘口。
-	// 只返回 USDT-SWAP（U本位），排除 USD-SWAP（币本位）。
-	instruments, err := client.GetInstrumentsLive("SWAP")
-	if err != nil {
-		writeJSON(w, map[string]interface{}{"error": err.Error()})
-		return
-	}
-	var syms []string
-	for _, inst := range instruments {
-		if inst.State == "live" && strings.Contains(inst.InstID, "-USDT-SWAP") {
-			syms = append(syms, inst.InstID)
+	// [2026-08-26 修复] 之前返回OKX全量live合约(分页修复后达5560个),
+	// 前端用它替换autoTrade.symbols -> UpdateSymbols(5560) -> WS订阅5560 -> 前端卡死
+	// 应返回引擎实际扫描池(白名单, 278个PF>=1.4), 而非OKX全量
+	syms := eng.GetSymbols()
+	if len(syms) == 0 {
+		// 兜底: 引擎未就绪时返回白名单配置
+		if cfg != nil {
+			syms = cfg.Symbols
 		}
 	}
 	writeJSON(w, map[string]interface{}{"symbols": syms})

@@ -1921,6 +1921,15 @@ func (e *Engine) SymbolCount() int {
 // IsDemo 返回是否模拟盘模式
 func (e *Engine) IsDemo() bool { return atomic.LoadInt32(&e.demoMode) == 1 }
 
+// GetSymbols 返回当前扫描池(白名单币种), 供HTTP接口读取
+func (e *Engine) GetSymbols() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]string, len(e.symbols))
+	copy(out, e.symbols)
+	return out
+}
+
 func (e *Engine) UpdateSymbols(symbols []string) {
 	// [2026-08-23 Fix] 严格白名单：只保留config.json白名单内的币种
 	// 旧bug: 前端切合约/全选时灌入230币覆盖30币白名单

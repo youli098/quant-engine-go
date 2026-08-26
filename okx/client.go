@@ -428,40 +428,62 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 	}
 
 	// 不走限流器，直接发请求（公开数据，OKX 不限流）
-	req, err := http.NewRequest("GET",
-		c.baseURL+fmt.Sprintf("/api/v5/public/instruments?instType=%s", instType), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "QuantEngine-Go/1.0")
-	if demo {
-		req.Header.Set("x-simulated-trading", "1")
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return stale(err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
-	if err != nil {
-		return stale(err)
-	}
-	var outer struct {
-		Code string            `json:"code"`
-		Data []json.RawMessage `json:"data"`
-	}
-	if err := json.Unmarshal(data, &outer); err != nil {
-		return stale(err)
-	}
-	if outer.Code != "0" {
-		return stale(fmt.Errorf("OKX API error: %s", string(data)))
+	// [2026-08-26 修复] OKX 单次最多返回100条, 不翻页只能拿到前100个合约
+	// -> GetTradableSymbolsLive 基于不全的列表过滤, 误杀大量PF>=1.4币(278->116)
+	// 翻页: 用 after= 游标(上一页最后一条instId), 循环直到空页
+	allData := make([]json.RawMessage, 0, 500)
+	after := ""
+	for page := 0; page < 20; page++ {
+		url := c.baseURL + fmt.Sprintf("/api/v5/public/instruments?instType=%s&limit=100", instType)
+		if after != "" {
+			url += "&after=" + after
+		}
+		req, err := http.NewRequest("GET", url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "QuantEngine-Go/1.0")
+		if demo {
+			req.Header.Set("x-simulated-trading", "1")
+		}
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return stale(err)
+		}
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+		resp.Body.Close()
+		if err != nil {
+			return stale(err)
+		}
+		var outer struct {
+			Code string            `json:"code"`
+			Data []json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(body, &outer); err != nil {
+			return stale(err)
+		}
+		if outer.Code != "0" {
+			return stale(fmt.Errorf("OKX API error: %s", string(body)))
+		}
+		if len(outer.Data) == 0 {
+			break
+		}
+		allData = append(allData, outer.Data...)
+		// after = 本页最后一条的 instId (OKX 游标语义)
+		var last map[string]interface{}
+		if json.Unmarshal(outer.Data[len(outer.Data)-1], &last) == nil {
+			after = getString(last, "instId")
+		}
+		if len(outer.Data) < 100 {
+			break // 最后一页
+		}
 	}
 
 	// 逐个解析、用 map 提字段：OKX 新上线合约(AEHR/KR200 等)的数值字段可能是空字符串，
 	// json:",string" 标签会让整个响应解析失败，于是一个坏合约拖垮全部 400+ 个。
-	instruments := make([]Instrument, 0, len(outer.Data))
+	instruments := make([]Instrument, 0, len(allData))
 	skipped := 0
-	for _, raw := range outer.Data {
+	for _, raw := range allData {
 		var m map[string]interface{}
 		if err := json.Unmarshal(raw, &m); err != nil {
 			skipped++

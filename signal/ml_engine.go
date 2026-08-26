@@ -168,8 +168,8 @@ func (e *MLEngine) LoadPerCoinThresholds(path string) error {
 	defer f.Close()
 
 	var raw struct {
-		Global   struct{ Long, Short float64 }              `json:"global"`
-		PerCoin  map[string]struct{ Long, Short float64 }   `json:"per_coin"`
+		Global  struct{ Long, Short, Hold float64 }   `json:"global"`
+		PerCoin map[string]struct{ Long, Short float64 } `json:"per_coin"`
 	}
 	if err := json.NewDecoder(f).Decode(&raw); err != nil {
 		return err
@@ -179,6 +179,12 @@ func (e *MLEngine) LoadPerCoinThresholds(path string) error {
 	defer e.mu.Unlock()
 	e.thresholds.Long = raw.Global.Long
 	e.thresholds.Short = raw.Global.Short
+	// [2026-08-26 修复] Hold阈值缺失导致0信号: e.thresholds.Hold默认0, holdProb(0.33)>0恒成立->全HOLD
+	// 回测用 hold>0.9 观望, 故默认0.9; 若json提供则用json值
+	e.thresholds.Hold = raw.Global.Hold
+	if e.thresholds.Hold <= 0 {
+		e.thresholds.Hold = 0.9
+	}
 	e.perCoinThresholds = raw.PerCoin
 	return nil
 }
