@@ -431,6 +431,9 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 	// [2026-08-26 修复] OKX 单次最多返回100条, 不翻页只能拿到前100个合约
 	// -> GetTradableSymbolsLive 基于不全的列表过滤, 误杀大量PF>=1.4币(278->116)
 	// 翻页: 用 after= 游标(上一页最后一条instId), 循环直到空页
+	// [2026-08-26 修复2] 翻页4-5页走代理7890, 原10s超时太短 -> context deadline exceeded
+	// -> 回退到旧缓存 -> 152个币合约规格缺失 -> 开仓跳过. 单独用30s超时client
+	instClient := &http.Client{Transport: c.httpClient.Transport, Timeout: 30 * time.Second}
 	allData := make([]json.RawMessage, 0, 500)
 	after := ""
 	for page := 0; page < 20; page++ {
@@ -446,7 +449,7 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 		if demo {
 			req.Header.Set("x-simulated-trading", "1")
 		}
-		resp, err := c.httpClient.Do(req)
+		resp, err := instClient.Do(req)
 		if err != nil {
 			return stale(err)
 		}
