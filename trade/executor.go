@@ -1302,6 +1302,11 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 
 	// 平仓（单向持仓模式，不传posSide）
 	if err := e.client.ClosePosition(symbol, "isolated", ""); err != nil {
+		// 51108: 仓位超出市价平仓限额 → 自动转限价平仓（无限额）
+		if strings.Contains(err.Error(), "51108") {
+			log.Printf("[平仓] %s 仓位超出市价限额(51108)，转限价平仓", symbol)
+			return e.ClosePositionLimit(symbol, reason+"(51108转限价)")
+		}
 		// 51023: 仓位已不存在（被OCO/强平/手动平掉），查fills获取真实盈亏
 		if strings.Contains(err.Error(), "51023") {
 			log.Printf("[平仓] %s OKX仓位已不存在，查询成交记录...", symbol)
