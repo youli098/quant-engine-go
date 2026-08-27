@@ -1347,10 +1347,11 @@ func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage in
 	if !cacheValid {
 		e._warmupCacheMu.Lock()
 		if e._instrumentsCache == nil || time.Now().Unix()-e._instrumentsCacheTs > 3600 {
-			if insts, err := e.client.GetInstruments("SWAP"); err == nil {
+			// 始终用实盘合约列表：模拟盘币池小很多，config里的币可能在模拟盘里没有
+			if insts, err := e.client.GetInstrumentsLive("SWAP"); err == nil {
 				e._instrumentsCache = insts
 				e._instrumentsCacheTs = time.Now().Unix()
-				e.addLog(fmt.Sprintf("[合约缓存] 已加载%d个SWAP合约", len(insts)))
+				e.addLog(fmt.Sprintf("[合约缓存] 已加载%d个SWAP合约(实盘)", len(insts)))
 			} else {
 				e.addLog(fmt.Sprintf("[合约缓存] 加载失败: %v", err))
 			}
