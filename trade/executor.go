@@ -1302,10 +1302,10 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 
 	// 平仓（单向持仓模式，不传posSide）
 	if err := e.client.ClosePosition(symbol, "isolated", ""); err != nil {
-		// 51108: 仓位超出市价平仓限额 → 自动转限价平仓（无限额）
+		// 51108: 仓位超出市价平仓限额 → 拆单平仓（避免 ClosePosition ↔ ClosePositionLimit 死循环）
 		if strings.Contains(err.Error(), "51108") {
-			log.Printf("[平仓] %s 仓位超出市价限额(51108)，转限价平仓", symbol)
-			return e.ClosePositionLimit(symbol, reason+"(51108转限价)")
+			log.Printf("[平仓] %s 仓位超出市价限额(51108)，拆单平仓", symbol)
+			return e.closePositionSplit(symbol, reason+"(51108拆单)")
 		}
 		// 51023: 仓位已不存在（被OCO/强平/手动平掉），查fills获取真实盈亏
 		if strings.Contains(err.Error(), "51023") {
@@ -1626,6 +1626,10 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 // 且错误被 go 调用丢弃、日志不可见）→ 三个市价兜底全部是死代码
 // （8/13 O-USDT 循环11次、8/19 CRO 14:10起35分钟+实证，仓位8小时平不掉）。
 // 复位后由 ClosePosition 自己重新置位 Closing 接管防重入，无保护窗口。
+//
+// [2026-08-27 修复] 51108 死循环：ClosePosition 遇 51108 转 ClosePositionLimit，
+// ClosePositionLimit 限价不成交又调 marketCloseFallback → ClosePosition → 又 51108...
+// 修复：51108 时不再调 ClosePosition，而是拆单平仓（分多笔小单，每笔在限额内）。
 func (e *Executor) marketCloseFallback(symbol, reason string) error {
 	e.mu.Lock()
 	if p, ok := e.positions[symbol]; ok {
@@ -1633,6 +1637,49 @@ func (e *Executor) marketCloseFallback(symbol, reason string) error {
 	}
 	e.mu.Unlock()
 	return e.ClosePosition(symbol, reason)
+}
+
+// closePositionSplit 拆单平仓：51108 仓位超限时分多笔小单逐笔平，每笔在限额内。
+func (e *Executor) closePositionSplit(symbol, reason string) error {
+	e.mu.Lock()
+	pos, ok := e.positions[symbol]
+	if !ok {
+		e.mu.Unlock()
+		return fmt.Errorf("无持仓: %s", symbol)
+	}
+	e.mu.Unlock()
+	
+	// OKX 市价平仓限额约 5000 张，拆每笔 1000 张
+	const perBatch = 1000.0
+	sz := pos.Size
+	if sz <= perBatch {
+		// 单笔能平掉，直接市价
+		return e.ClosePosition(symbol, reason)
+	}
+	
+	batches := int(sz / perBatch)
+	if sz > float64(batches)*perBatch {
+		batches++
+	}
+	log.Printf("[平仓-拆单] %s 仓位%d张分%d批市价平仓", symbol, int(sz), batches)
+	
+	for i := 0; i < batches; i++ {
+		batchSz := perBatch
+		if i == batches-1 {
+			batchSz = sz - float64(i)*perBatch
+		}
+		szStr := formatSize(batchSz, e.lotSzOf(symbol))
+		if err := e.client.ClosePosition(symbol, "isolated", "", szStr); err != nil {
+			if strings.Contains(err.Error(), "51108") {
+				log.Printf("[平仓-拆单] %s 第%d批仍超限，等下轮", symbol, i+1)
+				time.Sleep(5 * time.Second)
+				continue
+			}
+			return err
+		}
+		return nil
+	}
+	return fmt.Errorf("拆单平仓失败: %s", symbol)
 }
 
 // ClosePositionLimit 超时平仓专用: 先尝试限价maker平仓(吃0.02%费率, 比市价taker0.05%省),

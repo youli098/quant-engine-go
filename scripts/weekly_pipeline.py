@@ -211,29 +211,27 @@ with open(os.path.join(RESULTS, 'thresholds_go.json'),'w') as f:
 
 print(f"前端: {len(pf14)}币, config: {len(cfg['symbols'])}币")
 
-# Step 7: 安全重启exe
+# Step 7: 输出 PF 报告供用户审核
 print("\n" + "="*60)
-print("Step 7: 安全重启exe...")
+print("Step 7: 训练完成，输出 PF 报告")
 print("="*60)
 
-# 检查OKX持仓
-try:
-    import urllib.request
-    # 调用OKX API检查持仓
-    req = urllib.request.Request('http://localhost:8081/api/account/positions')
-    resp = urllib.request.urlopen(req, timeout=5)
-    positions = json.loads(resp.read())
-    if positions and len(positions) > 0:
-        print(f"⚠️ 当前有{len(positions)}个持仓,跳过重启(避免平仓损失)")
-    else:
-        print("✅ 无持仓,安全重启...")
-        # 杀旧进程+启动新进程
-        os.system('taskkill /F /IM quant-engine-go.exe 2>nul')
-        time.sleep(2)
-        subprocess.Popen(['./quant-engine-go.exe'], cwd=os.path.join(BASE, '..'))
-        print("✅ 新exe已启动")
-except Exception as e:
-    print(f"⚠️ 无法检查持仓({e}),跳过重启")
+print(f"\n新模型训练完成!")
+print(f"  训练样本: {len(X)}")
+print(f"  OOS PF>=1.4: {len(pf14)}币")
+print(f"  阈值: long={LT}, short={ST}")
+print(f"\n模型文件已生成:")
+print(f"  - model_v6.txt (LightGBM)")
+print(f"  - model_v6.json (Go)")
+print(f"  - thresholds_go.json")
+print(f"\n⚠️ 需要手动确认后才重启exe生效")
+print(f"  确认命令: cd .. && go build -o quant-engine.exe . && taskkill /F /IM quant-engine.exe && start quant-engine.exe")
+print(f"\n本次训练报告:")
+print(f"  symbols: {cfg['symbols'][:5]}... (共{len(cfg['symbols'])}币)")
+
+# 不自动重启，等用户确认
+# 旧进程杀不掉因为名字是 quant-engine-go.exe 不是 quant-engine.exe
+print("\n⚠️ 自动重启已禁用，请手动确认后重启")
 
 print("\n" + "="*60)
 print("✅ 每周训练完成!")

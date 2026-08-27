@@ -1180,14 +1180,17 @@ func (c *Client) SetLeverage(instID, lever, mgnMode string) error {
 	return nil
 }
 
-// ClosePosition 平仓
-func (c *Client) ClosePosition(instID, mgnMode, posSide string) error {
+// ClosePosition 平仓（sz为空时全量平仓，否则指定数量）
+func (c *Client) ClosePosition(instID, mgnMode, posSide string, sz ...string) error {
 	body := map[string]string{
 		"instId":  instID,
 		"mgnMode": mgnMode,
 	}
 	if posSide != "" {
 		body["posSide"] = posSide
+	}
+	if len(sz) > 0 && sz[0] != "" {
+		body["sz"] = sz[0]
 	}
 	data, err := c.doRequest("POST", "/api/v5/trade/close-position", body)
 	if err != nil {
