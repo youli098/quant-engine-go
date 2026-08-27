@@ -48,10 +48,10 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *
 			atr += tr[i]
 		}
 		atr /= 14.0
-		k := 2.0 / 15.0
 		atrPct[14] = atr / c[14] * 100
 		for i := 15; i < n; i++ {
-			atr = tr[i]*k + atr*(1-k)
+			// Wilder's smoothing (对齐Python训练端: atr = (atr*13 + tr[i]) / 14)
+			atr = (atr*13 + tr[i]) / 14
 			if c[i] > 0 {
 				atrPct[i] = atr / c[i] * 100
 			}

@@ -2203,7 +2203,6 @@ func (e *Engine) SetOnLog(fn func(string)) {
 }
 
 // SetMLEngine 注入ML引擎, 把策略路由切到ML决策路径 (main.go 启动时调用)
-// [2026-08-26 v38] 38维特征 (35原始 + funding_rate + obi)
 func (e *Engine) SetMLEngine(ml *signal.MLEngine) {
 	if ml == nil {
 		return
@@ -2211,7 +2210,7 @@ func (e *Engine) SetMLEngine(ml *signal.MLEngine) {
 	e.strategyRouter = signal.NewStrategyRouterML(e.sigEngine, ml)
 	// 注入实时数据回调
 	e.strategyRouter.SetRealtimeDataProvider(e.GetRealtimeData)
-	e.addLog("[ML] v38模型已注入策略路由 (38特征/3分类/funding+OBI)")
+	e.addLog(fmt.Sprintf("[ML] 模型已注入策略路由 (%d特征/3分类)", ml.FeatureCount()))
 }
 
 // GetRealtimeData 获取指定币种的实时数据 (funding rate + OBI)
