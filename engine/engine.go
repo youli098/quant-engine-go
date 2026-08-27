@@ -116,8 +116,8 @@ type Engine struct {
 }
 
 const (
-	minMarginPerPos = 1.5  // 单仓最低保证金（低于此值不开仓）
-	minNotional     = 10.0 // 单仓最低名义价值（低于此值不够覆盖手续费）
+	minMarginPerPos = 0.50 // 单仓最低保证金（低于此值不开仓）
+	minNotional     = 5.0  // 单仓最低名义价值（低于此值不够覆盖手续费）
 )
 
 // getDynamicMaxPos 根据余额动态调整仓位数

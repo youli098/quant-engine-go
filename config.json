@@ -5,7 +5,7 @@
   "dev_atr_mult_short": 3.0,
   "ema_fast": 6,
   "ema_slow": 12,
-  "margin_per_pos_pct": 0.35,
+  "margin_per_pos_pct": 0.50,
   "max_account_leverage": 13,
   "max_positions": 5,
   "max_spread_pct": 1.5,
