@@ -1,25 +1,27 @@
-# 大数据文件(不提交)
-scripts/.cache_*.json
-scripts/ml_v6_results/*.txt
-scripts/ml_v6_results/*.json
-scripts/ml_v6_fb12_now/
-*.bak
-*.corrupt
+# 大数据文件（不入库）
+.cache_parts/
+.cache_5m_*.json
+*.pkl
+*.db
+*.db-shm
+*.db-wal
+precompute_*.pkl
 
-# 编译产物
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
+# 模型原始格式（仅保留 json 导出版）
+scripts/ml_v6_results/model_v6.txt
+scripts/ml_v6_results/model_v6_3class.*
+scripts/ml_v6_results/model_v6_backup.*
+scripts/ml_v6_results/model_v6_wf_full.json
 
-# 测试产物
-*.test
+# 日志
+engine.log
+*.log
 
-# Go模块缓存
-vendor/
+# IDE/工具
+.hermes/
+.workbuddy/
+_archive/
 
-# IDE
-.idea/
-.vscode/
-*.swp
+# 临时脚本
+scripts/_*.py
+scripts/_conv_parts.py
