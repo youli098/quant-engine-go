@@ -10,6 +10,7 @@ import (
 	"quant-engine/signal"
 	"quant-engine/trade"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -867,29 +868,12 @@ func (e *Engine) scanCycle() {
 	if len(candidates) == 0 {
 		return
 	}
-	for i := 0; i < len(candidates); i++ {
-		for j := i + 1; j < len(candidates); j++ {
-			// 统一按「标准化异常度」=|偏离度|/ATR% 降序（相对自身波动越反常越优先）
-			// ATR 取不到(atrPct==0)时回退原始偏离度绝对值，避免除零
-			absI := candidates[i].sig.Deviation
-			if absI < 0 {
-				absI = -absI
-			}
-			if candidates[i].sig.AtrPct > 0 {
-				absI /= candidates[i].sig.AtrPct
-			}
-			absJ := candidates[j].sig.Deviation
-			if absJ < 0 {
-				absJ = -absJ
-			}
-			if candidates[j].sig.AtrPct > 0 {
-				absJ /= candidates[j].sig.AtrPct
-			}
-			if absJ > absI {
-				candidates[i], candidates[j] = candidates[j], candidates[i]
-			}
-		}
-	}
+	// 【2026-08-29 修复】O(n²)冒泡排序→O(n log n) sort.SliceStable。
+	// 候选数大时(400+币扫描, 单轮可达数十~上百)冒泡排序 CPU 开销显著。
+	// SliceStable 保持同分信号原有顺序(确定性), 排序键=标准化异常度=|偏离度|/ATR% 降序。
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return normDeviation(candidates[i].sig) > normDeviation(candidates[j].sig)
+	})
 
 	// 预计算本轮要开几个仓，均分保证金（防止先到先得）
 	// 打印排序后顺序（前10个）
@@ -1252,8 +1236,27 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	if posFactor < 0.5 {
 		posFactor = 0.5
 	}
+	// 【2026-08-29 修复】波动率因子：ATR%越高杠杆越低（波动率与杠杆负相关）。
+	// 旧逻辑杠杆仅由余额/信号强度/持仓数决定，高波动币(ATR%=5%)与低波动币(ATR%=0.5%)
+	// 拿到相同基础杠杆15x，高波动市况下止损被噪音击穿→爆仓风险被低估。
+	// 设计：ATR%≤1%（基准点）不惩罚；ATR%>1% 线性降杠杆，阻尼 atrLeverDamp（env可配，默认0.25）。
+	// 例：ATR=3%→volFactor=1.0-2.0*0.25=0.5；ATR=5%→1.0-4.0*0.25=0.0→夹到下限 atrLeverFloor(0.4)。
+	volFactor := 1.0
+	atrLeverDamp := envFloat("ATR_LEVER_DAMP", 0.25)
+	atrLeverFloor := envFloat("ATR_LEVER_FLOOR", 0.4)
+	if sig != nil && sig.AtrPct > 0 {
+		if sig.AtrPct > 1.0 {
+			volFactor = 1.0 - (sig.AtrPct-1.0)*atrLeverDamp
+		}
+		if volFactor < atrLeverFloor {
+			volFactor = atrLeverFloor
+		}
+		if volFactor > 1.0 {
+			volFactor = 1.0
+		}
+	}
 	// 最终杠杆
-	lever := base * balFactor * sigFactor * posFactor
+	lever := base * balFactor * sigFactor * posFactor * volFactor
 	// 杠杆优先，止损跟着杠杆走（不反过来用SL卡杠杆）。
 	// clampSLToLiquidation 会在开仓时根据实际杠杆自适应SL宽度。
 	const maxLeverHard = 15.0 // [2026-08-18] 30→15: 温和降杠杆扩SL缓冲
@@ -2211,7 +2214,7 @@ func (e *Engine) SetMLEngine(ml *signal.MLEngine) {
 	e.strategyRouter = signal.NewStrategyRouterML(e.sigEngine, ml)
 	// 注入实时数据回调
 	e.strategyRouter.SetRealtimeDataProvider(e.GetRealtimeData)
-	e.addLog(fmt.Sprintf("[ML] 模型已注入策略路由 (%d特征/%d分类)", ml.FeatureCount(), ml.NumClass))
+	e.addLog(fmt.Sprintf("[ML] 模型已注入策略路由 (%d特征/%d分类)", ml.FeatureCount(), ml.NumClass()))
 }
 
 // GetRealtimeData 获取指定币种的实时数据 (funding rate + OBI)
@@ -2519,6 +2522,22 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 		go e.executor.ClosePosition(pos.Symbol, "L1止盈")
 		return
 	}
+}
+
+// normDeviation 标准化异常度 = |偏离度|/ATR%（相对自身波动越反常越优先）。
+// ATR 取不到(atrPct==0)时回退原始偏离度绝对值，避免除零。供 scanCycle 排序复用。
+func normDeviation(sig *signal.Signal) float64 {
+	if sig == nil {
+		return 0
+	}
+	abs := sig.Deviation
+	if abs < 0 {
+		abs = -abs
+	}
+	if sig.AtrPct > 0 {
+		abs /= sig.AtrPct
+	}
+	return abs
 }
 
 // indexOfSymbol 返回symbol在slice中的下标，找不到返回-1

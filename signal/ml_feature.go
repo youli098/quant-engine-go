@@ -5,12 +5,16 @@ import (
 	"quant-engine/okx"
 )
 
-// MLFeatureVector 38维ML特征向量 (35原始 + funding_rate + funding_change + obi)
-type MLFeatureVector [38]float64
+// MLFeatureVector 35维ML特征向量 (对齐训练端 ml_train_v6.py:feat35, 不含funding/OBI)
+// [2026-08-29 修复] 旧类型 [38]float64 包含 f[35]/f[36]/f[37] 三维度(funding/obi/占位),
+// 训练端 feat35() 实际只输出 35 维(0..34) 且不含 funding/OBI 因子。
+// 推理时 multi_strategy.go 硬截断 featSlice[:35] 凑巧对齐模型 feature_count=35,
+// 但这是"38提取→砍3→凑35"的巧合链, 维度语义混乱且未来升级真38维模型会静默丢特征。
+// 改为 [35]float64 后类型即真相, 编译期保证 Go 提取维度 == 模型训练维度。
+type MLFeatureVector [35]float64
 
-// ExtractMLFeatures 从K线提取38维ML特征
-// fundingRate: 当前资金费率(小数, 如0.0001=0.01%)
-// obi: 订单簿净卖压(-1~1), 负值=净卖压
+// ExtractMLFeatures 从K线提取35维ML特征 (对齐训练端 feat35(), 不含funding/OBI)
+// fundingRate/obi 参数保留仅为兼容签名, 内部已不再写入特征向量(训练端无此因子)。
 func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *MLFeatureVector {
 	n := len(candles)
 	if n < 80 {
@@ -241,12 +245,9 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *
 			f[34] = (float64(candles[i].Volume) / vol40 - 1) * 100
 		}
 	}
-	// 35: 资金费率 (%)
-	f[35] = fundingRate * 100
-	// 36: 资金费率变化 (简化: 0, 因为Go端只传当前值)
-	f[36] = 0
-	// 37: OBI净卖压 (-1~1)
-	f[37] = obi
+	// [2026-08-29 修复] 删除原 f[35]/f[36]/f[37] 三维度(funding_rate/funding_change/obi)。
+	// 训练端 feat35() 不含 funding/OBI 因子(推理时传0等于噪声), 且模型 feature_count=35。
+	// Go 提取维度现与训练端严格一致: 35 维, 索引 0..34。
 
 	return &f
 }

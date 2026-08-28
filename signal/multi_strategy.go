@@ -83,10 +83,9 @@ func (r *StrategyRouter) evaluateML(symbol string, currentPrice float64, candles
 	}
 
 	// 2. ML推理 (v6: 35维特征, 使用per-coin自适应阈值)
+	// [2026-08-29 修复] 删除 featSlice[:35] 硬截断: MLFeatureVector 已为 [35]float64,
+	// Go 提取维度 == 模型训练维度 == 模型 feature_count, 编译期保证, 无需运行时截断。
 	featSlice := feat.ToSlice()
-	if len(featSlice) > 35 {
-		featSlice = featSlice[:35]
-	}
 	direction, confidence := r.mlEngine.ShouldTradeWithSymbol(symbol, featSlice, feat[6])
 	if direction == "" && !r.mlEngine.IsRegression() {
 		return nil
