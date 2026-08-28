@@ -1,0 +1,222 @@
+package engine
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// FrontendWSServer 前端WebSocket服务器
+type FrontendWSServer struct {
+	mu       sync.RWMutex
+	writeMu  sync.Mutex // 写锁，防止并发写panic
+	clients  map[*websocket.Conn]bool
+	upgrader websocket.Upgrader
+	addr     string
+}
+
+// NewFrontendWSServer 创建前端WS服务器
+func NewFrontendWSServer(addr string) *FrontendWSServer {
+	return &FrontendWSServer{
+		clients: make(map[*websocket.Conn]bool),
+		upgrader: websocket.Upgrader{
+			CheckOrigin: func(r *http.Request) bool { return true },
+		},
+		addr: addr,
+	}
+}
+
+// Handler 返回HTTP handler用于挂载到主mux
+func (s *FrontendWSServer) Handler() http.HandlerFunc {
+	return s.handleWS
+}
+
+// Start 启动独立WS服务器（备用，推荐用Handler挂到主mux）
+func (s *FrontendWSServer) Start() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleWS)
+	go func() {
+		log.Printf("[前端WS] 启动 %s", s.addr)
+		if err := http.ListenAndServe(s.addr, mux); err != nil {
+			log.Printf("[前端WS] 服务器错误: %v", err)
+		}
+	}()
+}
+
+// Broadcast 向所有客户端广播消息（快照模式，避免ABBA死锁）
+func (s *FrontendWSServer) Broadcast(msgType string, data interface{}) {
+	msg := map[string]interface{}{
+		"type": msgType,
+		"data": data,
+	}
+	jsonData, err := json.Marshal(msg)
+	if err != nil {
+		return
+	}
+
+	// 先收集连接快照
+	s.mu.RLock()
+	conns := make([]*websocket.Conn, 0, len(s.clients))
+	for conn := range s.clients {
+		conns = append(conns, conn)
+	}
+	s.mu.RUnlock()
+
+	// 写入（writeMu锁，不持mu锁）
+	s.writeMu.Lock()
+	var toRemove []*websocket.Conn
+	for _, conn := range conns {
+		if err := conn.WriteMessage(websocket.TextMessage, jsonData); err != nil {
+			conn.Close()
+			toRemove = append(toRemove, conn)
+		}
+	}
+	s.writeMu.Unlock()
+
+	// 用写锁删除死连接
+	if len(toRemove) > 0 {
+		s.mu.Lock()
+		for _, conn := range toRemove {
+			delete(s.clients, conn)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// BroadcastTick 批量推送价格更新
+func (s *FrontendWSServer) BroadcastTick(ticks map[string]interface{}) {
+	s.Broadcast("tick_batch", ticks)
+}
+
+// BroadcastLog 推送日志到前端（engine_log格式，不包data层）
+// 锁顺序：先mu.RLock()收集连接，释放mu，再writeMu.Lock()写入（避免ABBA死锁）
+func (s *FrontendWSServer) BroadcastLog(msg string) {
+	now := time.Now().Format("15:04:05")
+	level := "info"
+	// 扫描整条消息匹配关键 tag，兼容 [引擎] [信号] 这种多中括号前缀。
+	// 原逻辑只取第一个中括号内容当 tag，被 [引擎] 前缀截错，导致信号/排序日志
+	// 被归为 info 在前端隐藏。现在按"包含"匹配，[信号]/[排序后] 都能显示。
+	switch {
+	// error 分支必须排在最前：否则"开仓失败"会先命中 success 分支被标绿。
+	case strings.Contains(msg, "失败") || strings.Contains(msg, "错误"):
+		level = "error"
+	case strings.Contains(msg, "平仓") || strings.Contains(msg, "止损") || strings.Contains(msg, "止盈"):
+		level = "warning"
+	case strings.Contains(msg, "信号") || strings.Contains(msg, "排序") || strings.Contains(msg, "开仓"):
+		level = "success"
+	}
+
+	jsonData, err := json.Marshal(map[string]interface{}{
+		"type":    "engine_log",
+		"level":   level,
+		"time":    now,
+		"message": msg,
+	})
+	if err != nil {
+		return
+	}
+
+	// 先收集连接快照（mu读锁），释放后再写（writeMu锁）
+	s.mu.RLock()
+	conns := make([]*websocket.Conn, 0, len(s.clients))
+	for conn := range s.clients {
+		conns = append(conns, conn)
+	}
+	s.mu.RUnlock()
+
+	// 写入（writeMu锁，不持mu锁→避免ABBA死锁）
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var toRemove []*websocket.Conn
+	for _, conn := range conns {
+		if err := conn.WriteMessage(websocket.TextMessage, jsonData); err != nil {
+			conn.Close()
+			toRemove = append(toRemove, conn)
+		}
+	}
+	// 清理死连接
+	if len(toRemove) > 0 {
+		s.mu.Lock()
+		for _, conn := range toRemove {
+			delete(s.clients, conn)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// SendInit 发送初始化数据
+func (s *FrontendWSServer) SendInit(conn *websocket.Conn, prices map[string]interface{}) {
+	msg := map[string]interface{}{
+		"type": "init",
+		"data": prices,
+	}
+	jsonData, _ := json.Marshal(msg)
+	s.writeMu.Lock()
+	conn.WriteMessage(websocket.TextMessage, jsonData)
+	s.writeMu.Unlock()
+}
+
+// handleWS 处理WS连接
+func (s *FrontendWSServer) handleWS(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+
+	s.mu.Lock()
+	s.clients[conn] = true
+	clientCount := len(s.clients)
+	s.mu.Unlock()
+	log.Printf("[前端WS] 新连接 (共%d个)", clientCount)
+
+	// 发送init消息（空数据，后续通过tick_batch更新）
+	initMsg := map[string]interface{}{"type": "init", "data": map[string]interface{}{}}
+	initData, _ := json.Marshal(initMsg)
+	s.writeMu.Lock()
+	conn.WriteMessage(websocket.TextMessage, initData)
+	s.writeMu.Unlock()
+
+	// 读取消息（处理subscribe）
+	go s.readMessages(conn)
+}
+
+// readMessages 读取客户端消息
+func (s *FrontendWSServer) readMessages(conn *websocket.Conn) {
+	defer func() {
+		s.mu.Lock()
+		delete(s.clients, conn)
+		s.mu.Unlock()
+		conn.Close()
+	}()
+
+	for {
+		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		_, message, err := conn.ReadMessage()
+		if err != nil {
+			return
+		}
+
+		// 处理subscribe消息
+		var msg struct {
+			Action  string   `json:"action"`
+			Symbols []string `json:"symbols"`
+		}
+		if err := json.Unmarshal(message, &msg); err != nil {
+			continue
+		}
+		// 暂时忽略subscribe，广播所有价格
+		_ = msg
+	}
+}
+
+// ClientCount 当前连接数
+func (s *FrontendWSServer) ClientCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return len(s.clients)
+}

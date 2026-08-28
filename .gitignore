@@ -1,0 +1,25 @@
+# 大数据文件(不提交)
+scripts/.cache_*.json
+scripts/ml_v6_results/*.txt
+scripts/ml_v6_results/*.json
+scripts/ml_v6_fb12_now/
+*.bak
+*.corrupt
+
+# 编译产物
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# 测试产物
+*.test
+
+# Go模块缓存
+vendor/
+
+# IDE
+.idea/
+.vscode/
+*.swp
