@@ -1,0 +1,13 @@
+=== A_mom_fb4/A_tight OOS (SL=1.5% TP=0.8% hold=6根) ===
+[LightGBM] [Fatal] Could not open ml_A_mom_fb4\model.txt
+Traceback (most recent call last):
+  File "C:\Users\A\Desktop\text\quant-engine-go\scripts\bt_short_exp.py", line 150, in <module>
+    main()
+  File "C:\Users\A\Desktop\text\quant-engine-go\scripts\bt_short_exp.py", line 122, in main
+    booster=lgb.Booster(model_file=os.path.join(a.model,'model.txt'))
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\A\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\lightgbm\basic.py", line 3697, in __init__
+    _safe_call(
+  File "C:\Users\A\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\lightgbm\basic.py", line 313, in _safe_call
+    raise LightGBMError(_LIB.LGBM_GetLastError().decode("utf-8"))
+lightgbm.basic.LightGBMError: Could not open ml_A_mom_fb4\model.txt

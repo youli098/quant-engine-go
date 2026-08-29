@@ -1,0 +1,68 @@
+加载v6模型...
+  模型加载完成
+加载v38模型...
+  v38模型加载完成
+加载数据...
+  共100个币 (限制100)
+  有效币: 438
+  阈值: long=0.5, short=0.5, hold=0.9
+
+=== A. Wilder's ATR + 35维 (Python训练端) ===
+  预计算特征 (35维, atr_wilder)...
+C:\Users\A\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\numpy\_core\fromnumeric.py:3824: RuntimeWarning: Mean of empty slice
+  return _methods._mean(a, axis=axis, dtype=dtype,
+C:\Users\A\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\numpy\_core\_methods.py:142: RuntimeWarning: invalid value encountered in scalar divide
+  ret = ret.dtype.type(ret / rcount)
+C:\Users\A\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\numpy\_core\_methods.py:219: RuntimeWarning: Degrees of freedom <= 0 for slice
+  ret = _var(a, axis=axis, dtype=dtype, out=out, ddof=ddof,
+C:\Users\A\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\numpy\_core\_methods.py:178: RuntimeWarning: invalid value encountered in divide
+  arrmean = um.true_divide(arrmean, div, out=arrmean,
+C:\Users\A\AppData\Local\hermes\hermes-agent\venv\Lib\site-packages\numpy\_core\_methods.py:211: RuntimeWarning: invalid value encountered in scalar divide
+  ret = ret.dtype.type(ret / rcount)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:93: RuntimeWarning: divide by zero encountered in divide
+  f[:,0] = np.where(e20>0, (cl-e20)/e20*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:94: RuntimeWarning: divide by zero encountered in divide
+  f[:,1] = np.where(e50>0, (cl-e50)/e50*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:95: RuntimeWarning: divide by zero encountered in divide
+  f[:,2] = np.where(e80>0, (cl-e80)/e80*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:96: RuntimeWarning: divide by zero encountered in divide
+  f[:,3] = np.where(e50>0, (e20-e50)/e50*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:96: RuntimeWarning: invalid value encountered in divide
+  f[:,3] = np.where(e50>0, (e20-e50)/e50*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:97: RuntimeWarning: divide by zero encountered in divide
+  f[:,4] = np.where(e80>0, (e50-e80)/e80*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:97: RuntimeWarning: invalid value encountered in divide
+  f[:,4] = np.where(e80>0, (e50-e80)/e80*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:100: RuntimeWarning: divide by zero encountered in divide
+  f[:,11] = np.where((bu-bl)>0, (cl-bl)/(bu-bl)*100-50, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:109: RuntimeWarning: invalid value encountered in divide
+  f[:,19] = np.where(h>l, (cl-o)/(h-l)*100, 0)
+C:\Users\A\Desktop\text\quant-engine-go\scripts\atr_comparison.py:100: RuntimeWarning: invalid value encountered in divide
+  f[:,11] = np.where((bu-bl)>0, (cl-bl)/(bu-bl)*100-50, 0)
+  有效特征币: 438, 耗时: 171.4s
+  进度: 2000/4294 (47%)
+  进度: 4000/4294 (93%)
+  PnL: 59.10% | 交易: 206 | 胜率: 51.0% (105/206)
+
+=== B. EMA ATR + 35维 (Go实盘端当前) ===
+  预计算特征 (35维, atr_ema)...
+  有效特征币: 438, 耗时: 172.9s
+  进度: 2000/4294 (47%)
+  进度: 4000/4294 (93%)
+  PnL: 24.10% | 交易: 206 | 胜率: 49.5% (102/206)
+
+=== C. Wilder's ATR + 38维 (v38模型) ===
+  预计算特征 (38维, atr_wilder)...
+  有效特征币: 438, 耗时: 170.0s
+  进度: 2000/4294 (47%)
+  进度: 4000/4294 (93%)
+  PnL: -110.68% | 交易: 236 | 胜率: 41.9% (99/236)
+
+==================================================
+=== 最终对比 ===
+==================================================
+  wilder_35      : PnL=   59.10%, 胜率= 51.0%, 交易=206
+  ema_35         : PnL=   24.10%, 胜率= 49.5%, 交易=206
+  wilder_38      : PnL= -110.68%, 胜率= 41.9%, 交易=236
+
+  最优: wilder_35 (PnL=59.10%)

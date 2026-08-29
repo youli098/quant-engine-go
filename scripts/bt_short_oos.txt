@@ -1,0 +1,51 @@
+加载缓存...
+OOS窗口: 训练后10天
+
+=== 短线版 (FUTURE_BARS=4, 持仓<=30min) OOS结果 ===
+有交易币: 418  总笔: 1203840
+PF>=1.4 入选币: 133
+入选币聚合: 笔=383040 PF=1.523 WR=55.1%
+
+PF>1.4 币明细 (共133个, 按PF降序前40):
+  FLY-USDT-SWAP            PF=2.48 WR=55.0% 笔=2880
+  OSCR-USDT-SWAP           PF=2.01 WR=47.6% 笔=2880
+  OFC-USDT-SWAP            PF=1.97 WR=59.6% 笔=2880
+  OKTA-USDT-SWAP           PF=1.91 WR=43.6% 笔=2880
+  KGEN-USDT-SWAP           PF=1.91 WR=60.4% 笔=2880
+  OPG-USDT-SWAP            PF=1.88 WR=58.1% 笔=2880
+  CGNX-USDT-SWAP           PF=1.80 WR=46.6% 笔=2880
+  AZTEC-USDT-SWAP          PF=1.73 WR=57.3% 笔=2880
+  SLX-USDT-SWAP            PF=1.71 WR=58.7% 笔=2880
+  TTMI-USDT-SWAP           PF=1.71 WR=53.2% 笔=2880
+  SOFTBANK-USDT-SWAP       PF=1.70 WR=48.7% 笔=2880
+  FARTCOIN-USDT-SWAP       PF=1.70 WR=57.8% 笔=2880
+  RKLB-USDT-SWAP           PF=1.68 WR=53.4% 笔=2880
+  BLEND-USDT-SWAP          PF=1.67 WR=56.7% 笔=2880
+  WOO-USDT-SWAP            PF=1.67 WR=55.9% 笔=2880
+  OPN-USDT-SWAP            PF=1.64 WR=58.6% 笔=2880
+  LUNR-USDT-SWAP           PF=1.64 WR=56.8% 笔=2880
+  APLD-USDT-SWAP           PF=1.64 WR=52.7% 笔=2880
+  NEIRO-USDT-SWAP          PF=1.63 WR=56.6% 笔=2880
+  RECALL-USDT-SWAP         PF=1.62 WR=56.4% 笔=2880
+  SIMO-USDT-SWAP           PF=1.60 WR=49.3% 笔=2880
+  AEON-USDT-SWAP           PF=1.60 WR=58.0% 笔=2880
+  BILL-USDT-SWAP           PF=1.59 WR=57.5% 笔=2880
+  ONDS-USDT-SWAP           PF=1.59 WR=52.1% 笔=2880
+  OL-USDT-SWAP             PF=1.59 WR=57.4% 笔=2880
+  BEAT-USDT-SWAP           PF=1.59 WR=56.4% 笔=2880
+  SKDD-USDT-SWAP           PF=1.58 WR=57.4% 笔=2880
+  CORE-USDT-SWAP           PF=1.58 WR=58.4% 笔=2880
+  MERL-USDT-SWAP           PF=1.58 WR=57.8% 笔=2880
+  SHOP-USDT-SWAP           PF=1.58 WR=45.5% 笔=2880
+  APR-USDT-SWAP            PF=1.57 WR=56.8% 笔=2880
+  USO-USDT-SWAP            PF=1.57 WR=46.4% 笔=2880
+  WLD-USDT-SWAP            PF=1.57 WR=56.7% 笔=2880
+  RE-USDT-SWAP             PF=1.57 WR=58.2% 笔=2880
+  LAB-USDT-SWAP            PF=1.56 WR=57.2% 笔=2880
+  XPL-USDT-SWAP            PF=1.56 WR=56.3% 笔=2880
+  WEN-USDT-SWAP            PF=1.56 WR=52.6% 笔=2880
+  PIPPIN-USDT-SWAP         PF=1.56 WR=57.4% 笔=2880
+  AIXBT-USDT-SWAP          PF=1.56 WR=59.5% 笔=2880
+  AEHR-USDT-SWAP           PF=1.55 WR=55.0% 笔=2880
+完成!
+EXIT=0

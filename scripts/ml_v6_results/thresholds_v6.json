@@ -1,0 +1,176 @@
+{
+  "global": {
+    "long": 0.5,
+    "short": 0.5
+  },
+  "per_coin": {
+    "A-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "AIXBT-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "ALGO-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "AZTEC-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "BCH-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "BEAT-USDT-SWAP": {
+      "long": 0.6,
+      "short": 0.6
+    },
+    "CELO-USDT-SWAP": {
+      "long": 0.45,
+      "short": 0.45
+    },
+    "CHZ-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "COHR-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "DASH-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "DATA-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "ENSO-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "GRVT-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "HPE-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "HUMA-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "HYPE-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "IMX-USDT-SWAP": {
+      "long": 0.45,
+      "short": 0.45
+    },
+    "JNJ-USDT-SWAP": {
+      "long": 0.4,
+      "short": 0.45
+    },
+    "JUP-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "LINEA-USDT-SWAP": {
+      "long": 0.45,
+      "short": 0.45
+    },
+    "LQTY-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "MEME-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "MOODENG-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "MRVL-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "OL-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "ORDI-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "PIPPIN-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "PYTH-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "RECALL-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "SAND-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "SHAZ-USDT-SWAP": {
+      "long": 0.45,
+      "short": 0.45
+    },
+    "SLX-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "SNX-USDT-SWAP": {
+      "long": 0.45,
+      "short": 0.45
+    },
+    "SSV-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "STX-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "TIA-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "TRB-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "TRUMP-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "TWLO-USDT-SWAP": {
+      "long": 0.45,
+      "short": 0.4
+    },
+    "WCT-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "ZIL-USDT-SWAP": {
+      "long": 0.5,
+      "short": 0.5
+    },
+    "ZK-USDT-SWAP": {
+      "long": 0.45,
+      "short": 0.45
+    }
+  }
+}
