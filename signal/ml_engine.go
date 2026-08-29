@@ -21,6 +21,8 @@ type MLEngine struct {
 		Hold  float64
 	}
 	perCoinThresholds map[string]struct{ Long, Short float64 } // v6 per-coin自适应阈值
+	plattA []float64 // Platt校准A参数(每class)
+	plattB []float64 // Platt校准B参数(每class)
 	fundingRate float64 // 当前资金费率(特征之一)
 	// [2026-08-24] 前端监控页用: 累计ML发出的有效信号数 + 最近决策
 	muStats    sync.Mutex
@@ -105,10 +107,12 @@ type GBMNode struct {
 
 // rawModel 与model_v3.json对齐
 type rawModel struct {
-	Version      string  `json:"version"`
-	NumClass     int     `json:"num_class"`
-	FeatureCount int     `json:"feature_count"`
-	TreeCount    int     `json:"tree_count"`
+	Version      string    `json:"version"`
+	NumClass     int       `json:"num_class"`
+	FeatureCount int       `json:"feature_count"`
+	TreeCount    int       `json:"tree_count"`
+	PlattA       []float64 `json:"platt_A"`
+	PlattB       []float64 `json:"platt_B"`
 	Trees        []struct {
 		TreeStruct GBMNode `json:"tree_structure"`
 	} `json:"trees"`
@@ -139,6 +143,20 @@ func LoadMLEngine(path string) (*MLEngine, error) {
 	engine.thresholds.Long = raw.Thresholds.Long
 	engine.thresholds.Short = raw.Thresholds.Short
 	engine.thresholds.Hold = raw.Thresholds.Hold
+
+	// Platt校准参数
+	if len(raw.PlattA) == raw.NumClass && len(raw.PlattB) == raw.NumClass {
+		engine.plattA = raw.PlattA
+		engine.plattB = raw.PlattB
+	} else {
+		// 默认: 无校准 (单位变换)
+		engine.plattA = make([]float64, raw.NumClass)
+		engine.plattB = make([]float64, raw.NumClass)
+		for i := range engine.plattA {
+			engine.plattA[i] = 1.0
+			engine.plattB[i] = 0.0
+		}
+	}
 
 	if raw.NumClass <= 1 {
 		// LightGBM binary格式: num_class=1, 所有树输出一个raw score
@@ -333,6 +351,29 @@ func (e *MLEngine) Predict(features []float64) [3]float64 {
 	for i, e := range exps {
 		probs[i] = e / expSum
 	}
+
+	// === Step 5c: Platt 校准 ===
+	for i := range probs {
+		if i < len(e.plattA) && i < len(e.plattB) {
+			A := e.plattA[i]
+			B := e.plattB[i]
+			p := probs[i]
+			if p > 0 && p < 1 {
+				logit := math.Log(p / (1 - p + 1e-10))
+				calibrated := 1.0 / (1.0 + math.Exp(-(A*logit+B)))
+				probs[i] = calibrated
+			}
+		}
+	}
+
+	// 归一化: Platt 校准后概率和可能不等于1
+	sum := probs[0] + probs[1] + probs[2]
+	if sum > 0 {
+		probs[0] /= sum
+		probs[1] /= sum
+		probs[2] /= sum
+	}
+
 	return probs
 }
 

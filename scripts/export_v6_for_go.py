@@ -7,6 +7,7 @@
 """
 import json
 import os
+import numpy as np
 import lightgbm as lgb
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -91,6 +92,31 @@ else:
             'hold': 0.90,
         },
     }
+
+# === Step 5b: Platt 校准 ===
+calib_path = os.path.join(V6_DIR, 'val_probs_calib.npz')
+if os.path.exists(calib_path):
+    print("[Platt] 找到校准数据, 拟合 Platt 参数...")
+    d = np.load(calib_path)
+    val_probs, val_labels = d['probs'], d['labels']
+    from sklearn.linear_model import LogisticRegression
+    platt_A, platt_B = [], []
+    for cls in range(num_class):
+        y_binary = (val_labels == cls).astype(int)
+        p = val_probs[:, cls]
+        logit_raw = np.log(p/(1-p+1e-10)+1e-10)
+        lr = LogisticRegression(C=1e6, solver='lbfgs')
+        lr.fit(logit_raw.reshape(-1,1), y_binary)
+        platt_A.append(float(lr.coef_[0][0]))
+        platt_B.append(float(lr.intercept_[0]))
+    model_json['platt_A'] = platt_A
+    model_json['platt_B'] = platt_B
+    print(f"  platt_A={platt_A}")
+    print(f"  platt_B={platt_B}")
+else:
+    print("[Platt] ⚠️ 未找到校准数据 val_probs_calib.npz, 跳过校准")
+    model_json['platt_A'] = [1.0] * num_class
+    model_json['platt_B'] = [0.0] * num_class
 
 out_model = os.path.join(V6_DIR, 'model_v6.json')
 with open(out_model, 'w', encoding='utf-8') as f:

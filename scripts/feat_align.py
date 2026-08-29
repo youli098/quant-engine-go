@@ -134,15 +134,17 @@ def extract_ml_features_aligned(ts, o, h, l, c, v, funding_rate=0.0, obi=0.0):
     f[:,30] = np.zeros(n)
     if n > 5:
         f[5:,30] = rsi[5:] - rsi[:-5]
-    # 波动比 31 (短std/长std)
-    if n >= 40:
-        short_r = (c[1:]-c[:-1])/c[:-1]*100
-        short_r = np.where(np.isfinite(short_r), short_r, 0)
-        sS = sliding_window_view(short_r[-10:], 9).std(axis=1) if n>=10 else np.zeros(0)
-        lS = sliding_window_view(short_r[-40:], 39).std(axis=1) if n>=40 else np.zeros(0)
-        if len(sS)>0 and len(lS)>0:
-            ratio = np.where(lS>0, sS/lS, 1.0)
-            f[n-1-len(ratio)+1:n, 31] = ratio
+    # 波动比 31 (短std/长std) - 修复：当前ATR / 24h均值ATR (全序列计算)
+    if n >= 288:
+        cumsum = np.cumsum(atr_pct)
+        window_sum = np.zeros(n)
+        window_sum[:288] = cumsum[:288]
+        window_sum[288:] = cumsum[288:] - cumsum[:-288]
+        counts = np.minimum(np.arange(1, n + 1), 288)
+        atr_24h_mean = window_sum / counts
+        f[:, 31] = np.where(atr_24h_mean > 0.01, atr_pct / atr_24h_mean, 1.0)
+    else:
+        f[:, 31] = 1.0
     # 影线比 32/33
     upper_w = np.where(h>np.maximum(c,o), h-np.maximum(c,o), 0)
     f[:,32] = np.where(h>l, upper_w/(h-l)*100, 0)
