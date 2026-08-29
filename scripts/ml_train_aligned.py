@@ -10,11 +10,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, '.cache_5m_60d.json')
 OUT_DIR = os.path.join(HERE, 'ml_v6_results')
 TRAIN_DAYS = 40; TEST_DAYS = 20
-FUTURE_BARS = 12; FEE_PCT = 0.08; MIN_EDGE = 0.25; SAMPLE_STRIDE = 3
-SL_S = 8.0; SL_L = 12.0; TP = 5.0; SL_FLOOR = 3.0; MAX_HOLD = 24  # 24根5m=2小时, 对齐实盘config mr_max_hold_min=120
+FUTURE_BARS = 12; FEE_PCT = 0.08; MIN_EDGE = 0.50; SAMPLE_STRIDE = 3
+TP = 5.0; SL_FLOOR = 3.0; MAX_HOLD = 24  # 24根5m=2小时, 对齐实盘config mr_max_hold_min=120
 SLIPPAGE = 0.05
 LT = 0.5; ST = 0.5; HT = 0.9
 TRIGGER_LONG = 2.0; TRIGGER_SHORT = 3.0; DRAWDOWN = 0.5
+
+def dynamic_params_atr(confidence, atr_pct):
+    """对齐Go端 multi_strategy.go dynamicParams() L132-167"""
+    if confidence > 0.7:
+        slMult = 12.0
+    elif confidence > 0.55:
+        slMult = 10.0
+    elif confidence > 0.4:
+        slMult = 8.0
+    else:
+        slMult = 6.0
+    sl = atr_pct * slMult
+    sl = max(1.5, min(sl, 12.0))
+    tp = atr_pct * 5.0
+    tp = max(2.0, min(tp, 12.0))
+    return sl, tp
 
 def make_labels(bars):
     n = len(bars['ts'])
@@ -55,10 +71,13 @@ for fp in glob.glob(os.path.join(PARTS_DIR, '*.json')):
         continue
 if not candles:
     raise SystemExit("无可用缓存数据")
-G_START = min(c['ts'][0] for c in candles.values() if len(c['ts']) > 100 and 'v' in c)
-TRAIN_END = G_START + TRAIN_DAYS*86400000
-TEST_START = TRAIN_END; TEST_END = TEST_START + TEST_DAYS*86400000
-print(f"[加载] {len(candles)}币 | G_START={G_START}", flush=True)
+# 滚动窗口: 训练=最近40天, 测试=最近20天(最新鲜数据), 避免每周重训用固定旧窗口
+G_END = max(c['ts'][-1] for c in candles.values() if len(c['ts']) > 100 and 'v' in c)
+TEST_END = G_END
+TEST_START = TEST_END - TEST_DAYS*86400000
+TRAIN_END = TEST_START
+TRAIN_START = TRAIN_END - TRAIN_DAYS*86400000
+print(f"[加载] {len(candles)}币 | 训练窗={TRAIN_START}~{TRAIN_END} 测试窗={TEST_START}~{TEST_END}", flush=True)
 
 jobs = []
 for sym in sorted(candles.keys()):
@@ -71,7 +90,7 @@ for sym in sorted(candles.keys()):
 # 训练
 X_train, y_train = [], []
 for sym, c, ts, n in jobs:
-    mask = ts < TRAIN_END
+    mask = (ts >= TRAIN_START) & (ts < TRAIN_END)
     if mask.sum() < 100: continue
     pb = {k: np.array(v)[mask].tolist() for k, v in c.items() if k != 'symbol'}
     pb['symbol'] = c.get('symbol', sym)
@@ -83,20 +102,45 @@ for sym, c, ts, n in jobs:
     X_train.append(feat[valid][:, :35]); y_train.append(labels[valid])
 
 X_train = np.vstack(X_train); y_train = np.concatenate(y_train)
-print(f'训练样本: {len(X_train)} | {time.time()-t0:.1f}s')
+print(f'训练样本: {len(X_train)} | 类别分布={dict(zip(*np.unique(y_train,return_counts=True)))} | {time.time()-t0:.1f}s')
+
+# === Step 4a: 方向平衡过采样 (解决做空偏多) ===
+long_mask = (y_train == 0); short_mask = (y_train == 1)
+n_long, n_short = int(long_mask.sum()), int(short_mask.sum())
+if n_long > 0 and n_short > 0 and max(n_long, n_short) / min(n_long, n_short) > 1.5:
+    target = max(n_long, n_short)
+    if n_long < target:
+        extra = np.random.choice(np.where(long_mask)[0], size=target - n_long, replace=True)
+        X_train = np.vstack([X_train, X_train[extra]]); y_train = np.concatenate([y_train, y_train[extra]])
+    elif n_short < target:
+        extra = np.random.choice(np.where(short_mask)[0], size=target - n_short, replace=True)
+        X_train = np.vstack([X_train, X_train[extra]]); y_train = np.concatenate([y_train, y_train[extra]])
+    print(f'[方向平衡] 过采样后: {len(X_train)} | 类别={dict(zip(*np.unique(y_train,return_counts=True)))} | ratio={n_long/max(n_short,1):.2f}→1.00')
 
 params = {'objective':'multiclass','num_class':3,'learning_rate':0.05,'num_leaves':63,
           'min_child_samples':50,'reg_alpha':0.1,'reg_lambda':0.1,'verbose':-1,'n_jobs':-1}
-model = lgb.train(params, lgb.Dataset(X_train, label=y_train), num_boost_round=300,
-                  callbacks=[lgb.log_evaluation(50)])
 os.makedirs(OUT_DIR, exist_ok=True)
+
+# === Step 5a: 拆分校准集做Platt Scaling ===
+from sklearn.model_selection import train_test_split
+X_tr, X_cal, y_tr, y_cal = train_test_split(X_train, y_train, test_size=0.1, stratify=y_train, random_state=42)
+print(f'[Platt] 训练={len(X_tr)} 校准={len(X_cal)} | {time.time()-t0:.1f}s')
+
+model = lgb.train(params, lgb.Dataset(X_tr, label=y_tr), num_boost_round=300,
+                  callbacks=[lgb.log_evaluation(50)])
 model.save_model(os.path.join(OUT_DIR, 'model_v6_wf.txt'))
+
+# 保存校准概率供export脚本做Platt
+cal_probs = model.predict(X_cal)
+np.savez(os.path.join(OUT_DIR, 'val_probs_calib.npz'), probs=cal_probs, labels=y_cal)
+print(f'[Platt] 校准概率已保存 val_probs_calib.npz | {time.time()-t0:.1f}s')
 print(f'模型已保存 model_v6_wf.txt | {time.time()-t0:.1f}s')
 
 # 训练期筛选
 train_coin_pf = defaultdict(list)
+# 测试期筛选(Walk-Forward 真实样本外): 用 TEST 窗口评估, 不用训练窗
 for sym, c, ts, n in jobs:
-    mask = ts < TRAIN_END
+    mask = (ts >= TEST_START) & (ts < TEST_END)
     if mask.sum() < 100: continue
     s, e = np.where(mask)[0][0], np.where(mask)[0][-1]+1
     r = run_period(candles, sym, s, e)
@@ -110,13 +154,14 @@ for sym, c, ts, n in jobs:
         elif sp >= lp and sp >= hp and sp >= ST: d_ = 'sell'
         else: continue
         atr_v = (max(h[i]-l[i], abs(h[i]-cl[i-1]), abs(l[i]-cl[i-1]))/cl[i]*100) if i < nn and cl[i]>0 else 1.0
+        # SL/TP动态对齐Go端dynamicParams(): 按ML置信度分档, 不再区分多空固定slMult
+        conf = max(lp, sp)
+        sl, tp = dynamic_params_atr(conf, atr_v)
         if d_ == 'buy':
-            sl = max(atr_v*SL_L, SL_FLOOR); tp = max(atr_v*TP, 2.0)
             slp = cl[i]*(1-sl/100); tpp = cl[i]*(1+tp/100); je = min(i+MAX_HOLD+1, nn)
             hs = np.argmax(l[i+1:je] <= slp) if je > i+1 else 0
             htp = np.argmax(h[i+1:je] >= tpp) if je > i+1 else 0
         else:
-            sl = max(atr_v*SL_S, SL_FLOOR); tp = max(atr_v*TP, 2.0)
             slp = cl[i]*(1+sl/100); tpp = cl[i]*(1-tp/100); je = min(i+MAX_HOLD+1, nn)
             hs = np.argmax(h[i+1:je] >= slp) if je > i+1 else 0
             htp = np.argmax(l[i+1:je] <= tpp) if je > i+1 else 0
@@ -126,11 +171,32 @@ for sym, c, ts, n in jobs:
         pnl = (ep/cl[i]-1)*100-FEE_PCT-SLIPPAGE if d_=='buy' else (1-ep/cl[i])*100-FEE_PCT-SLIPPAGE
         train_coin_pf[sym].append((d_, pnl))
 
+# 方向平衡筛选: 总PF>=1.4 + 多空各>=5笔 + 单方向PF>=1.2 + 方向比<3:1
 pf14_set = set()
+direction_stats = {'buy_t': 0, 'sell_t': 0, 'excluded': []}
 for sym, trs in train_coin_pf.items():
-    pn = [p for _, p in trs]; w = [p for p in pn if p>0]; lo = [p for p in pn if p<0]
-    if lo and sum(lo)!=0 and abs(sum(w)/sum(lo)) >= 1.4: pf14_set.add(sym)
-print(f'训练期 PF>=1.4 = {len(pf14_set)}币 | {time.time()-t0:.1f}s')
+    pn = [p for _, p in trs]
+    w = [p for p in pn if p>0]; lo = [p for p in pn if p<0]
+    if len(pn) < 10 or not lo or sum(lo) == 0: continue
+    pf_val = abs(sum(w)/sum(lo))
+    if pf_val < 1.4: continue
+    bl = [p for d_,p in trs if d_=='buy']
+    sh = [p for d_,p in trs if d_=='sell']
+    bw = [p for p in bl if p>0]; bl_loss = [p for p in bl if p<0]
+    sw = [p for p in sh if p>0]; sh_loss = [p for p in sh if p<0]
+    buy_pf = abs(sum(bw)/sum(bl_loss)) if bl_loss and sum(bl_loss)!=0 else 0
+    sell_pf = abs(sum(sw)/sum(sh_loss)) if sh_loss and sum(sh_loss)!=0 else 0
+    dir_ratio = max(len(bl),len(sh)) / max(min(len(bl),len(sh)),1)
+    if len(bl)>=5 and len(sh)>=5 and buy_pf>=1.2 and sell_pf>=1.2 and dir_ratio<3.0:
+        pf14_set.add(sym)
+        direction_stats['buy_t'] += len(bl)
+        direction_stats['sell_t'] += len(sh)
+    else:
+        direction_stats['excluded'].append((sym, len(bl), len(sh), buy_pf, sell_pf, dir_ratio))
+print(f'测试期PF>=1.4+方向平衡 = {len(pf14_set)}币 (buy={direction_stats["buy_t"]}, sell={direction_stats["sell_t"]}, ratio={direction_stats["buy_t"]/max(direction_stats["sell_t"],1):.2f}) | {time.time()-t0:.1f}s')
+print(f'  方向排除: {len(direction_stats["excluded"])}币 (样本)') 
+for sym,bt,st,bp,spr,dr in direction_stats['excluded'][:5]:
+    print(f'    {sym}: buy_t={bt} sell_t={st} buy_pf={bp:.2f} sell_pf={spr:.2f} ratio={dr:.1f}')
 
 # 保存 symbols_v6_full.json (供阈值扫描)
 pf14_data = {}

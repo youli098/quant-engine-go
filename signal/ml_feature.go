@@ -196,27 +196,22 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *
 	if i >= 5 {
 		f[30] = rsi[i] - rsi[i-5]
 	}
-	// 31: 短/长期波动率比
-	if n >= 40 {
-		shortStd := make([]float64, 9)
-		for k := 0; k < 9; k++ {
-			if c[n-10+k] > 0 {
-				shortStd[k] = (c[n-10+k+1] - c[n-10+k]) / c[n-10+k]
+	// 31: 短/长期波动率比 - 修复：当前ATR / 24h均值ATR
+	if n >= 288 {
+		atrSum := 0.0
+		for k := n - 288; k < n; k++ {
+			if k >= 0 {
+				atrSum += atrPct[k]
 			}
 		}
-		longStd := make([]float64, 39)
-		for k := 0; k < 39; k++ {
-			if c[n-40+k] > 0 {
-				longStd[k] = (c[n-40+k+1] - c[n-40+k]) / c[n-40+k]
-			}
-		}
-		sS := stdDev(shortStd) / math.Sqrt(252.0) * 100 * math.Sqrt(252)
-		lS := stdDev(longStd)
-		if lS > 0 {
-			f[31] = sS / lS
+		atrMean := atrSum / 288.0
+		if atrMean > 0.01 {
+			f[31] = atrPct[i] / atrMean
 		} else {
 			f[31] = 1.0
 		}
+	} else {
+		f[31] = 1.0
 	}
 	// 32: 上影线比
 	upper := 0.0
