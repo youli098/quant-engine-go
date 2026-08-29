@@ -1640,6 +1640,7 @@ func (e *Executor) marketCloseFallback(symbol, reason string) error {
 }
 
 // closePositionSplit 拆单平仓：51108 仓位超限时分多笔小单逐笔平，每笔在限额内。
+// 修复：ClosePosition不支持指定张数，改用 PlaceOrderReduceOnly 限价平仓。
 func (e *Executor) closePositionSplit(symbol, reason string) error {
 	e.mu.Lock()
 	pos, ok := e.positions[symbol]
@@ -1648,38 +1649,49 @@ func (e *Executor) closePositionSplit(symbol, reason string) error {
 		return fmt.Errorf("无持仓: %s", symbol)
 	}
 	e.mu.Unlock()
-	
-	// OKX 市价平仓限额约 5000 张，拆每笔 1000 张
+
 	const perBatch = 1000.0
 	sz := pos.Size
 	if sz <= perBatch {
-		// 单笔能平掉，直接市价
 		return e.ClosePosition(symbol, reason)
 	}
-	
+
 	batches := int(sz / perBatch)
 	if sz > float64(batches)*perBatch {
 		batches++
 	}
-	log.Printf("[平仓-拆单] %s 仓位%d张分%d批市价平仓", symbol, int(sz), batches)
-	
+	side := "sell"
+	if pos.Side == "sell" {
+		side = "buy"
+	}
+	log.Printf("[平仓-拆单] %s 仓位%d张分%d批限价平仓(side=%s)", symbol, int(sz), batches, side)
+
+	// 获取当前价用于限价
+	px, _ := e.client.GetTickerPrice(symbol)
+	if px <= 0 {
+		px = pos.EntryPrice
+	}
+	// 限价设±0.5%确保成交（做空平→低于入场价，做多平→高于入场价）
+	if side == "sell" {
+		px = px * 0.995
+	} else {
+		px = px * 1.005
+	}
+	pxStr := fmt.Sprintf("%.10g", px)
+
 	for i := 0; i < batches; i++ {
 		batchSz := perBatch
 		if i == batches-1 {
 			batchSz = sz - float64(i)*perBatch
 		}
 		szStr := formatSize(batchSz, e.lotSzOf(symbol))
-		if err := e.client.ClosePosition(symbol, "isolated", "", szStr); err != nil {
-			if strings.Contains(err.Error(), "51108") {
-				log.Printf("[平仓-拆单] %s 第%d批仍超限，等下轮", symbol, i+1)
-				time.Sleep(5 * time.Second)
-				continue
-			}
+		if _, err := e.client.PlaceOrderReduceOnly(symbol, side, "limit", szStr, pxStr); err != nil {
+			log.Printf("[平仓-拆单] %s 第%d批失败: %v", symbol, i+1, err)
 			return err
 		}
-		return nil
+		time.Sleep(500 * time.Millisecond)
 	}
-	return fmt.Errorf("拆单平仓失败: %s", symbol)
+	return nil
 }
 
 // ClosePositionLimit 超时平仓专用: 先尝试限价maker平仓(吃0.02%费率, 比市价taker0.05%省),
