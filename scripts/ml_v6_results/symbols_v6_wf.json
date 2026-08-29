@@ -1,0 +1,108 @@
+{
+  "pf14": {
+    "AAPL-USDT-SWAP": {
+      "pf": 2.371,
+      "t": 127
+    },
+    "BNB-USDT-SWAP": {
+      "pf": 1.598,
+      "t": 227
+    },
+    "BRKB-USDT-SWAP": {
+      "pf": 4.526,
+      "t": 38
+    },
+    "COST-USDT-SWAP": {
+      "pf": 4.274,
+      "t": 18
+    },
+    "EWZ-USDT-SWAP": {
+      "pf": 3.907,
+      "t": 64
+    },
+    "GME-USDT-SWAP": {
+      "pf": 2.401,
+      "t": 221
+    },
+    "INIT-USDT-SWAP": {
+      "pf": 2.036,
+      "t": 1705
+    },
+    "ISRG-USDT-SWAP": {
+      "pf": 1.648,
+      "t": 250
+    },
+    "JELLYJELLY-USDT-SWAP": {
+      "pf": 1.874,
+      "t": 1315
+    },
+    "JNJ-USDT-SWAP": {
+      "pf": 2.405,
+      "t": 163
+    },
+    "KAT-USDT-SWAP": {
+      "pf": 1.688,
+      "t": 1891
+    },
+    "KLAC-USDT-SWAP": {
+      "pf": 1.456,
+      "t": 1375
+    },
+    "NG-USDT-SWAP": {
+      "pf": 2.551,
+      "t": 99
+    },
+    "NMR-USDT-SWAP": {
+      "pf": 2.435,
+      "t": 618
+    },
+    "OPENAI-USDT-SWAP": {
+      "pf": 1.423,
+      "t": 378
+    },
+    "OUST-USDT-SWAP": {
+      "pf": 1.514,
+      "t": 1416
+    },
+    "POPMART-USDT-SWAP": {
+      "pf": 2.497,
+      "t": 363
+    },
+    "PURR-USDT-SWAP": {
+      "pf": 1.469,
+      "t": 1580
+    },
+    "QQQ-USDT-SWAP": {
+      "pf": 2.889,
+      "t": 18
+    },
+    "SAPIEN-USDT-SWAP": {
+      "pf": 1.678,
+      "t": 1699
+    },
+    "SMH-USDT-SWAP": {
+      "pf": 1.73,
+      "t": 444
+    },
+    "SONY-USDT-SWAP": {
+      "pf": 1.446,
+      "t": 342
+    },
+    "TRUTH-USDT-SWAP": {
+      "pf": 1.601,
+      "t": 1234
+    },
+    "TRX-USDT-SWAP": {
+      "pf": 7.549,
+      "t": 13
+    },
+    "XCU-USDT-SWAP": {
+      "pf": 119.956,
+      "t": 16
+    },
+    "ZBT-USDT-SWAP": {
+      "pf": 1.432,
+      "t": 5890
+    }
+  }
+}

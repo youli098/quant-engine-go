@@ -1,0 +1,35 @@
+func multiStrategyRouteRegime(sig *signal.Engine, sym string, c5m, c1H, c15m []okx.Candle, px float64, regState string) *signal.Signal {
+	switch regState {
+	case "bull":
+		signal.RsiLongBase = 22.0
+		st := &signal.CoinState{Symbol: sym, Regime: "trend_up"}
+		if s := sig.T5TrendEndShort(st, c5m, px); s != nil {
+			return s
+		}
+		if s := sig.T2TrendBreakLong(st, c5m, px); s != nil {
+			return s
+		}
+		return sig.EvaluateMTF(sym, c5m, c1H, c15m, px, regState, false)
+	case "bear":
+		signal.RsiLongBase = 10.0
+		s := sig.EvaluateMTF(sym, c5m, c1H, c15m, px, "range", false)
+		if s != nil && s.Direction == "sell" {
+			return s
+		}
+		return nil
+	default:
+		signal.RsiLongBase = 15.0
+		var atrPct float64
+		if len(c5m) >= 15 {
+			atrPct = calcATRPct(c5m)
+		}
+		s := sig.EvaluateMTF(sym, c5m, c1H, c15m, px, regState, false)
+		if s != nil && s.Direction == "buy" {
+			atrMax := envFloat("ATR_MAX", 2.0)
+			if atrPct > atrMax {
+				return nil
+			}
+		}
+		return s
+	}
+}

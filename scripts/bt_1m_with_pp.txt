@@ -1,0 +1,15 @@
+=== 训练 ===
+Training until validation scores don't improve for 50 rounds
+Early stopping, best iteration is:
+[189]	valid_0's binary_logloss: 0.47464
+  val_acc=0.7723
+  OOS样本: 25800 buy=9847 sell=9896
+
+=== 对比 (ENTRY=0.6 SL=1.0% TP=0.5% HOLD=5根) ===
+  无盈利回撤(裸SL/TP)        PF=2.051 胜率=54.9% 交易=19738
+  长线参数(dd=2/3)         PF=2.239 胜率=55.3% 交易=19738
+  短线参数A(dd=0.5)        PF=2.239 胜率=55.3% 交易=19738
+  短线参数B(dd=0.8)        PF=2.239 胜率=55.3% 交易=19738
+
+[1m_pp] 用时 2s val_acc=0.7723
+EXIT=0

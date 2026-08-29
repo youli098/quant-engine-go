@@ -10,8 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, '.cache_5m_60d.json')
 OUT_DIR = os.path.join(HERE, 'ml_v6_results')
 TRAIN_DAYS = 40; TEST_DAYS = 20
-FUTURE_BARS = 12; FEE_PCT = 0.08; MIN_EDGE = 0.50; SAMPLE_STRIDE = 3
-TP = 5.0; SL_FLOOR = 3.0; MAX_HOLD = 24  # 24根5m=2小时, 对齐实盘config mr_max_hold_min=120
+FUTURE_BARS = 12; FEE_PCT = 0.08; MIN_EDGE = 0.25; SAMPLE_STRIDE = 3
+TP = 5.0; SL_FLOOR = 3.0; MAX_HOLD = 6  # 6根5m=30分钟, 短线, 对齐实盘config mr_max_hold_min=120
 SLIPPAGE = 0.05
 LT = 0.5; ST = 0.5; HT = 0.9
 TRIGGER_LONG = 2.0; TRIGGER_SHORT = 3.0; DRAWDOWN = 0.5
@@ -154,9 +154,9 @@ for sym, c, ts, n in jobs:
         elif sp >= lp and sp >= hp and sp >= ST: d_ = 'sell'
         else: continue
         atr_v = (max(h[i]-l[i], abs(h[i]-cl[i-1]), abs(l[i]-cl[i-1]))/cl[i]*100) if i < nn and cl[i]>0 else 1.0
-        # SL/TP动态对齐Go端dynamicParams(): 按ML置信度分档, 不再区分多空固定slMult
-        conf = max(lp, sp)
-        sl, tp = dynamic_params_atr(conf, atr_v)
+        # 短线固定SL/TP: 8×/5× ATR, 跟训练一致
+        sl = max(atr_v * 8, 3.0)
+        tp = max(atr_v * 5, 2.0)
         if d_ == 'buy':
             slp = cl[i]*(1-sl/100); tpp = cl[i]*(1+tp/100); je = min(i+MAX_HOLD+1, nn)
             hs = np.argmax(l[i+1:je] <= slp) if je > i+1 else 0
@@ -171,37 +171,19 @@ for sym, c, ts, n in jobs:
         pnl = (ep/cl[i]-1)*100-FEE_PCT-SLIPPAGE if d_=='buy' else (1-ep/cl[i])*100-FEE_PCT-SLIPPAGE
         train_coin_pf[sym].append((d_, pnl))
 
-# 方向平衡筛选: 总PF>=1.4 + 多空各>=5笔 + 单方向PF>=1.2 + 方向比<3:1
-pf14_set = set()
-direction_stats = {'buy_t': 0, 'sell_t': 0, 'excluded': []}
-for sym, trs in train_coin_pf.items():
-    pn = [p for _, p in trs]
-    w = [p for p in pn if p>0]; lo = [p for p in pn if p<0]
-    if len(pn) < 10 or not lo or sum(lo) == 0: continue
-    pf_val = abs(sum(w)/sum(lo))
-    if pf_val < 1.4: continue
-    bl = [p for d_,p in trs if d_=='buy']
-    sh = [p for d_,p in trs if d_=='sell']
-    bw = [p for p in bl if p>0]; bl_loss = [p for p in bl if p<0]
-    sw = [p for p in sh if p>0]; sh_loss = [p for p in sh if p<0]
-    buy_pf = abs(sum(bw)/sum(bl_loss)) if bl_loss and sum(bl_loss)!=0 else 0
-    sell_pf = abs(sum(sw)/sum(sh_loss)) if sh_loss and sum(sh_loss)!=0 else 0
-    dir_ratio = max(len(bl),len(sh)) / max(min(len(bl),len(sh)),1)
-    if len(bl)>=5 and len(sh)>=5 and buy_pf>=1.2 and sell_pf>=1.2 and dir_ratio<3.0:
+    # 简筛选: 总PF>=1.4, 不卡方向平衡
+    pf14_set = set()
+    total_buy_t = 0; total_sell_t = 0
+    for sym, trs in train_coin_pf.items():
+        pn = [p for _, p in trs]
+        w = [p for p in pn if p>0]; lo = [p for p in pn if p<0]
+        if len(pn) < 10 or not lo or sum(lo) == 0: continue
+        pf_val = abs(sum(w)/sum(lo))
+        if pf_val < 1.4: continue
         pf14_set.add(sym)
-        direction_stats['buy_t'] += len(bl)
-        direction_stats['sell_t'] += len(sh)
-    else:
-        direction_stats['excluded'].append((sym, len(bl), len(sh), buy_pf, sell_pf, dir_ratio))
-print(f'测试期PF>=1.4+方向平衡 = {len(pf14_set)}币 (buy={direction_stats["buy_t"]}, sell={direction_stats["sell_t"]}, ratio={direction_stats["buy_t"]/max(direction_stats["sell_t"],1):.2f}) | {time.time()-t0:.1f}s')
-
-# Save excluded coins for frontend
-excluded_data = {sym: {'buy_t': bt, 'sell_t': st, 'buy_pf': bp, 'sell_pf': spr, 'dir_ratio': dr} for sym, bt, st, bp, spr, dr in direction_stats['excluded']}
-json.dump(excluded_data, open(os.path.join(OUT_DIR, 'excluded_coins.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
-print(f'排除币已保存 excluded_coins.json ({len(excluded_data)}币) | {time.time()-t0:.1f}s')
-print(f'  方向排除: {len(direction_stats["excluded"])}币 (样本)') 
-for sym,bt,st,bp,spr,dr in direction_stats['excluded'][:5]:
-    print(f'    {sym}: buy_t={bt} sell_t={st} buy_pf={bp:.2f} sell_pf={spr:.2f} ratio={dr:.1f}')
+        total_buy_t += sum(1 for d_,p in trs if d_=="buy")
+        total_sell_t += sum(1 for d_,p in trs if d_=="sell")
+    print(f'测试期PF>=1.4 = {len(pf14_set)}币 (buy={total_buy_t}, sell={total_sell_t}, ratio={total_buy_t/max(total_sell_t,1):.2f}) | {time.time()-t0:.1f}s')
 
 # 保存 symbols_v6_full.json (供阈值扫描)
 pf14_data = {}

@@ -1,0 +1,41 @@
+=== [1m_fb5] 训练 ===
+  训练(6340, 38) 验证(3132, 38)
+Training until validation scores don't improve for 50 rounds
+Early stopping, best iteration is:
+[189]	valid_0's binary_logloss: 0.47464
+              precision    recall  f1-score   support
+
+        LONG      0.773     0.771     0.772      1566
+       SHORT      0.772     0.773     0.773      1566
+
+    accuracy                          0.772      3132
+   macro avg      0.772     0.772     0.772      3132
+weighted avg      0.772     0.772     0.772      3132
+
+  val_acc=0.7723
+  模型: ml_1m_model\model.txt (628KB)
+=== [1m_fb5] OOS按币PF ===
+  OOS样本: 25800
+
+=== 入选 PF>=1.4: 15 币 ===
+  SAND-USDT-SWAP         PF=2.910 WR=70.9% trades=953
+  AXS-USDT-SWAP          PF=2.664 WR=66.5% trades=1111
+  HMSTR-USDT-SWAP        PF=2.634 WR=68.7% trades=981
+  SEI-USDT-SWAP          PF=2.632 WR=65.6% trades=1016
+  ATH-USDT-SWAP          PF=2.621 WR=66.1% trades=1027
+  SOL-USDT-SWAP          PF=2.512 WR=64.3% trades=1115
+  ENJ-USDT-SWAP          PF=2.433 WR=61.1% trades=1023
+  BLUR-USDT-SWAP         PF=2.238 WR=65.9% trades=962
+  MAGIC-USDT-SWAP        PF=2.158 WR=61.1% trades=1139
+  AEVO-USDT-SWAP         PF=2.128 WR=60.8% trades=1056
+  1INCH-USDT-SWAP        PF=2.094 WR=60.6% trades=1099
+  ACH-USDT-SWAP          PF=1.908 WR=62.8% trades=1021
+  ZRX-USDT-SWAP          PF=1.893 WR=63.6% trades=1030
+  COIN-USDT-SWAP         PF=1.753 WR=54.0% trades=1117
+  AEHR-USDT-SWAP         PF=1.651 WR=32.4% trades=899
+
+  symbols_1m.json: 15币 -> .\symbols_1m.json
+  已更新 C:\Users\A\Desktop\text\quant-engine-go\scripts\../frontend/smart_coins.json ml_pf14 -> 15币
+
+[1m_fb5] 总用时 1s  val_acc=0.7723
+EXIT=0

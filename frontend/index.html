@@ -1,0 +1,1883 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>加密货币量化交易系统 - Dashboard</title>
+    
+    <!-- Vue 3 -->
+    <script src="vendor/vue.global.prod.js"></script>
+    
+    <!-- ECharts -->
+    <script src="vendor/echarts.min.js"></script>
+    
+    <!-- Element Plus -->
+    <link rel="stylesheet" href="vendor/element-plus.css">
+    <script src="vendor/element-plus.min.js"></script>
+    
+    <!-- Element Plus Icons -->
+    <script src="vendor/icons-vue.min.js"></script>
+    
+    <!-- 引入样式 -->
+    <link rel="stylesheet" href="styles.css?v=4">
+</head>
+<body>
+    <div id="app">
+        <!-- 首次设置弹窗 -->
+        <div v-if="showSetup" class="setup-overlay">
+            <div class="setup-modal">
+                <div class="setup-modal-content">
+                    <h2>🔑 API Key 设置</h2>
+                    <p class="setup-desc">首次使用请填写OKX API Key。实盘Key必填，模拟盘Key可选。</p>
+                    
+                    <div class="setup-section">
+                        <h3>📊 实盘API Key <span class="required">*必填</span></h3>
+                        <div class="setup-field">
+                            <label>API Key</label>
+                            <input v-model="setupForm.realApiKey" placeholder="填写实盘API Key" />
+                        </div>
+                        <div class="setup-field">
+                            <label>Secret Key</label>
+                            <input v-model="setupForm.realSecretKey" type="password" placeholder="填写实盘Secret Key" />
+                        </div>
+                        <div class="setup-field">
+                            <label>Passphrase</label>
+                            <input v-model="setupForm.realPassphrase" type="password" placeholder="填写实盘Passphrase" />
+                        </div>
+                    </div>
+                    
+                    <div class="setup-section">
+                        <h3>🎮 模拟盘API Key <span class="optional">可选</span></h3>
+                        <div class="setup-field">
+                            <label>API Key</label>
+                            <input v-model="setupForm.demoApiKey" placeholder="填写模拟盘API Key（可选）" />
+                        </div>
+                        <div class="setup-field">
+                            <label>Secret Key</label>
+                            <input v-model="setupForm.demoSecretKey" type="password" placeholder="填写模拟盘Secret Key" />
+                        </div>
+                        <div class="setup-field">
+                            <label>Passphrase</label>
+                            <input v-model="setupForm.demoPassphrase" type="password" placeholder="填写模拟盘Passphrase" />
+                        </div>
+                    </div>
+                    
+                    <div class="setup-actions">
+                        <button class="setup-btn primary" @click="submitSetup" :disabled="setupLoading">
+                            {{ setupLoading ? '保存中...' : '保存并进入系统' }}
+                        </button>
+                    </div>
+                    <p v-if="setupError" class="setup-error">{{ setupError }}</p>
+                </div>
+            </div>
+        </div>
+        <!-- 全局加载遮罩 -->
+        <div v-if="pageLoading" class="global-loading">
+            <div class="loading-spinner"></div>
+            <div class="loading-text">加载中...</div>
+        </div>
+        <div class="app-container">
+            <!-- 顶部导航栏 -->
+            <header class="header">
+                <div class="logo">
+                    <span class="logo-icon">₿</span>
+                    <span class="logo-text">加密货币量化交易系统</span>
+                </div>
+                <div class="header-center">
+                    <el-menu mode="horizontal" :default-active="activeTab" @select="handleTabChange" class="nav-menu">
+                        <el-menu-item index="dashboard">仪表盘</el-menu-item>
+                        <el-menu-item index="backtest">策略回测</el-menu-item>
+                        <el-menu-item index="trading">实时交易</el-menu-item>
+                        <el-menu-item index="portfolio">投资组合</el-menu-item>
+                        <el-menu-item index="account">账户管理</el-menu-item>
+                        <el-menu-item index="autotrade">自动交易</el-menu-item>
+                        <el-menu-item index="monitor">系统监控</el-menu-item>
+                        <el-menu-item index="tradehistory">交易记录</el-menu-item>
+                        <el-menu-item index="logs">系统日志</el-menu-item>
+                    </el-menu>
+                </div>
+                <div class="header-right">
+                    <div class="status-indicator" :class="{ 'connected': wsConnected }">
+                        <span class="status-dot" :class="{ 'connected': wsConnected }"></span>
+                        <span>{{ wsConnected ? 'WebSocket已连接' : '连接中...' }}</span>
+                    </div>
+                    <el-button size="small" @click="showSetup=true" style="margin-right:8px;">⚙️ 设置</el-button>
+                    <el-button type="primary" size="small" @click="refreshData">
+                        <el-icon><refresh /></el-icon>
+                        刷新
+                    </el-button>
+                </div>
+            </header>
+            
+            <!-- 仪表盘页面 -->
+            <main v-if="activeTab === 'dashboard'" class="main-content">
+                <!-- 左侧面板 -->
+                <aside class="left-panel">
+                    <!-- 交易对选择器 -->
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">₿ 交易对选择</span>
+                        </div>
+                        <div class="card-body">
+                            <!-- 市场类型选择 -->
+                            <div class="market-type-selector">
+                                <el-radio-group v-model="marketType" size="small" @change="onMarketTypeChange">
+                                    <el-radio-button label="spot">现货</el-radio-button>
+                                    <el-radio-button label="contract">合约</el-radio-button>
+                                </el-radio-group>
+                            </div>
+                            <div class="symbol-search">
+                                <el-input
+                                    v-model="symbolSearch"
+                                    placeholder="搜索交易对 (如 BTC, ETH, SOL...)"
+                                    clearable
+                                    prefix-icon="search"
+                                    size="small"
+                                    style="margin-bottom: 8px;"
+                                />
+                            </div>
+                            <div class="stock-selector">
+                                <el-select 
+                                    v-model="selectedSymbol" 
+                                    placeholder="选择交易对"
+                                    filterable
+                                    @change="onSymbolChange"
+                                    class="stock-input"
+                                >
+                                    <el-option
+                                        v-for="symbol in filteredSymbols"
+                                        :key="symbol"
+                                        :label="symbol"
+                                        :value="symbol"
+                                    >
+                                        <span>{{ symbol }}</span>
+                                        <span v-if="realtimePrices[symbol]" style="float: right; color: #8b949e; font-size: 12px;">
+                                            ${{ realtimePrices[symbol]?.price?.toFixed(2) || '--' }}
+                                        </span>
+                                    </el-option>
+                                </el-select>
+                                <el-button type="primary" @click="loadData">
+                                    加载
+                                </el-button>
+                            </div>
+                            
+                            <!-- 实时价格 -->
+                            <div class="price-display">
+                                <div class="price-main">
+                                    <span class="price-value">${{ (currentPrice||0).toFixed(2) }}</span>
+                                    <span class="price-change" :class="priceChange >= 0 ? 'up' : 'down'">
+                                        {{ priceChange >= 0 ? '+' : '' }}{{ (priceChange||0).toFixed(2) }}%
+                                        ({{ priceChangeAmount >= 0 ? '+' : '' }}${{ (priceChangeAmount||0).toFixed(2) }})
+                                    </span>
+                                </div>
+                                <div class="price-stats">
+                                    <div class="stat-item">
+                                        <span class="stat-label">开盘</span>
+                                        <span class="stat-value">${{ (openPrice||0).toFixed(2) }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">最高</span>
+                                        <span class="stat-value up">${{ (highPrice||0).toFixed(2) }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">最低</span>
+                                        <span class="stat-value down">${{ (lowPrice||0).toFixed(2) }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">24h成交量</span>
+                                        <span class="stat-value">{{ formatVolume(volume) }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">24h成交额</span>
+                                        <span class="stat-value">{{ formatMarketCap(turnover) }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">数据源</span>
+                                        <span class="stat-value" style="font-size: 11px;">OKX</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- 策略选择 -->
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">🎯 交易策略</span>
+                        </div>
+                        <div class="card-body">
+                            <div class="strategy-list">
+                                <div 
+                                    v-for="strategy in strategies" 
+                                    :key="strategy.name"
+                                    class="strategy-item"
+                                    :class="{ active: selectedStrategy === strategy.name }"
+                                    @click="selectStrategy(strategy.name)"
+                                >
+                                    <div class="strategy-icon">{{ strategy.icon }}</div>
+                                    <div class="strategy-info">
+                                        <div class="strategy-name">{{ strategy.name }}</div>
+                                        <div class="strategy-desc">{{ strategy.description }}</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- 快速操作 -->
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">⚡ 快速操作</span>
+                        </div>
+                        <div class="card-body">
+                            <div class="action-buttons">
+                                <el-button type="success" @click="runBacktest" :loading="backtesting">
+                                    <el-icon><data-analysis /></el-icon>
+                                    运行回测
+                                </el-button>
+                                <el-button type="primary" @click="executeTrade('buy')">
+                                    <el-icon><top /></el-icon>
+                                    买入
+                                </el-button>
+                                <el-button type="danger" @click="executeTrade('sell')">
+                                    <el-icon><bottom /></el-icon>
+                                    卖出
+                                </el-button>
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+                
+                <!-- 中间主面板 -->
+                <section class="center-panel">
+                    <!-- K线图 -->
+                    <div class="card" style="flex: 1;">
+                        <div class="card-header">
+                            <span class="card-title">📉 K线图表</span>
+                            <div class="chart-controls">
+                                <el-radio-group v-model="chartInterval" size="small" @change="onIntervalChange">
+                                    <el-radio-button label="1m">1分</el-radio-button>
+                                    <el-radio-button label="5m">5分</el-radio-button>
+                                    <el-radio-button label="15m">15分</el-radio-button>
+                                    <el-radio-button label="1H">1小时</el-radio-button>
+                                    <el-radio-button label="4H">4小时</el-radio-button>
+                                    <el-radio-button label="1D">日K</el-radio-button>
+                                </el-radio-group>
+                                <el-checkbox-group v-model="chartIndicators" size="small" @change="updateChart">
+                                    <el-checkbox-button label="ma">均线</el-checkbox-button>
+                                    <el-checkbox-button label="volume">成交量</el-checkbox-button>
+                                    <el-checkbox-button label="macd">MACD</el-checkbox-button>
+                                </el-checkbox-group>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div ref="klineChart" class="chart-container" style="min-height:400px;"></div>
+                        </div>
+                    </div>
+                    
+                    <!-- 技术指标 -->
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">📊 技术指标</span>
+                        </div>
+                        <div class="card-body">
+                            <div ref="indicatorChart" class="chart-container" style="height: 200px;"></div>
+                        </div>
+                    </div>
+                </section>
+                
+                <!-- 右侧面板 -->
+                <aside class="right-panel">
+                    <!-- 账户概览 -->
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">💼 账户概览</span>
+                            <el-button text size="small" @click="activeTab = 'portfolio'">详情</el-button>
+                        </div>
+                        <div class="card-body">
+                            <div class="portfolio-summary">
+                                <div class="portfolio-main">
+                                    <span class="portfolio-label">总资产 (USDT)</span>
+                                    <span class="portfolio-value">${{ (portfolio.total_equity||0).toFixed(3) }}</span>
+                                </div>
+                                <div class="portfolio-stats">
+                                    <div class="stat-item">
+                                        <span class="stat-label">交易账户</span>
+                                        <span class="stat-value">${{ (portfolio.trading_equity||0).toFixed(3) }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">资金账户</span>
+                                        <span class="stat-value">${{ (portfolio.funding_equity||0).toFixed(3) }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                        <span class="stat-label">合约持仓</span>
+                                        <span class="stat-value">{{ portfolio.positions.length }}个</span>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- 合约持仓 -->
+                            <div v-if="portfolio.positions.length > 0" style="margin-top: 12px;">
+                                <div v-for="pos in portfolio.positions" :key="pos.symbol" class="holding-item" style="font-size: 12px;">
+                                    <div class="holding-info">
+                                        <span class="holding-symbol">{{ pos.symbol }}</span>
+                                        <span class="holding-qty">{{ pos.side === 'long' ? '多' : '空' }} {{ pos.size }}</span>
+                                    </div>
+                                    <div class="holding-pnl" :class="pos.upl >= 0 ? 'up' : 'down'">
+                                        {{ pos.upl >= 0 ? '+' : '' }}${{ (pos.upl||0).toFixed(2) }}
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <!-- 资产列表 -->
+                            <div v-if="holdings.length > 0" class="holdings-list" style="margin-top: 8px;">
+                                <div v-for="holding in holdings" :key="holding.symbol" class="holding-item">
+                                    <div class="holding-info">
+                                        <span class="holding-symbol">
+                                            {{ holding.symbol }}
+                                            <span v-if="holding.account === 'funding'" style="font-size: 10px; color: var(--text-secondary);">资金</span>
+                                        </span>
+                                        <span class="holding-qty">{{ holding.quantity }}</span>
+                                    </div>
+                                    <div class="holding-pnl" :class="holding.unrealized_pnl >= 0 ? 'up' : 'down'">
+                                        ${{ (holding.market_value||0).toFixed(3) }}
+                                    </div>
+                                </div>
+                            </div>
+                            <div v-else class="empty-holdings">
+                                暂无持仓
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- 回测结果 -->
+                    <div class="card" v-if="backtestResult">
+                        <div class="card-header">
+                            <span class="card-title">📊 回测结果</span>
+                            <span style="font-size: 12px; color: var(--text-secondary);">{{ backtestResult.source }}</span>
+                        </div>
+                        <div class="card-body">
+                            <div class="backtest-metrics">
+                                <div class="metric-item">
+                                    <span class="metric-label">总收益率</span>
+                                    <span class="metric-value" :class="backtestResult.total_return >= 0 ? 'up' : 'down'">
+                                        {{ backtestResult.total_return >= 0 ? '+' : '' }}{{ backtestResult.total_return.toFixed(2) }}%
+                                    </span>
+                                </div>
+                                <div class="metric-item">
+                                    <span class="metric-label">市场收益</span>
+                                    <span class="metric-value" :class="backtestResult.market_return >= 0 ? 'up' : 'down'">
+                                        {{ backtestResult.market_return >= 0 ? '+' : '' }}{{ backtestResult.market_return.toFixed(2) }}%
+                                    </span>
+                                </div>
+                                <div class="metric-item">
+                                    <span class="metric-label">夏普比率</span>
+                                    <span class="metric-value">{{ backtestResult.sharpe_ratio.toFixed(2) }}</span>
+                                </div>
+                                <div class="metric-item">
+                                    <span class="metric-label">最大回撤</span>
+                                    <span class="metric-value down">{{ backtestResult.max_drawdown.toFixed(2) }}%</span>
+                                </div>
+                                <div class="metric-item">
+                                    <span class="metric-label">胜率</span>
+                                    <span class="metric-value">{{ backtestResult.win_rate.toFixed(2) }}%</span>
+                                </div>
+                                <div class="metric-item">
+                                    <span class="metric-label">交易次数</span>
+                                    <span class="metric-value">{{ backtestResult.trades }}</span>
+                                </div>
+                            </div>
+                            <div ref="equityChart" class="chart-container" style="height: 150px; margin-top: 15px;"></div>
+                        </div>
+                    </div>
+                    
+                    <!-- 系统日志 -->
+                    <div class="card" style="flex: 1;">
+                        <div class="card-header">
+                            <span class="card-title">📝 系统日志</span>
+                            <div>
+                                <el-button text size="small" @click="clearLogs">清空</el-button>
+                                <el-button text size="small" @click="activeTab = 'logs'">更多</el-button>
+                            </div>
+                        </div>
+                        <div class="card-body log-panel">
+                            <div 
+                                v-for="(log, index) in recentLogs" 
+                                :key="index"
+                                class="log-entry"
+                            >
+                                <span class="log-time">{{ log.time }}</span>
+                                <span class="log-level" :class="log.level">{{ log.level }}</span>
+                                <span class="log-message">
+                                    <span class="log-dot" :class="'dot-' + log.level">●</span>
+                                    {{ log.message }}
+                                </span>
+                            </div>
+                            <div v-if="logs.length === 0" class="empty-logs">
+                                暂无日志
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            </main>
+            
+            <!-- 策略回测页面 -->
+            <main v-if="activeTab === 'backtest'" class="main-content">
+                <div class="full-panel">
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">🔬 策略回测</span>
+                        </div>
+                        <div class="card-body">
+                            <el-form :model="backtestForm" label-width="100px">
+                                <el-row :gutter="20">
+                                    <el-col :span="8">
+                                        <el-form-item label="交易对">
+                                            <el-select v-model="backtestForm.symbol" filterable>
+                                                <el-option v-for="s in symbols" :key="s" :label="s" :value="s" />
+                                            </el-select>
+                                        </el-form-item>
+                                    </el-col>
+                                    <el-col :span="8">
+                                        <el-form-item label="策略">
+                                            <el-select v-model="backtestForm.strategy">
+                                                <el-option v-for="s in strategies" :key="s.name" :label="s.name" :value="s.name" />
+                                            </el-select>
+                                        </el-form-item>
+                                    </el-col>
+                                    <el-col :span="8">
+                                        <el-form-item label="初始资金">
+                                            <el-input-number v-model="backtestForm.capital" :min="1000" :step="1000" />
+                                        </el-form-item>
+                                        <el-form-item label="最大持仓数">
+                                            <el-input-number v-model="autoTrade.maxPositions" :min="1" :max="20" style="width: 100%;" />
+                                        </el-form-item>
+                                        <el-form-item label="单笔风险">
+                                            <el-slider v-model="autoTrade.riskPerTrade" :min="1" :max="20" :format-tooltip="v => v + '%'" />
+                                        </el-form-item>
+                                        <el-form-item label="扫描间隔">
+                                            <el-select v-model="autoTrade.scanInterval" style="width: 100%;">
+                                                <el-option label="1分钟" :value="60" />
+                                                <el-option label="2分钟" :value="120" />
+                                                <el-option label="5分钟" :value="300" />
+                                                <el-option label="10分钟" :value="600" />
+                                            </el-select>
+                                        </el-form-item>
+                                    </el-col>
+                                </el-row>
+                                <el-row :gutter="20">
+                                    <el-col :span="8">
+                                        <el-form-item label="开始日期">
+                                            <el-date-picker v-model="backtestForm.startDate" type="date" />
+                                        </el-form-item>
+                                    </el-col>
+                                    <el-col :span="8">
+                                        <el-form-item label="结束日期">
+                                            <el-date-picker v-model="backtestForm.endDate" type="date" />
+                                        </el-form-item>
+                                    </el-col>
+                                    <el-col :span="8">
+                                        <el-form-item>
+                                            <el-button type="primary" @click="runDetailedBacktest" :loading="backtesting">
+                                                开始回测
+                                            </el-button>
+                                        </el-form-item>
+                                    </el-col>
+                                </el-row>
+                            </el-form>
+                            
+                            <!-- 回测结果详情 -->
+                            <div v-if="backtestResult" class="backtest-detail">
+                                <el-row :gutter="20">
+                                    <el-col :span="4">
+                                        <div class="detail-card">
+                                            <div class="detail-label">总收益率</div>
+                                            <div class="detail-value" :class="backtestResult.total_return >= 0 ? 'up' : 'down'">
+                                                {{ backtestResult.total_return >= 0 ? '+' : '' }}{{ backtestResult.total_return.toFixed(2) }}%
+                                            </div>
+                                        </div>
+                                    </el-col>
+                                    <el-col :span="4">
+                                        <div class="detail-card">
+                                            <div class="detail-label">市场收益</div>
+                                            <div class="detail-value" :class="backtestResult.market_return >= 0 ? 'up' : 'down'">
+                                                {{ backtestResult.market_return >= 0 ? '+' : '' }}{{ backtestResult.market_return.toFixed(2) }}%
+                                            </div>
+                                        </div>
+                                    </el-col>
+                                    <el-col :span="4">
+                                        <div class="detail-card">
+                                            <div class="detail-label">年化收益</div>
+                                            <div class="detail-value">{{ backtestResult.annual_return.toFixed(2) }}%</div>
+                                        </div>
+                                    </el-col>
+                                    <el-col :span="4">
+                                        <div class="detail-card">
+                                            <div class="detail-label">夏普比率</div>
+                                            <div class="detail-value">{{ backtestResult.sharpe_ratio.toFixed(2) }}</div>
+                                        </div>
+                                    </el-col>
+                                    <el-col :span="4">
+                                        <div class="detail-card">
+                                            <div class="detail-label">最大回撤</div>
+                                            <div class="detail-value down">{{ backtestResult.max_drawdown.toFixed(2) }}%</div>
+                                        </div>
+                                    </el-col>
+                                    <el-col :span="4">
+                                        <div class="detail-card">
+                                            <div class="detail-label">胜率/交易</div>
+                                            <div class="detail-value">{{ backtestResult.win_rate.toFixed(1) }}% / {{ backtestResult.trades }}</div>
+                                        </div>
+                                    </el-col>
+                                </el-row>
+                                
+                                <div ref="detailedEquityChart" class="chart-container" style="height: 400px; margin-top: 20px;"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+            
+            <!-- 实时交易页面 -->
+            <main v-if="activeTab === 'trading'" class="main-content">
+                <div class="trading-layout">
+                    <!-- 左侧交易面板 -->
+                    <div class="trading-left">
+                        <div class="card">
+                            <div class="card-header">
+                                <span class="card-title">💰 交易下单</span>
+                            </div>
+                            <div class="card-body">
+                                <el-form :model="tradeForm" label-position="top">
+                                    <el-form-item label="交易对">
+                                        <el-select v-model="tradeForm.symbol" filterable style="width: 100%;">
+                                            <el-option v-for="s in symbols" :key="s" :label="s" :value="s" />
+                                        </el-select>
+                                    </el-form-item>
+                                    <el-form-item label="交易方向">
+                                        <el-radio-group v-model="tradeForm.side" style="width: 100%;">
+                                            <el-radio-button label="buy" class="buy-btn">🟢 买入</el-radio-button>
+                                            <el-radio-button label="sell" class="sell-btn">🔴 卖出</el-radio-button>
+                                        </el-radio-group>
+                                    </el-form-item>
+                                    <el-form-item label="订单类型">
+                                        <el-select v-model="tradeForm.orderType" style="width: 100%;">
+                                            <el-option label="市价单" value="market" />
+                                            <el-option label="限价单" value="limit" />
+                                        </el-select>
+                                    </el-form-item>
+                                    <el-form-item label="数量">
+                                        <el-input v-model="tradeForm.quantity" style="width: 100%;" placeholder="输入数量" />
+                                    </el-form-item>
+                                    <el-form-item v-if="tradeForm.orderType === 'limit'" label="限价">
+                                        <el-input v-model="tradeForm.price" style="width: 100%;" placeholder="输入价格" />
+                                    </el-form-item>
+                                    <el-form-item>
+                                        <el-button 
+                                            :type="tradeForm.side === 'buy' ? 'success' : 'danger'"
+                                            style="width: 100%; height: 50px; font-size: 18px;"
+                                            @click="executeTrade(tradeForm.side)"
+                                            :loading="trading"
+                                        >
+                                            {{ tradeForm.side === 'buy' ? '买入' : '卖出' }} {{ tradeForm.symbol }}
+                                        </el-button>
+                                    </el-form-item>
+                                </el-form>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- 右侧订单簿 -->
+                    <div class="trading-right">
+                        <div class="card">
+                            <div class="card-header">
+                                <span class="card-title">📋 交易记录</span>
+                            </div>
+                            <div class="card-body">
+                                <el-table :data="tradeHistory" style="width: 100%;">
+                                    <el-table-column prop="time" label="时间" width="180" />
+                                    <el-table-column label="币种" width="100">
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold;">{{ row.symbol.replace('-USDT', '').replace('-SWAP', '') }}</div>
+                                    </template>
+                                </el-table-column>
+                                    <el-table-column prop="side" label="方向" width="60">
+                                        <template #default="{ row }">
+                                            <el-tag :type="row.side === 'buy' ? 'success' : 'danger'" size="small">
+                                                {{ row.side === 'buy' ? '买入' : '卖出' }}
+                                            </el-tag>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column prop="quantity" label="数量" width="100" />
+                                    <el-table-column prop="price" label="价格" />
+                                    <el-table-column prop="status" label="状态">
+                                        <template #default="{ row }">
+                                            <el-tag :type="row.status === 'filled' ? 'success' : 'warning'" size="small">
+                                                {{ row.status === 'filled' ? '已成交' : '待成交' }}
+                                            </el-tag>
+                                        </template>
+                                    </el-table-column>
+                                </el-table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+            
+            <!-- 投资组合页面 -->
+            <main v-if="activeTab === 'portfolio'" class="main-content">
+                <div class="full-panel">
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">💼 投资组合管理</span>
+                            <el-button type="primary" size="small" @click="loadPortfolio()">刷新</el-button>
+                        </div>
+                        <div class="card-body">
+                            <el-row :gutter="20">
+                                <el-col :span="6">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">总资产 (USDT)</div>
+                                        <div class="portfolio-card-value">${{ (portfolio.total_equity||0).toFixed(3) }}</div>
+                                    </div>
+                                </el-col>
+                                <el-col :span="6">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">交易账户</div>
+                                        <div class="portfolio-card-value">${{ (portfolio.trading_equity||0).toFixed(3) }}</div>
+                                    </div>
+                                </el-col>
+                                <el-col :span="6">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">资金账户</div>
+                                        <div class="portfolio-card-value">${{ (portfolio.funding_equity||0).toFixed(3) }}</div>
+                                    </div>
+                                </el-col>
+                                <el-col :span="6">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">合约持仓</div>
+                                        <div class="portfolio-card-value">{{ portfolio.positions.length }}个</div>
+                                    </div>
+                                </el-col>
+                            </el-row>
+                            
+                            <!-- 合约持仓 -->
+                            <h3 v-if="portfolio.positions.length > 0" style="margin: 20px 0 10px; color: var(--text-primary);">📊 合约持仓</h3>
+                            <el-table v-if="portfolio.positions.length > 0" :data="portfolio.positions" style="width: 100%;">
+                                <el-table-column label="币种" width="180">
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold;">{{ row.symbol.replace('-USDT', '').replace('-SWAP', '') }}</div>
+                                        <div style="font-size: 10px; color: var(--text-secondary);">{{ row.symbol }}</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="方向" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.side === 'long' ? 'success' : 'danger'" size="small">
+                                            {{ row.side === 'long' ? '多' : '空' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="size" label="数量" width="120" />
+                                <el-table-column prop="avgPrice" label="均价" width="120">
+                                    <template #default="{ row }">${{ row.avgPrice.toFixed(2) }}</template>
+                                </el-table-column>
+                                <el-table-column label="未实现盈亏" width="120">
+                                    <template #default="{ row }">
+                                        <span :class="row.upl >= 0 ? 'up' : 'down'">
+                                            {{ row.upl >= 0 ? '+' : '' }}${{ row.upl.toFixed(2) }}
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="lever" label="杠杆" width="80" />
+                            </el-table>
+                            
+                            <!-- 资产明细 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">💰 资产明细</h3>
+                            <el-table :data="holdings" style="width: 100%;">
+                                <el-table-column label="币种" width="100">
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold;">{{ row.symbol }}</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="账户" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.account === 'funding' ? 'warning' : 'info'" size="small">
+                                            {{ row.account === 'funding' ? '资金' : '交易' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="quantity" label="可用数量" width="150">
+                                    <template #default="{ row }">{{ row.quantity.toFixed(6) }}</template>
+                                </el-table-column>
+                                <el-table-column prop="market_value" label="市值 (USDT)" width="150">
+                                    <template #default="{ row }">${{ row.market_value.toFixed(6) }}</template>
+                                </el-table-column>
+                            </el-table>
+
+                            <!-- 市场扫描摘要（投组页） -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">
+                                🔍 市场扫描
+                                <el-tag size="small" style="margin-left: 10px;" :type="autoTrade.realtime ? 'success' : 'info'">
+                                    {{ autoTrade.realtime ? '⚡ 实时' : '🔄 轮询' }}
+                                </el-tag>
+                                <el-tag size="small" style="margin-left: 5px;">
+                                    监控 {{ autoTrade.monitoredSymbols || 0 }} 个币种
+                                </el-tag>
+                                <el-tag size="small" type="info" style="margin-left: 5px;">
+                                    {{ autoTrade.lastScanTime }}
+                                </el-tag>
+                                <el-tag v-if="autoTrade.activeSignals" size="small" :type="autoTrade.activeSignals > 0 ? 'danger' : 'info'" style="margin-left: 5px;">
+                                    活跃信号: {{ autoTrade.activeSignals }}
+                                </el-tag>
+                                <el-button size="small" text style="margin-left: 10px;" @click="activeTab = 'autotrade'">查看完整 →</el-button>
+                            </h3>
+                            <el-table :data="autoTrade.scanResults.slice(0, 10)" style="width: 100%;" max-height="350" :row-class-name="scanRowClass" stripe empty-text="暂无扫描数据">
+                                <el-table-column label="币种" width="120" fixed>
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold; font-size: 14px;">{{ row.symbol.replace('-USDT', '') }}</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="价格" width="110">
+                                    <template #default="{ row }">
+                                        ${{ getCurrentPrice(row.symbol).toFixed(getCurrentPrice(row.symbol) > 100 ? 2 : 4) }}
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="信号" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.signal === 'buy' ? 'success' : row.signal === 'sell' ? 'danger' : 'info'" size="small" effect="dark" style="font-weight: bold;">
+                                            {{ row.signal === 'buy' ? '🟢买' : row.signal === 'sell' ? '🔴卖' : '⚪观' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="信号分" width="80">
+                                    <template #default="{ row }">
+                                        <span :class="row.signalScore >= 0 ? 'up' : 'down'" style="font-weight: bold;">{{ row.signalScore?.toFixed(0) }}</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="趋势" width="70">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.trend === 'up' ? 'success' : row.trend === 'down' ? 'danger' : 'info'" size="small">
+                                            {{ row.trend === 'up' ? '📈涨' : row.trend === 'down' ? '📉跌' : '➡️平' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="分析原因" min-width="180">
+                                    <template #default="{ row }">
+                                        <div style="font-size: 12px; color: var(--text-secondary);">
+                                            <span v-for="(reason, idx) in (row.reasons || [])" :key="idx">
+                                                <el-tag size="small" :type="(row.signalScore || 0) >= 0 ? 'success' : 'danger'" style="margin: 1px;" effect="plain">{{ reason }}</el-tag>
+                                            </span>
+                                        </div>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                            <div v-if="autoTrade.scanResults.length > 10" style="text-align: center; margin-top: 8px;">
+                                <el-button text size="small" @click="activeTab = 'autotrade'">查看全部 {{ autoTrade.scanResults.length }} 个结果 →</el-button>
+                            </div>
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">📝 引擎日志</h3>
+                            <div class="log-container" style="max-height: 300px; overflow-y: auto;">
+                                <div v-for="(log, index) in autoTrade.tradeLog.slice().reverse()" :key="index" class="log-entry-full">
+                                    <span class="log-time">{{ log.time }}</span>
+                                    <span class="log-level" :class="log.level">{{ log.level.toUpperCase() }}</span>
+                                    <span class="log-message"><span class="log-dot" :class="'dot-' + log.level">●</span>{{ log.message }}</span>
+                                </div>
+                                <div v-if="autoTrade.tradeLog.length === 0" class="empty-logs">暂无日志</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+            
+            <!-- 账户管理页面 -->
+            <main v-if="activeTab === 'account'" class="main-content">
+                <div class="full-panel">
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">👤 账户管理 - 欧易账户</span>
+                            <el-button type="primary" size="small" @click="loadAccountInfo">刷新账户</el-button>
+                        </div>
+                        <div class="card-body">
+                            <!-- 账户概览 -->
+                            <el-row :gutter="20" style="margin-bottom: 20px;">
+                                <el-col :span="5">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">总资产 (USDT)</div>
+                                        <div class="portfolio-card-value">${{ (portfolio.total_equity||0).toFixed(3) }}</div>
+                                    </div>
+                                </el-col>
+                                <el-col :span="5">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">交易账户</div>
+                                        <div class="portfolio-card-value">${{ (portfolio.trading_equity||0).toFixed(3) }}</div>
+                                    </div>
+                                </el-col>
+                                <el-col :span="5">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">资金账户</div>
+                                        <div class="portfolio-card-value">${{ (portfolio.funding_equity||0).toFixed(3) }}</div>
+                                    </div>
+                                </el-col>
+                                <el-col :span="5">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">可用余额</div>
+                                        <div class="portfolio-card-value">${{ accountInfo.availEq.toFixed(2) }}</div>
+                                    </div>
+                                </el-col>
+                                <el-col :span="4">
+                                    <div class="portfolio-card">
+                                        <div class="portfolio-card-title">合约持仓</div>
+                                        <div class="portfolio-card-value">{{ accountInfo.positionCount }}个</div>
+                                    </div>
+                                </el-col>
+                            </el-row>
+                            
+                            <!-- 资金划转 -->
+                            <div style="background: var(--bg-secondary); border-radius: 8px; padding: 16px; margin-bottom: 20px;">
+                                <h3 style="margin: 0 0 12px; color: var(--text-primary); font-size: 14px;">💱 资金划转</h3>
+                                <el-row :gutter="12" align="middle">
+                                    <el-col :span="5">
+                                        <el-select v-model="transferForm.direction" style="width: 100%;">
+                                            <el-option label="资金 → 交易" value="funding_to_trading" />
+                                            <el-option label="交易 → 资金" value="trading_to_funding" />
+                                        </el-select>
+                                    </el-col>
+                                    <el-col :span="5">
+                                        <el-input v-model="transferForm.amount" placeholder="划转金额" type="number" :min="0">
+                                            <template #append>USDT</template>
+                                        </el-input>
+                                    </el-col>
+                                    <el-col :span="3">
+                                        <el-button type="primary" @click="doTransfer" :loading="transferLoading" style="width: 100%;">
+                                            划转
+                                        </el-button>
+                                    </el-col>
+                                    <el-col :span="5">
+                                        <el-button @click="transferAll" size="small" plain style="width: 100%;">
+                                            {{ transferForm.direction === 'funding_to_trading' ? '全部转入交易' : '全部转入资金' }}
+                                        </el-button>
+                                    </el-col>
+                                    <el-col :span="6">
+                                        <span style="font-size: 12px; color: var(--text-secondary);">
+                                            资金: ${{ (portfolio.funding_equity||0).toFixed(3) }} ↔ 交易: ${{ (portfolio.trading_equity||0).toFixed(3) }}
+                                        </span>
+                                    </el-col>
+                                </el-row>
+                            </div>
+                            
+                            <!-- 一键卖出小币种 -->
+                            <div style="background: var(--bg-secondary); border-radius: 8px; padding: 12px 16px; margin-bottom: 20px;">
+                                <el-row :gutter="12" align="middle">
+                                    <el-col :span="18">
+                                        <span style="font-size: 13px; color: var(--text-primary);">🗑️ 清理小币种</span>
+                                        <span style="font-size: 11px; color: var(--text-secondary); margin-left: 8px;">卖出所有非USDT资产，换成USDT用于交易</span>
+                                    </el-col>
+                                    <el-col :span="6">
+                                        <el-button type="warning" size="small" @click="sellAllCoins" :loading="sellAllLoading" style="width: 100%;">
+                                            一键卖出
+                                        </el-button>
+                                    </el-col>
+                                </el-row>
+                            </div>
+                            
+                            <!-- 资产明细 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">资产明细</h3>
+                            <el-table :data="holdings" style="width: 100%;">
+                                <el-table-column label="币种" width="120">
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold;">{{ row.symbol }}</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="账户" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.account === 'funding' ? 'warning' : 'info'" size="small">
+                                            {{ row.account === 'funding' ? '资金' : '交易' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="quantity" label="可用数量" width="150">
+                                    <template #default="{ row }">{{ row.quantity.toFixed(6) }}</template>
+                                </el-table-column>
+                                <el-table-column prop="market_value" label="市值 (USDT)" width="150">
+                                    <template #default="{ row }">${{ row.market_value.toFixed(6) }}</template>
+                                </el-table-column>
+                            </el-table>
+                            
+                            <!-- 持仓信息 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">当前持仓</h3>
+                            <el-table :data="accountPositions" style="width: 100%;">
+                                <el-table-column prop="instId" label="交易对" width="150" />
+                                <el-table-column prop="posSide" label="方向" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.posSide === 'long' ? 'success' : 'danger'" size="small">
+                                            {{ row.posSide === 'long' ? '多' : '空' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="pos" label="数量" width="120" />
+                                <el-table-column prop="avgPx" label="均价" width="120" />
+                                <el-table-column prop="upl" label="未实现盈亏" width="120">
+                                    <template #default="{ row }">
+                                        <span :class="parseFloat(row.upl) >= 0 ? 'up' : 'down'">
+                                            {{ parseFloat(row.upl) >= 0 ? '+' : '' }}{{ parseFloat(row.upl).toFixed(2) }}
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="lever" label="杠杆" width="80" />
+                            </el-table>
+
+                            <!-- 未成交订单 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">未成交订单</h3>
+                            <el-table :data="pendingOrders" style="width: 100%;">
+                                <el-table-column prop="instId" label="交易对" width="150" />
+                                <el-table-column prop="side" label="方向" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.side === 'buy' ? 'success' : 'danger'" size="small">
+                                            {{ row.side === 'buy' ? '买入' : '卖出' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="ordType" label="类型" width="100" />
+                                <el-table-column prop="sz" label="数量" width="100" />
+                                <el-table-column prop="px" label="价格" width="120" />
+                                <el-table-column label="操作" width="100">
+                                    <template #default="{ row }">
+                                        <el-button type="danger" size="small" @click="cancelOrder(row)">取消</el-button>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+
+                            <!-- 市场扫描摘要（账户页） -->
+                            <div style="margin: 20px 0; background: var(--bg-secondary); border-radius: 8px; padding: 16px;">
+                                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px;">
+                                    <span style="font-weight: bold; font-size: 15px; color: var(--text-primary);">🔍 市场扫描</span>
+                                    <el-tag size="small" :type="autoTrade.realtime ? 'success' : 'info'">
+                                        {{ autoTrade.realtime ? '⚡ 实时' : '🔄 轮询' }}
+                                    </el-tag>
+                                    <el-tag size="small">监控 {{ autoTrade.monitoredSymbols || 0 }} 个</el-tag>
+                                    <el-tag size="small" type="info">{{ autoTrade.lastScanTime }}</el-tag>
+                                    <el-tag v-if="autoTrade.activeSignals" size="small" :type="autoTrade.activeSignals > 0 ? 'danger' : 'info'">
+                                        活跃信号: {{ autoTrade.activeSignals }}
+                                    </el-tag>
+                                    <el-button size="small" text @click="activeTab = 'autotrade'">查看完整 →</el-button>
+                                </div>
+                                <div v-if="autoTrade.scanResults.length === 0" style="color: var(--text-secondary); font-size: 13px;">暂无扫描数据</div>
+                                <el-row v-else :gutter="12">
+                                    <el-col :span="6" v-for="row in autoTrade.scanResults.slice(0, 8)" :key="row.symbol" style="margin-bottom: 8px;">
+                                        <div style="background: var(--bg-card); border-radius: 6px; padding: 8px 12px; border: 1px solid var(--border-color);">
+                                            <div style="display: flex; justify-content: space-between;">
+                                                <span style="font-weight: bold; font-size: 13px;">{{ row.symbol.replace('-USDT', '') }}</span>
+                                                <el-tag :type="row.signal === 'buy' ? 'success' : row.signal === 'sell' ? 'danger' : 'info'" size="small" effect="dark">
+                                                    {{ row.signal === 'buy' ? '买' : row.signal === 'sell' ? '卖' : '观' }}
+                                                </el-tag>
+                                            </div>
+                                            <div style="font-size: 12px; color: var(--text-secondary); margin-top: 2px;">
+                                                ￥{{ getCurrentPrice(row.symbol).toFixed(4) }}
+                                            </div>
+                                        </div>
+                                    </el-col>
+                                </el-row>
+                                <div v-if="autoTrade.scanResults.length > 8" style="text-align: center; margin-top: 4px;">
+                                    <el-button text size="small" @click="activeTab = 'autotrade'">还有 {{ autoTrade.scanResults.length - 8 }} 个币种 →</el-button>
+                                </div>
+                            </div>
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">📝 引擎日志</h3>
+                            <div class="log-container" style="max-height: 300px; overflow-y: auto;">
+                                <div v-for="(log, index) in autoTrade.tradeLog.slice().reverse()" :key="index" class="log-entry-full">
+                                    <span class="log-time">{{ log.time }}</span>
+                                    <span class="log-level" :class="log.level">{{ log.level.toUpperCase() }}</span>
+                                    <span class="log-message"><span class="log-dot" :class="'dot-' + log.level">●</span>{{ log.message }}</span>
+                                </div>
+                                <div v-if="autoTrade.tradeLog.length === 0" class="empty-logs">暂无日志</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+            
+            <!-- 自动交易页面 -->
+            <main v-if="activeTab === 'autotrade'" class="main-content">
+                <div class="full-panel">
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">🤖 自动交易引擎</span>
+                            <div>
+                                <el-tag :type="autoTrade.mode === 'demo' ? 'warning' : 'danger'" size="small" style="margin-right: 8px;">
+                                    {{ autoTrade.mode === 'demo' ? '🟡 模拟盘' : '🔴 实盘' }}
+                                </el-tag>
+                                <el-tag :type="autoTrade.running ? 'success' : 'info'" size="large">
+                                    {{ autoTrade.running ? '运行中' : '已停止' }}
+                                </el-tag>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <el-row :gutter="20">
+                                <!-- 左侧：策略配置 -->
+                                <el-col :span="12">
+                                    <h3 style="margin-bottom: 15px; color: var(--text-primary);">引擎配置</h3>
+                                    <el-form :model="autoTrade" label-width="100px">
+                                        <el-form-item label="分析策略">
+                                            <div style="color: var(--text-secondary); font-size: 13px; line-height: 1.8;">
+                                                <el-tag size="small" style="margin: 2px;">MA均线交叉</el-tag>
+                                                <el-tag size="small" style="margin: 2px;">MACD</el-tag>
+                                                <el-tag size="small" style="margin: 2px;">RSI超买超卖</el-tag>
+                                                <el-tag size="small" style="margin: 2px;">布林带</el-tag>
+                                                <el-tag size="small" style="margin: 2px;">成交量分析</el-tag>
+                                                <el-tag size="small" style="margin: 2px;">支撑阻力位</el-tag>
+                                                <el-tag size="small" style="margin: 2px;">多周期趋势</el-tag>
+                                                <div style="margin-top: 5px; font-size: 12px; color: var(--text-secondary);">
+                                                    7大指标综合评分，自动决策
+                                                </div>
+                                            </div>
+                                        </el-form-item>
+                                        <el-form-item label="运行模式">
+                                            <el-radio-group v-model="autoTrade.mode" @change="onModeChange">
+                                                <el-radio value="demo">🟡 模拟盘</el-radio>
+                                                <el-radio value="live">🔴 实盘</el-radio>
+                                            </el-radio-group>
+                                            <div style="margin-top: 5px; font-size: 12px; color: var(--text-secondary);">
+                                                {{ autoTrade.mode === 'demo' ? '🟡 OKX模拟盘：模拟资金，真实API，不使用真实资金' : '⚠️ 实盘：使用OKX真实资金，请谨慎操作' }}
+                                            </div>
+                                        </el-form-item>
+                                        <el-form-item label="交易模式">
+                                            <el-radio-group v-model="autoTrade.tradeType" :disabled="autoTrade.running" @change="onAutoTradeTypeChange">
+                                                <el-radio-button label="spot">📦 现货</el-radio-button>
+                                                <el-radio-button label="contract">📈 合约</el-radio-button>
+                                            </el-radio-group>
+                                            <div style="margin-top: 5px; font-size: 12px; color: var(--text-secondary);">
+                                                {{ autoTrade.tradeType === 'contract' ? '合约模式：使用杠杆放大收益，风险同步放大' : '现货模式：使用OKX真实资金自动交易' }}
+                                            </div>
+                                        </el-form-item>
+                                        <!-- 合约参数（仅合约模式显示） -->
+                                        <template v-if="autoTrade.tradeType === 'contract'">
+                                            <el-form-item label="杠杆倍数">
+                                                <el-select v-model="autoTrade.leverage" :disabled="autoTrade.running" style="width: 100%;">
+                                                    <el-option v-for="opt in autoTrade.leverageOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+                                                </el-select>
+                                                <div v-if="autoTrade.leverage === 'auto'" style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                                                    引擎根据信号强度、市场趋势、资金费率自动调整杠杆 (5x~25x)
+                                                </div>
+                                            </el-form-item>
+                                            <el-form-item label="保证金模式">
+                                                <el-radio-group v-model="autoTrade.marginMode" :disabled="autoTrade.running">
+                                                    <el-radio value="cross">全仓</el-radio>
+                                                    <el-radio value="isolated">逐仓</el-radio>
+                                                </el-radio-group>
+                                                <div style="font-size: 11px; color: var(--text-secondary); margin-top: 2px;">
+                                                    全仓：共享保证金，不易单仓强平 | 逐仓：隔离风险
+                                                </div>
+                                            </el-form-item>
+                                        </template>
+                                        <el-form-item label="交易对">
+                                            <div style="display: flex; gap: 8px; margin-bottom: 6px; flex-wrap: wrap;">
+                                                <el-button size="small" type="primary" @click="selectAllSymbols" :disabled="autoTrade.symbols.length === symbols.length">全选</el-button>
+                                                <el-button size="small" @click="clearAllSymbols" :disabled="autoTrade.symbols.length === 0">清空</el-button>
+                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" title="PF>=1.4 全市场129币 | MR最优参数: dev2.5 RSI20-55 SL12xATR TP5xATR 持仓60min regime挡逆势 | 全量418币扫描筛出 | 构成: 75纯加密+美股代币为主 | 双期稳健66币 | 整体PF 1.163">⭐ PF≥1.4精选(129)</el-check-tag>
+
+
+                                                <span style="font-size: 12px; color: var(--text-secondary); line-height: 28px; margin-left: 4px;">已选 {{ autoTrade.symbols.length }} 个 / 共 {{ symbols.length }} 个</span>
+                                            </div>
+                                            <!-- 搜索框 -->
+                                            <el-input
+                                                v-model="contractSymbolSearch"
+                                                placeholder="🔍 搜索合约币种（如 BTC、DOGE、PEPE...）"
+                                                clearable
+                                                size="default"
+                                                style="width: 100%; margin-bottom: 8px;"
+                                                prefix-icon="Search"
+                                            >
+                                                <template #append>
+                                                    <span style="font-size: 12px; color: var(--text-secondary);">{{ filteredContractSymbols.length }} 个结果</span>
+                                                </template>
+                                            </el-input>
+                                            <!-- 快捷标签：搜索结果快速勾选 -->
+                                            <div v-if="contractSymbolSearch && filteredContractSymbols.length > 0" style="max-height: 200px; overflow-y: auto; border: 1px solid var(--border-color); border-radius: 6px; padding: 8px; margin-bottom: 8px; background: var(--bg-secondary);">
+                                                <el-check-tag
+                                                    v-for="s in filteredContractSymbols.slice(0, 50)"
+                                                    :key="s"
+                                                    :checked="autoTrade.symbols.includes(s)"
+                                                    @change="toggleSymbol(s)"
+                                                    style="margin: 2px 4px; cursor: pointer;"
+                                                >
+                                                    {{ s.replace('-USDT-SWAP', '').replace('-USDT', '') }}
+                                                </el-check-tag>
+                                                <div v-if="filteredContractSymbols.length > 50" style="font-size: 11px; color: var(--text-secondary); padding: 4px;">
+                                                    显示前50个，请缩小搜索范围
+                                                </div>
+                                            </div>
+                                            <!-- 已选币种展示 -->
+                                            <div v-if="autoTrade.symbols.length > 0" style="margin-bottom: 8px;">
+                                                <el-tag
+                                                    v-for="s in autoTrade.symbols.slice(0, 20)"
+                                                    :key="s"
+                                                    closable
+                                                    size="small"
+                                                    @close="removeSymbol(s)"
+                                                    style="margin: 2px;"
+                                                >
+                                                    {{ s.replace('-USDT-SWAP', '').replace('-USDT', '') }}
+                                                </el-tag>
+                                                <el-tag v-if="autoTrade.symbols.length > 20" size="small" type="info">+{{ autoTrade.symbols.length - 20 }}个</el-tag>
+                                            </div>
+                                            <!-- 下拉选择器（备用） -->
+                                            <el-select 
+                                                v-model="autoTrade.symbols" 
+                                                multiple 
+                                                filterable
+                                                allow-create
+                                                default-first-option
+                                                placeholder="点击展开选择更多..."
+                                                style="width: 100%;" 
+                                                @change="onAutoTradeSymbolsChange"
+                                                collapse-tags
+                                                collapse-tags-tooltip
+                                                :max-collapse-tags="5"
+                                            >
+                                                <el-option v-for="s in symbols" :key="s" :label="s" :value="s" />
+                                            </el-select>
+                                        </el-form-item>
+                                        <el-form-item label="账户资金">
+                                            <el-tag type="success" size="large">${{ (portfolio.trading_equity||0).toFixed(3) }}</el-tag>
+                                            <div style="margin-top: 5px; font-size: 12px; color: var(--text-secondary);">
+                                                自动同步OKX交易账户USDT余额
+                                            </div>
+                                        </el-form-item>
+                                        <el-form-item label="扫描模式">
+                                            <el-switch v-model="autoTrade.realtime" 
+                                                active-text="⚡ 实时WebSocket" 
+                                                inactive-text="🔄 定时轮询"
+                                                active-color="#67c23a"
+                                                :disabled="false" />
+                                            <div style="font-size: 11px; color: var(--text-secondary); margin-top: 4px;">
+                                                {{ autoTrade.realtime ? '价格实时推送，毫秒级响应' : '每' + autoTrade.scanInterval + '秒扫描一次' }}
+                                                <span v-if="autoTrade.running" style="color: #e6a23c; margin-left: 8px;">（下次启动生效）</span>
+                                            </div>
+                                        </el-form-item>
+                                        
+                                        
+                                        <el-form-item>
+                                            <el-button 
+                                                :type="autoTrade.running ? 'danger' : 'success'" 
+                                                style="width: 100%; height: 50px; font-size: 18px;"
+                                                @click="toggleAutoTrade"
+                                            >
+                                                {{ autoTrade.running ? '停止交易' : '🚀 启动交易' }}
+                                            </el-button>
+                                        </el-form-item>
+                                        <el-form-item>
+                                            <el-button 
+                                                type="warning" 
+                                                plain
+                                                style="width: 100%;"
+                                                :loading="autoTrade.restarting"
+                                                @click="restartServer"
+                                            >
+                                                🔄 重启服务
+                                            </el-button>
+                                            <div style="font-size: 11px; color: var(--text-secondary); margin-top: 4px;">
+                                                代码更新后点击此按钮使修改生效
+                                            </div>
+                                        </el-form-item>
+                                    </el-form>
+                                </el-col>
+                                
+                                <!-- 右侧：交易统计 -->
+                                <el-col :span="12">
+                                    <h3 style="margin-bottom: 15px; color: var(--text-primary);">交易统计</h3>
+                                    <el-row :gutter="15" style="margin-bottom: 20px;">
+                                        <el-col :span="8">
+                                            <div class="portfolio-card">
+                                                <div class="portfolio-card-title">总盈亏</div>
+                                                <div class="portfolio-card-value" :class="autoTrade.pnl >= 0 ? 'up' : 'down'">
+                                                    {{ autoTrade.pnl >= 0 ? '+' : '' }}${{ autoTrade.pnl.toFixed(2) }}
+                                                </div>
+                                            </div>
+                                        </el-col>
+                                        <el-col :span="8">
+                                            <div class="portfolio-card">
+                                                <div class="portfolio-card-title">交易次数</div>
+                                                <div class="portfolio-card-value">{{ autoTrade.trades }}</div>
+                                            </div>
+                                        </el-col>
+                                        <el-col :span="8">
+                                            <div class="portfolio-card">
+                                                <div class="portfolio-card-title">胜率</div>
+                                                <div class="portfolio-card-value">{{ autoTrade.winRate.toFixed(1) }}%</div>
+                                            </div>
+                                        </el-col>
+                                    </el-row>
+                                    
+                                    <h3 style="margin-bottom: 15px; color: var(--text-primary);">最近交易</h3>
+                                    <el-table :data="autoTrade.recentTrades" style="width: 100%;" max-height="400">
+                                        <el-table-column prop="time" label="时间" width="150" />
+                                        <el-table-column label="币种" width="120">
+                                        <template #default="{ row }">
+                                            <div style="font-weight: bold;">{{ row.symbol.replace('-USDT', '').replace('-SWAP', '') }}</div>
+                                            <div style="font-size: 10px; color: var(--text-secondary);">{{ row.symbol }}</div>
+                                        </template>
+                                    </el-table-column>
+                                        <el-table-column prop="side" label="方向" width="70">
+                                            <template #default="{ row }">
+                                                <el-tag :type="row.side === 'buy' ? 'success' : 'danger'" size="small">
+                                                    {{ row.side === 'buy' ? '买入' : '卖出' }}
+                                                </el-tag>
+                                            </template>
+                                        </el-table-column>
+                                        <el-table-column label="类型" width="70">
+                                            <template #default="{ row }">
+                                                <el-tag :type="row.type === 'contract' ? 'warning' : 'info'" size="small">
+                                                    {{ row.type === 'contract' ? '合约' : '现货' }}
+                                                </el-tag>
+                                            </template>
+                                        </el-table-column>
+                                        <el-table-column prop="price" label="价格" width="100" />
+                                        <el-table-column prop="pnl" label="盈亏" width="100">
+                                            <template #default="{ row }">
+                                                <span :class="row.pnl >= 0 ? 'up' : 'down'">
+                                                    {{ row.pnl >= 0 ? '+' : '' }}${{ row.pnl.toFixed(2) }}
+                                                </span>
+                                            </template>
+                                        </el-table-column>
+                                    </el-table>
+
+                                    <!-- 合约持仓（仅合约模式显示） -->
+                                    <template v-if="autoTrade.tradeType === 'contract'">
+                                        <h3 style="margin: 20px 0 10px; color: var(--text-primary);">
+                                            📈 合约持仓
+                                            <el-tag size="small" :type="autoTrade.leverage === 'auto' ? 'success' : 'warning'" style="margin-left: 8px;">{{ autoTrade.leverage === 'auto' ? '动态杠杆' : autoTrade.leverage + 'x' }} {{ autoTrade.marginMode === 'cross' ? '全仓' : '逐仓' }}</el-tag>
+                                        </h3>
+                                        <el-row :gutter="15" style="margin-bottom: 15px;">
+                                            <el-col :span="8">
+                                                <div class="portfolio-card">
+                                                    <div class="portfolio-card-title">合约盈亏</div>
+                                                    <div class="portfolio-card-value" :class="autoTrade.contractPnl >= 0 ? 'up' : 'down'">
+                                                        {{ autoTrade.contractPnl >= 0 ? '+' : '' }}${{ autoTrade.contractPnl.toFixed(2) }}
+                                                    </div>
+                                                </div>
+                                            </el-col>
+                                            <el-col :span="8">
+                                                <div class="portfolio-card">
+                                                    <div class="portfolio-card-title">合约交易</div>
+                                                    <div class="portfolio-card-value">{{ autoTrade.contractTrades }}</div>
+                                                </div>
+                                            </el-col>
+                                            <el-col :span="8">
+                                                <div class="portfolio-card">
+                                                    <div class="portfolio-card-title">合约胜率</div>
+                                                    <div class="portfolio-card-value">{{ autoTrade.contractWinRate.toFixed(1) }}%</div>
+                                                </div>
+                                            </el-col>
+                                        </el-row>
+                                        <el-table :data="Object.entries(autoTrade.contractPositions).map(([sym, pos]) => ({...pos, displaySymbol: sym}))" style="width: 100%;" max-height="300">
+                                            <el-table-column label="币种" width="120">
+                                                <template #default="{ row }">
+                                                    <div style="font-weight: bold;">{{ row.displaySymbol }}</div>
+                                                </template>
+                                            </el-table-column>
+                                            <el-table-column label="方向" width="70">
+                                                <template #default="{ row }">
+                                                    <el-tag :type="row.side === 'long' ? 'success' : 'danger'" size="small">
+                                                        {{ row.side === 'long' ? '做多' : '做空' }}
+                                                    </el-tag>
+                                                </template>
+                                            </el-table-column>
+                                            <el-table-column label="张数" width="70" prop="size" />
+                                            <el-table-column label="杠杆" width="70">
+                                                <template #default="{ row }">{{ row.leverage }}x</template>
+                                            </el-table-column>
+                                            <el-table-column label="开仓价" width="100">
+                                                <template #default="{ row }">${{ row.entry_price ? row.entry_price.toFixed(4) : '--' }}</template>
+                                            </el-table-column>
+                                            <el-table-column label="当前价" width="100">
+                                                <template #default="{ row }">${{ row.current_price ? row.current_price.toFixed(4) : '--' }}</template>
+                                            </el-table-column>
+                                            <el-table-column label="盈亏" width="120">
+                                                <template #default="{ row }">
+                                                    <div>
+                                                        <span :class="(row.pnl_pct || 0) >= 0 ? 'up' : 'down'">
+                                                            {{ (row.pnl_pct || 0) >= 0 ? '+' : '' }}{{ (row.pnl_pct || 0).toFixed(1) }}%
+                                                        </span>
+                                                    </div>
+                                                    <div v-if="row.upl !== undefined" style="font-size: 11px;">
+                                                        <span :class="(row.upl || 0) >= 0 ? 'up' : 'down'">
+                                                            {{ (row.upl || 0) >= 0 ? '+' : '' }}${{ (row.upl || 0).toFixed(3) }}
+                                                        </span>
+                                                    </div>
+                                                </template>
+                                            </el-table-column>
+                                            <el-table-column label="保证金" width="90">
+                                                <template #default="{ row }">${{ (row.margin || 0).toFixed(2) }}</template>
+                                            </el-table-column>
+                                            <el-table-column label="操作" width="80">
+                                                <template #default="{ row }">
+                                                    <el-button type="danger" size="small" @click="closeContractPosition(row.displaySymbol)" :loading="row.closing">
+                                                        平仓
+                                                    </el-button>
+                                                </template>
+                                            </el-table-column>
+                                        </el-table>
+                                    </template>
+                                </el-col>
+                            </el-row>
+                            
+                            <!-- 24小时监控面板 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">📊 24小时实时监控</h3>
+                            <el-row :gutter="15">
+                                <el-col :span="6" v-for="symbol in autoTrade.symbols" :key="symbol">
+                                    <div class="portfolio-card" style="cursor: pointer;" @click="selectedSymbol = symbol; loadData(); activeTab = 'dashboard'">
+                                        <div class="portfolio-card-title">{{ symbol }}</div>
+                                        <div class="portfolio-card-value" :class="getPriceChange(symbol) >= 0 ? 'up' : 'down'">
+                                            ${{ getCurrentPrice(symbol).toFixed(2) }}
+                                        </div>
+                                        <div style="font-size: 12px; color: var(--text-secondary);">
+                                            {{ getPriceChange(symbol) >= 0 ? '+' : '' }}{{ getPriceChange(symbol).toFixed(2) }}%
+                                        </div>
+                                    </div>
+                                </el-col>
+                            </el-row>
+                            
+                            <!-- 当前持仓监控 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">📌 当前持仓监控</h3>
+                            <el-table :data="Object.entries(autoTrade.tradeType === 'contract' ? autoTrade.contractPositions : autoTrade.positions).map(([sym, pos]) => ({...pos, symbol: sym}))" style="width: 100%;">
+                                <el-table-column label="币种" width="140">
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold;">{{ row.symbol.replace('-USDT', '').replace('-SWAP', '') }}</div>
+                                        <div style="font-size: 10px; color: var(--text-secondary);">{{ row.symbol }}</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="quantity" label="数量" width="120">
+                                    <template #default="{ row }">{{ (row.quantity || row.size || 0).toFixed(4) }}</template>
+                                </el-table-column>
+                                <el-table-column prop="entry_price" label="入场价" width="110">
+                                    <template #default="{ row }">${{ row.entry_price ? row.entry_price.toFixed(row.entry_price > 1 ? 2 : 6) : '--' }}</template>
+                                </el-table-column>
+                                <el-table-column label="当前价" width="110">
+                                    <template #default="{ row }">${{ row.current_price ? row.current_price.toFixed(row.current_price > 1 ? 2 : 6) : '--' }}</template>
+                                </el-table-column>
+                                <el-table-column label="止损" width="110">
+                                    <template #default="{ row }">${{ row.stop_loss ? row.stop_loss.toFixed(row.stop_loss > 1 ? 2 : 6) : '--' }}</template>
+                                </el-table-column>
+                                <el-table-column label="止盈" width="110">
+                                    <template #default="{ row }">${{ row.take_profit ? row.take_profit.toFixed(row.take_profit > 1 ? 2 : 6) : '--' }}</template>
+                                </el-table-column>
+                                <el-table-column label="收益率" width="100">
+                                    <template #default="{ row }">
+                                        <span v-if="!row.cost_known" style="color: var(--text-secondary); font-size: 11px;">成本未知</span>
+                                        <span v-else :class="row.pnl_pct >= 0 ? 'up' : 'down'" style="font-weight: bold;">
+                                            {{ row.pnl_pct >= 0 ? '+' : '' }}{{ row.pnl_pct.toFixed(2) }}%
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="状态" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.pnl_pct >= 0 ? 'success' : 'danger'" size="small">
+                                            {{ row.pnl_pct >= 0 ? '盈利' : '亏损' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="来源" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag v-if="row.side" :type="row.side === 'long' ? 'success' : 'danger'" size="small">
+                                            {{ row.side === 'long' ? '做多' : '做空' }}
+                                        </el-tag>
+                                        <el-tag v-else :type="row.source === 'engine' ? 'primary' : 'info'" size="small">
+                                            {{ row.source === 'engine' ? '自动' : '手动' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+
+                            <!-- 市场扫描结果 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">
+                                🔍 市场扫描结果
+                                <el-tag size="small" style="margin-left: 10px;" :type="autoTrade.realtime ? 'success' : 'info'">
+                                    {{ autoTrade.realtime ? '⚡ 实时' : '🔄 轮询' }}
+                                </el-tag>
+                                <el-tag size="small" style="margin-left: 5px;">
+                                    监控 {{ autoTrade.monitoredSymbols }} 个币种
+                                </el-tag>
+                                <el-tag size="small" type="info" style="margin-left: 5px;">
+                                    {{ autoTrade.lastScanTime }}
+                                </el-tag>
+                                <el-tag size="small" style="margin-left: 5px;"
+                                    :type="autoTrade.regime?.dominant === 'trending' ? 'success' : autoTrade.regime?.dominant === 'ranging' ? 'warning' : autoTrade.regime?.dominant === 'volatile' ? 'danger' : 'info'">
+                                    {{ autoTrade.regime?.dominant === 'trending' ? '📈 趋势市' : autoTrade.regime?.dominant === 'ranging' ? '↔️ 震荡市' : autoTrade.regime?.dominant === 'volatile' ? '🔥 高波动' : '❓ 未知' }}
+                                    <span v-if="autoTrade.regime?.total" style="margin-left: 3px; font-size: 10px;">
+                                        ({{ autoTrade.regime.detail.trending }}趋/{{ autoTrade.regime.detail.ranging }}震/{{ autoTrade.regime.detail.volatile }}波)
+                                    </span>
+                                </el-tag>
+                            </h3>
+                            <el-table :data="autoTrade.scanResults" style="width: 100%;" max-height="500" :row-class-name="scanRowClass" stripe>
+                                <el-table-column label="币种" width="120" fixed>
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold; font-size: 14px;">{{ row.symbol.replace('-USDT', '') }}</div>
+                                        <div style="font-size: 10px; color: var(--text-secondary);">{{ row.symbol }}</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="价格" width="110">
+                                    <template #default="{ row }">
+                                        <div style="font-weight: bold;">${{ getCurrentPrice(row.symbol).toFixed(getCurrentPrice(row.symbol) > 100 ? 2 : 4) }}</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="24h涨跌" width="100">
+                                    <template #default="{ row }">
+                                        <span :class="row.change24h >= 0 ? 'up' : 'down'" style="font-weight: bold;">
+                                            {{ row.change24h >= 0 ? '+' : '' }}{{ row.change24h.toFixed(2) }}%
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="信号" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.signal === 'buy' ? 'success' : row.signal === 'sell' ? 'danger' : 'info'" size="small" effect="dark" style="font-weight: bold;">
+                                            {{ row.signal === 'buy' ? '🟢买' : row.signal === 'sell' ? '🔴卖' : '⚪观' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="状态" width="70">
+                                    <template #default="{ row }">
+                                        <el-tag size="small" :type="row.regime === 'trending' ? 'success' : row.regime === 'ranging' ? 'warning' : row.regime === 'volatile' ? 'danger' : 'info'" effect="plain">
+                                            {{ row.regime === 'trending' ? '趋势' : row.regime === 'ranging' ? '震荡' : row.regime === 'volatile' ? '波动' : '-' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="信号分" width="80">
+                                    <template #default="{ row }">
+                                        <span :class="(row.signalScore || 0) >= 0 ? 'up' : 'down'" style="font-weight: bold; font-size: 15px;">{{ (row.signalScore || 0).toFixed(0) }}</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="置信度" width="80">
+                                    <template #default="{ row }">
+                                        <el-progress :percentage="Math.round((row.confidence || 0) * 100)" :stroke-width="8" :show-text="false" 
+                                            :color="(row.confidence || 0) > 0.5 ? '#67c23a' : (row.confidence || 0) > 0.3 ? '#e6a23c' : '#909399'" />
+                                        <div style="font-size: 10px;">{{ Math.round((row.confidence || 0) * 100) }}%</div>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="趋势" width="70">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.trend === 'up' ? 'success' : row.trend === 'down' ? 'danger' : 'info'" size="small">
+                                            {{ row.trend === 'up' ? '📈涨' : row.trend === 'down' ? '📉跌' : '➡️平' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="持仓" width="100">
+                                    <template #default="{ row }">
+                                        <div v-if="row.posValue && row.posValue > 0">
+                                            <div style="font-weight: bold; color: var(--el-color-primary);">${{ row.posValue.toFixed(4) }}</div>
+                                            <div style="font-size: 10px;">
+                                                <span :class="(row.posPnlPct || 0) >= 0 ? 'up' : 'down'">
+                                                    {{ (row.posPnlPct || 0) >= 0 ? '+' : '' }}{{ (row.posPnlPct || 0).toFixed(1) }}%
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <span v-else style="color: var(--text-secondary); font-size: 11px;">-</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="分析原因" min-width="200">
+                                    <template #default="{ row }">
+                                        <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.4;">
+                                            <span v-for="(reason, idx) in (row.reasons || [])" :key="idx">
+                                                <el-tag size="small" :type="(row.signalScore || 0) >= 0 ? 'success' : 'danger'" style="margin: 1px;" effect="plain">{{ reason }}</el-tag>
+                                            </span>
+                                        </div>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+
+                            <!-- 引擎日志 -->
+                            <h3 style="margin: 20px 0 10px; color: var(--text-primary);">📝 引擎日志</h3>
+                            <div class="log-container" style="max-height: 300px; overflow-y: auto;">
+                                <div v-for="(log, index) in autoTrade.tradeLog.slice().reverse()" :key="index" class="log-entry-full">
+                                    <span class="log-time">{{ log.time }}</span>
+                                    <span class="log-level" :class="log.level">{{ log.level.toUpperCase() }}</span>
+                                    <span class="log-message"><span class="log-dot" :class="'dot-' + log.level">●</span>{{ log.message }}</span>
+                                </div>
+                                <div v-if="autoTrade.tradeLog.length === 0" class="empty-logs">暂无日志</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+
+            <!-- 交易记录页面 -->
+            <main v-if="activeTab === 'tradehistory'" class="main-content">
+                <div class="full-panel">
+                    <!-- 交易分析面板 -->
+                    <div class="card" v-if="tradeAnalysis && tradeAnalysis.total > 0" style="margin-bottom: 16px;">
+                        <div class="card-header">
+                            <span class="card-title">📈 交易分析</span>
+                            <el-button type="primary" size="small" @click="loadTradeAnalysis()">刷新分析</el-button>
+                        </div>
+                        <div class="card-body">
+                            <!-- 核心指标 -->
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px;">
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">总交易</div>
+                                    <div style="font-size: 22px; font-weight: bold;">{{ tradeAnalysis.total }}</div>
+                                </div>
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">胜率</div>
+                                    <div style="font-size: 22px; font-weight: bold;" :style="{color: tradeAnalysis.win_rate >= 50 ? '#22c55e' : '#ef4444'}">{{ tradeAnalysis.win_rate.toFixed(1) }}%</div>
+                                </div>
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">盈亏比</div>
+                                    <div style="font-size: 22px; font-weight: bold;" :style="{color: tradeAnalysis.profit_factor >= 1 ? '#22c55e' : '#ef4444'}">{{ tradeAnalysis.profit_factor ? tradeAnalysis.profit_factor.toFixed(2) : 'N/A' }}</div>
+                                </div>
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">累计盈亏</div>
+                                    <div style="font-size: 22px; font-weight: bold;" :style="{color: tradeAnalysis.total_pnl >= 0 ? '#22c55e' : '#ef4444'}">{{ tradeAnalysis.total_pnl >= 0 ? '+' : '' }}${{ tradeAnalysis.total_pnl.toFixed(4) }}</div>
+                                </div>
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">最大单笔</div>
+                                    <div style="font-size: 22px; font-weight: bold; color: #22c55e;">+${{ tradeAnalysis.max_pnl ? tradeAnalysis.max_pnl.toFixed(4) : '0' }}</div>
+                                </div>
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">最大亏损</div>
+                                    <div style="font-size: 22px; font-weight: bold; color: #ef4444;">${{ tradeAnalysis.min_pnl ? tradeAnalysis.min_pnl.toFixed(4) : '0' }}</div>
+                                </div>
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">最大连亏</div>
+                                    <div style="font-size: 22px; font-weight: bold; color: #f59e0b;">{{ tradeAnalysis.max_losing_streak || 0 }}笔</div>
+                                </div>
+                                <div style="padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">平均盈亏</div>
+                                    <div style="font-size: 22px; font-weight: bold;" :style="{color: tradeAnalysis.avg_pnl >= 0 ? '#22c55e' : '#ef4444'}">{{ tradeAnalysis.avg_pnl >= 0 ? '+' : '' }}${{ tradeAnalysis.avg_pnl ? tradeAnalysis.avg_pnl.toFixed(4) : '0' }}</div>
+                                </div>
+                            </div>
+                            <!-- 按方向统计 -->
+                            <div v-if="tradeAnalysis.by_side" style="display: flex; gap: 12px; margin-bottom: 16px;">
+                                <div v-for="(info, side) in tradeAnalysis.by_side" :key="side" style="flex: 1; padding: 12px; background: var(--bg-secondary); border-radius: 8px;">
+                                    <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 4px;">{{ side === 'buy' ? '🟢 做多' : '🔴 做空' }}</div>
+                                    <div style="font-size: 14px;">{{ info.count }}笔 · ${{ info.total_pnl.toFixed(4) }} · 均${{ info.avg_pnl.toFixed(4) }}</div>
+                                </div>
+                            </div>
+                            <!-- 按平仓原因统计 -->
+                            <div v-if="tradeAnalysis.by_reason && tradeAnalysis.by_reason.length > 0" style="margin-bottom: 16px;">
+                                <div style="font-size: 13px; color: var(--text-secondary); margin-bottom: 8px;">📋 平仓原因分布</div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                    <div v-for="r in tradeAnalysis.by_reason" :key="r.reason" style="padding: 8px 12px; background: var(--bg-secondary); border-radius: 6px; font-size: 12px;">
+                                        <span style="color: var(--text-secondary);">{{ r.reason.substring(0, 20) }}</span>
+                                        <span style="margin-left: 4px; font-weight: bold;">{{ r.count }}笔</span>
+                                        <span style="margin-left: 4px;" :style="{color: r.total_pnl >= 0 ? '#22c55e' : '#ef4444'}">${{ r.total_pnl.toFixed(4) }}</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- 按币种统计 TOP10 -->
+                            <div v-if="tradeAnalysis.by_symbol && tradeAnalysis.by_symbol.length > 0" style="margin-bottom: 16px;">
+                                <div style="font-size: 13px; color: var(--text-secondary); margin-bottom: 8px;">🪙 币种盈亏 TOP10</div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                                    <div v-for="s in tradeAnalysis.by_symbol" :key="s.symbol" style="padding: 8px 12px; background: var(--bg-secondary); border-radius: 6px; font-size: 12px;">
+                                        <span style="font-weight: bold;">{{ s.symbol.replace('-USDT-SWAP','') }}</span>
+                                        <span style="margin-left: 4px;">{{ s.count }}笔</span>
+                                        <span style="margin-left: 4px;" :style="{color: s.total_pnl >= 0 ? '#22c55e' : '#ef4444'}">${{ s.total_pnl.toFixed(4) }}</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- 收益曲线 -->
+                            <div v-if="tradeAnalysis.equity_curve && tradeAnalysis.equity_curve.length > 0">
+                                <div style="font-size: 13px; color: var(--text-secondary); margin-bottom: 8px;">📈 累计收益曲线</div>
+                                <div ref="equityChartRef" style="width: 100%; height: 200px;"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">📊 交易记录</span>
+                            <div>
+                                <el-button type="primary" size="small" @click="loadTradeHistory()">刷新</el-button>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <!-- 统计卡片 -->
+                            <div v-if="tradeStats.total_trades > 0" style="display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap;">
+                                <div class="stat-card" style="flex: 1; min-width: 120px; padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">总交易数</div>
+                                    <div style="font-size: 20px; font-weight: bold; color: var(--text-primary);">{{ tradeStats.total_trades }}</div>
+                                </div>
+                                <div class="stat-card" style="flex: 1; min-width: 120px; padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">胜率</div>
+                                    <div style="font-size: 20px; font-weight: bold; color: var(--accent-green);">{{ tradeStats.win_rate }}%</div>
+                                </div>
+                                <div class="stat-card" style="flex: 1; min-width: 120px; padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">累计盈亏</div>
+                                    <div style="font-size: 20px; font-weight: bold;" :class="tradeStats.total_pnl >= 0 ? 'up' : 'down'">
+                                        {{ tradeStats.total_pnl >= 0 ? '+' : '' }}${{ tradeStats.total_pnl.toFixed(2) }}
+                                    </div>
+                                </div>
+                                <div class="stat-card" style="flex: 1; min-width: 120px; padding: 12px; background: var(--bg-secondary); border-radius: 8px; text-align: center;">
+                                    <div style="font-size: 11px; color: var(--text-secondary);">平均盈亏</div>
+                                    <div style="font-size: 20px; font-weight: bold;" :class="tradeStats.avg_pnl >= 0 ? 'up' : 'down'">
+                                        {{ tradeStats.avg_pnl >= 0 ? '+' : '' }}${{ tradeStats.avg_pnl.toFixed(2) }}
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- 交易记录表格 -->
+                            <el-table :data="tradeHistoryRecords" style="width: 100%;" max-height="600" stripe empty-text="暂无交易记录">
+                                <el-table-column prop="time" label="时间" width="180">
+                                    <template #default="{ row }">
+                                        <span style="font-size: 12px;">{{ row.time }}</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="币种" width="130">
+                                    <template #default="{ row }">
+                                        <span style="font-weight: bold;">{{ row.symbol }}</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="方向" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag :type="row.side === 'buy' || row.side === 'short' ? 'success' : 'danger'" size="small" effect="dark">
+                                            {{ row.side === 'buy' ? '🟢买' : row.side === 'sell' ? '🔴卖' : '🟡空' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="类型" width="80">
+                                    <template #default="{ row }">
+                                        <el-tag size="small" :type="row.type === 'contract' ? 'warning' : 'info'" effect="plain">
+                                            {{ row.type === 'contract' ? '合约' : '现货' }}
+                                        </el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="quantity" label="数量" width="100">
+                                    <template #default="{ row }">
+                                        <span>{{ typeof row.quantity === 'number' ? row.quantity.toFixed(4) : row.quantity }}</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="价格" width="120">
+                                    <template #default="{ row }">
+                                        <span style="font-weight: bold;">${{ typeof row.price === 'number' ? row.price.toFixed(4) : row.price }}</span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="盈亏" width="120">
+                                    <template #default="{ row }">
+                                        <span style="font-weight: bold;" :class="row.pnl >= 0 ? 'up' : 'down'">
+                                            {{ row.pnl >= 0 ? '+' : '' }}${{ (row.pnl || 0).toFixed(2) }}
+                                        </span>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column label="原因" min-width="150">
+                                    <template #default="{ row }">
+                                        <span style="font-size: 11px; color: var(--text-secondary);">{{ row.reason }}</span>
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                        </div>
+                    </div>
+                </div>
+            </main>
+
+            <!-- 系统日志页面 -->
+            <main v-if="activeTab === 'logs'" class="main-content">
+                <div class="full-panel">
+                    <div class="card">
+                        <div class="card-header">
+                            <span class="card-title">📝 系统日志</span>
+                            <div>
+                                <el-radio-group v-model="logFilter" size="small">
+                                    <el-radio-button label="all">全部</el-radio-button>
+                                    <el-radio-button label="info">信息</el-radio-button>
+                                    <el-radio-button label="success">成功</el-radio-button>
+                                    <el-radio-button label="warning">警告</el-radio-button>
+                                    <el-radio-button label="error">错误</el-radio-button>
+                                </el-radio-group>
+                                <el-button type="danger" size="small" @click="clearLogs" style="margin-left: 10px;">
+                                    清空日志
+                                </el-button>
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="log-container">
+                                <div 
+                                    v-for="(log, index) in filteredLogs" 
+                                    :key="index"
+                                    class="log-entry-full"
+                                >
+                                    <span class="log-index">{{ index + 1 }}</span>
+                                    <span class="log-time">{{ log.time }}</span>
+                                    <span class="log-level" :class="log.level">{{ log.level.toUpperCase() }}</span>
+                                    <span class="log-message"><span class="log-dot" :class="'dot-' + log.level">●</span>{{ log.message }}</span>
+                                </div>
+                                <div v-if="filteredLogs.length === 0" class="empty-logs">
+                                    暂无日志记录
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+            
+            <!-- 系统监控 -->
+            <main v-if="activeTab === 'monitor'" class="main-content">
+                <div class="section-header">
+                    <span class="section-title">📊 系统监控</span>
+                    <span class="section-subtitle">实时监控系统性能和数据流状态</span>
+                </div>
+                
+                <!-- 监控指标网格 -->
+                <div class="monitor-grid">
+                    <div class="monitor-card">
+                        <div class="monitor-card-title">🔌 WebSocket</div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">OKX WS 连接数</span>
+                            <span class="monitor-stat-value">{{ monitor.ws.connections }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">浏览器WS客户端</span>
+                            <span class="monitor-stat-value">{{ monitor.ws.clients }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">WS缓存币种</span>
+                            <span class="monitor-stat-value">{{ monitor.ws.cached_symbols }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">浏览器连接状态</span>
+                            <span class="monitor-stat-value">
+                                <span class="monitor-status-dot" :class="wsConnected ? 'on' : 'off'"></span>
+                                {{ wsConnected ? '已连接' : '断开' }}
+                            </span>
+                        </div>
+                    </div>
+                    
+                    <div class="monitor-card">
+                        <div class="monitor-card-title">⚡ 交易引擎</div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">引擎状态</span>
+                            <span class="monitor-stat-value">
+                                <span class="monitor-status-dot" :class="autoTrade.running ? 'on' : 'off'"></span>
+                                {{ autoTrade.running ? '运行中' : '已停止' }}
+                            </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">实时信号数</span>
+                            <span class="monitor-stat-value">{{ monitor.engine.signals }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">合约持仓</span>
+                            <span class="monitor-stat-value">{{ monitor.engine.contract_positions }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">OHLC历史</span>
+                            <span class="monitor-stat-value">{{ monitor.engine.ws_history_symbols }}个币种</span>
+                        </div>
+                    </div>
+                    
+                    <div class="monitor-card">
+                        <div class="monitor-card-title">💾 数据缓存</div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">OKX价格缓存</span>
+                            <span class="monitor-stat-value">{{ monitor.cache.okx_cache }}个币种</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">REST轮询间隔</span>
+                            <span class="monitor-stat-value">3秒</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">WS推送延迟</span>
+                            <span class="monitor-stat-value" :class="latencyClass('ws')">
+                                {{ monitor.latency.ws }}ms
+                            </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">REST响应</span>
+                            <span class="monitor-stat-value" :class="latencyClass('rest')">
+                                {{ monitor.latency.rest }}ms
+                            </span>
+                        </div>
+                    </div>
+                    
+                    <div class="monitor-card">
+                        <div class="monitor-card-title">📈 账户状态</div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">账户余额</span>
+                            <span class="monitor-stat-value">${{ (autoTrade.balance||0).toFixed(2) }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">总净值</span>
+                            <span class="monitor-stat-value">${{ (autoTrade.totalEquity||0).toFixed(2) }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">总交易</span>
+                            <span class="monitor-stat-value">{{ autoTrade.trades }}笔</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">胜率</span>
+                            <span class="monitor-stat-value" :class="autoTrade.winRate >= 50 ? 'good' : 'bad'">{{ autoTrade.winRate }}%</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- ML模型监控 -->
+                <div class="monitor-section">
+                    <div class="monitor-section-header">
+                        <span class="section-title">🤖 ML模型监控</span>
+                        <span class="monitor-status-dot" :class="mlStats.ml_enabled ? 'on' : 'off'"></span>
+                    </div>
+                    <div class="monitor-stats-grid">
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">ML状态</span>
+                            <span class="monitor-stat-value" :class="mlStats.ml_enabled ? 'good' : 'bad'">
+                                {{ mlStats.ml_enabled ? '运行中' : '已禁用' }}
+                            </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">模型</span>
+                            <span class="monitor-stat-value">{{ mlStats.model }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">特征数</span>
+                            <span class="monitor-stat-value">{{ mlStats.feature_count }}D / {{ mlStats.num_class }}类</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">做多阈值 / 做空阈值</span>
+                            <span class="monitor-stat-value">{{ (mlStats.threshold_long * 100).toFixed(0) }}% / {{ (mlStats.threshold_short * 100).toFixed(0) }}%</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">累计ML信号</span>
+                            <span class="monitor-stat-value">{{ mlStats.signal_count }}个</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">模型否决</span>
+                            <span class="monitor-stat-value">{{ mlStats.hold_count }}个</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">信号放行率</span>
+                            <span class="monitor-stat-value" :class="mlStats.pass_rate >= 30 ? 'good' : 'warn'">
+                                {{ mlStats.pass_rate.toFixed(1) }}%
+                            </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">最近信号</span>
+                            <span class="monitor-stat-value">
+                                <span v-if="mlStats.last_dir" :class="mlStats.last_dir === 'buy' ? 'good' : 'bad'">
+                                    {{ mlStats.last_dir === 'buy' ? '做多' : '做空' }} {{ (mlStats.last_conf * 100).toFixed(1) }}%
+                                </span>
+                                <span v-else>-</span>
+                            </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">实盘交易</span>
+                            <span class="monitor-stat-value">{{ mlStats.trade_total }}笔 (胜{{ mlStats.trade_wins }} 负{{ mlStats.trade_losses }})</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">实盘胜率</span>
+                            <span class="monitor-stat-value" :class="parseFloat(mlStats.trade_win_rate) >= 55 ? 'good' : 'warn'">
+                                {{ mlStats.trade_win_rate }}%
+                            </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">实盘盈亏</span>
+                            <span class="monitor-stat-value" :class="parseFloat(mlStats.trade_pnl_pct) >= 0 ? 'good' : 'bad'">
+                                {{ mlStats.trade_pnl_pct }}%
+                            </span>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- 延迟曲线 -->
+                <div class="monitor-chart-container">
+                    <div id="latency-chart" style="width:100%;height:100%;"></div>
+                </div>
+            </main>
+        </div>
+    </div>
+    
+    <!-- 引入脚本 -->
+    <script src="app_v49.js"></script>
+</body>
+</html>

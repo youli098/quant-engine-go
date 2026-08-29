@@ -1,0 +1,340 @@
+# -*- coding: utf-8 -*-
+"""
+ML训练流水线 v2 - 预测MR信号成功率
+架构: MR引擎生成信号 -> ML过滤 -> 只保留高成功率信号
+思路: 不预测收益, 而是学习"什么情况下MR会成功"
+"""
+import json
+import os
+import gc
+import numpy as np
+import pandas as pd
+import lightgbm as lgb
+from sklearn.linear_model import LogisticRegression
+import warnings
+warnings.filterwarnings('ignore')
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+CACHE_5M = os.path.join(BASE, '.cache_5m_60d.json')
+CACHE_1H = os.path.join(BASE, '.cache_4h_v.json')
+OUTPUT_MODEL = os.path.join(BASE, 'model_ml_v2.json')
+
+TRAIN_DAYS = 40
+VAL_DAYS = 20
+FUTURE_BARS = 12  # 1小时
+
+# ============ 技术指标 ============
+def ema(s, p):
+    k = 2.0 / (p + 1)
+    r = np.zeros_like(s)
+    r[0] = s[0]
+    for i in range(1, len(s)):
+        r[i] = s[i] * k + r[i-1] * (1 - k)
+    return r
+
+def rsi(c, p=14):
+    n = len(c)
+    r = np.full(n, 50.0)
+    if n < p + 1: return r
+    ag, al = 0.0, 0.0
+    for i in range(1, p + 1):
+        d = c[i] - c[i-1]
+        if d > 0: ag += d
+        else: al -= d
+    ag /= p; al /= p
+    if al == 0: r[p] = 100
+    else: r[p] = 100 - 100 / (1 + ag / al)
+    for i in range(p + 1, n):
+        d = c[i] - c[i-1]
+        g, l = (d, 0.0) if d > 0 else (0.0, -d)
+        ag = (ag * (p-1) + g) / p
+        al = (al * (p-1) + l) / p
+        r[i] = 100 if al == 0 else 100 - 100 / (1 + ag / al)
+    return r
+
+def calc_atr(h, l, c, p=14):
+    n = len(c)
+    tr = np.zeros(n)
+    for i in range(1, n):
+        tr[i] = max(h[i]-l[i], abs(h[i]-c[i-1]), abs(l[i]-c[i-1]))
+    a = np.zeros(n)
+    a[p] = np.mean(tr[1:p+1])
+    k = 2.0 / (p + 1)
+    for i in range(p+1, n):
+        a[i] = (a[i-1] * (p-1) + tr[i]) / p
+    return a / c * 100
+
+def gen_features(bars):
+    """生成特征矩阵"""
+    n = len(bars['ts'])
+    if n < 80: return None
+    c = np.array(bars['c'])
+    o = np.array(bars['o'])
+    h = np.array(bars['h'])
+    l = np.array(bars['l'])
+    
+    e20 = ema(c, 20); e50 = ema(c, 50); e80 = ema(c, 80)
+    rs = rsi(c, 14); ap = calc_atr(h, l, c, 14)
+    e12 = ema(c, 12); e26 = ema(c, 26)
+    dif = e12 - e26; dea = ema(dif, 9)
+    
+    bb_b = pd.Series(c).rolling(20).mean().fillna(c[0]).values
+    bb_s = pd.Series(c).rolling(20).std().fillna(0).values
+    
+    feat = []
+    feat.append(np.where(e20>0, (c-e20)/e20*100, 0))   # 0 dev_ema20
+    feat.append(np.where(e50>0, (c-e50)/e50*100, 0))   # 1 dev_ema50
+    feat.append(np.where(e80>0, (c-e80)/e80*100, 0))   # 2 dev_ema80
+    feat.append(np.where(e50>0, (e20-e50)/e50*100, 0)) # 3 ema20_50
+    feat.append(np.where(e80>0, (e50-e80)/e80*100, 0)) # 4 ema50_80
+    feat.append(rs)                                      # 5 rsi14
+    feat.append(ap)                                      # 6 atr_pct
+    feat.append(dif); feat.append(dea); feat.append(2*(dif-dea))  # 7-9 macd
+    feat.append(np.where(bb_b>0, 4*bb_s/bb_b*100, 0))   # 10 bb_width
+    feat.append(np.where(bb_s>0, (c-(bb_b-2*bb_s))/(4*bb_s)*100-50, 0))  # 11 bb_pos
+    
+    for p in [1,3,6,12,24,48]:
+        ret = np.zeros(n)
+        if p < n:
+            valid = c[:-p] > 0
+            ret[p:] = np.where(valid, (c[p:]-c[:-p])/c[:-p]*100, 0)
+        feat.append(ret)
+    
+    feat.append(np.where(c>0, (h-l)/c*100, 0))          # 18 bar_range
+    feat.append(np.where((h-l)>0, (c-o)/(h-l)*100, 0))  # 19 body_ratio
+    
+    for p in [5, 10, 20]:
+        mom = np.zeros(n)
+        if p < n:
+            valid = c[:-p] > 0
+            mom[p:] = np.where(valid, (c[p:]-c[:-p])/c[:-p]*100, 0)
+        feat.append(mom)
+    
+    for p in [10, 20, 40]:
+        vol = np.zeros(n)
+        for i in range(p, n):
+            if c[i-p] > 0:
+                rets = np.diff(c[i-p:i+1]) / c[i-p:i]
+                vol[i] = np.std(rets) * 100 if len(rets) > 0 else 0
+        feat.append(vol)
+    
+    ts = np.array(bars['ts'])
+    hours = np.array([(t / 1000 / 3600) % 24 for t in ts])
+    feat.append(np.sin(2 * np.pi * hours / 24))
+    feat.append(np.cos(2 * np.pi * hours / 24))
+    
+    X = np.column_stack(feat)
+    return np.nan_to_num(X, nan=0.0)
+
+def find_mr_signals(bars):
+    """
+    模拟现有MR引擎: 找到所有MR信号点
+    返回: list of (index, direction, entry_price)
+    """
+    n = len(bars['ts'])
+    if n < 80: return []
+    
+    c = np.array(bars['c'])
+    h = np.array(bars['h'])
+    l = np.array(bars['l'])
+    
+    e20 = ema(c, 20)
+    ap = calc_atr(h, l, c, 14)
+    rs = rsi(c, 14)
+    
+    signals = []
+    in_position = False
+    pos_idx = -1
+    
+    for i in range(50, n - FUTURE_BARS):
+        if e20[i] <= 0 or ap[i] <= 0:
+            continue
+        if in_position:
+            if i - pos_idx >= FUTURE_BARS:
+                in_position = False
+            continue
+        
+        dev = (c[i] - e20[i]) / e20[i] * 100
+        
+        # MR做空: 价格偏离EMA20 > 2.5*ATR, RSI > 60
+        sell_ok = dev > 2.5 * ap[i] and rs[i] > 60
+        # MR做多: 价格偏离EMA20 < -2.5*ATR, RSI < 30
+        buy_ok = dev < -2.5 * ap[i] and rs[i] < 30
+        
+        if sell_ok:
+            signals.append((i, 'sell', c[i]))
+            in_position = True
+            pos_idx = i
+        elif buy_ok:
+            signals.append((i, 'buy', c[i]))
+            in_position = True
+            pos_idx = i
+    
+    return signals
+
+def calc_signal_pnl(bars, signal_idx, direction, future_bars):
+    """计算信号的未来收益"""
+    c = np.array(bars['c'])
+    if signal_idx + future_bars >= len(c):
+        return 0
+    
+    entry = c[signal_idx]
+    exit_price = c[signal_idx + future_bars]
+    
+    if direction == 'buy':
+        return (exit_price / entry - 1) * 100
+    else:
+        return (1 - exit_price / entry) * 100
+
+def main():
+    print("=" * 60)
+    print("ML v2: 预测MR信号成功率")
+    print("=" * 60)
+    
+    # 加载数据
+    print("\n[1/5] 加载缓存...")
+    with open(CACHE_5M, encoding='utf-8') as f:
+        raw = json.load(f)
+    candles = raw['candles']
+    print(f"  {len(candles)} 币")
+    
+    # 确定时间窗口
+    all_ts = []
+    for sym in candles:
+        all_ts.extend(candles[sym]['ts'])
+    g_start = min(all_ts)
+    train_end = g_start + TRAIN_DAYS * 86400000
+    
+    # 生成训练数据
+    print("\n[2/5] 生成MR信号 + 标签...")
+    
+    X_train_list = []
+    y_train_list = []
+    X_val_list = []
+    y_val_list = []
+    
+    for idx, sym in enumerate(sorted(candles.keys())):
+        bars = candles[sym]
+        n = len(bars['ts'])
+        if n < 1000: continue
+        
+        ts = np.array(bars['ts'])
+        train_mask = ts < train_end
+        val_mask = (ts >= train_end)
+        
+        if train_mask.sum() < 500 or val_mask.sum() < 200: continue
+        
+        # 训练期
+        bars_train = {k: np.array(v)[train_mask].tolist() for k, v in bars.items()}
+        X_tr = gen_features(bars_train)
+        if X_tr is None: continue
+        
+        signals = find_mr_signals(bars_train)
+        for sig_idx, direction, entry in signals:
+            if sig_idx >= len(X_tr): continue
+            pnl = calc_signal_pnl(bars_train, sig_idx, direction, FUTURE_BARS)
+            label = 1 if pnl > 0.3 else 0  # 盈利>0.3%算成功
+            X_train_list.append(X_tr[sig_idx])
+            y_train_list.append(label)
+        
+        # 验证期
+        bars_val = {k: np.array(v)[val_mask].tolist() for k, v in bars.items()}
+        X_v = gen_features(bars_val)
+        if X_v is None: continue
+        
+        signals_v = find_mr_signals(bars_val)
+        for sig_idx, direction, entry in signals_v:
+            if sig_idx >= len(X_v): continue
+            pnl = calc_signal_pnl(bars_val, sig_idx, direction, FUTURE_BARS)
+            label = 1 if pnl > 0.3 else 0
+            X_val_list.append(X_v[sig_idx])
+            y_val_list.append(label)
+        
+        if idx % 100 == 0:
+            gc.collect()
+    
+    X_train = np.array(X_train_list)
+    y_train = np.array(y_train_list)
+    X_val = np.array(X_val_list)
+    y_val = np.array(y_val_list)
+    
+    print(f"  训练信号: {len(X_train)} (成功{y_train.sum()}个, 比例{y_train.mean()*100:.1f}%)")
+    print(f"  验证信号: {len(X_val)} (成功{y_val.sum()}个, 比例{y_val.mean()*100:.1f}%)")
+    
+    # 训练模型
+    print("\n[3/5] 训练LightGBM...")
+    
+    params = {
+        'objective': 'binary',
+        'metric': 'auc',
+        'n_estimators': 300,
+        'max_depth': 6,
+        'learning_rate': 0.05,
+        'num_leaves': 63,
+        'min_child_samples': 20,
+        'subsample': 0.8,
+        'colsample_bytree': 0.8,
+        'reg_alpha': 0.1,
+        'reg_lambda': 1.0,
+        'verbose': -1,
+        'n_jobs': -1,
+        'random_state': 42,
+        'device': 'gpu',
+    }
+    
+    model = lgb.LGBMClassifier(**params)
+    model.fit(X_train, y_train)
+    
+    # 评估
+    print("\n[4/5] 评估模型...")
+    prob_train = model.predict_proba(X_train)[:, 1]
+    prob_val = model.predict_proba(X_val)[:, 1]
+    
+    print(f"  训练AUC: {model.evals_result_['training']['auc'][-1]:.4f}")
+    print(f"  验证集: 概率mean={prob_val.mean():.3f}, std={prob_val.std():.3f}")
+    
+    # 不同阈值下的成功率
+    for th in [0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80]:
+        mask = prob_val > th
+        if mask.sum() == 0:
+            print(f"  阈值={th:.2f}: 无信号")
+            continue
+        success_rate = y_val[mask].mean()
+        print(f"  阈值={th:.2f}: {mask.sum()}个信号, 成功率={success_rate*100:.1f}%")
+    
+    # Platt校准
+    print("\n[5/5] Platt校准 + 导出...")
+    platt = LogisticRegression(C=1e10, solver='lbfgs')
+    platt.fit(prob_val.reshape(-1, 1), y_val)
+    A, B = platt.coef_[0][0], platt.intercept_[0]
+    
+    # 导出
+    booster = model.booster_
+    model_json = booster.dump_model()
+    
+    export = {
+        'version': '2.0',
+        'description': 'MR信号成功率预测',
+        'feature_names': [f'f{i}' for i in range(X_train.shape[1])],
+        'trees': model_json['tree_info'],
+        'platt_A': float(A),
+        'platt_B': float(B),
+        'tree_count': len(model_json['tree_info']),
+        'train_samples': len(X_train),
+        'val_samples': len(X_val),
+        'success_rate_train': float(y_train.mean()),
+        'success_rate_val': float(y_val.mean()),
+    }
+    
+    with open(OUTPUT_MODEL, 'w', encoding='utf-8') as f:
+        json.dump(export, f)
+    
+    fsize = os.path.getsize(OUTPUT_MODEL)
+    print(f"\n已保存: {OUTPUT_MODEL} ({fsize/1024/1024:.1f} MB)")
+    print(f"  Platt: A={A:.4f}, B={B:.4f}")
+    print(f"  训练成功率: {y_train.mean()*100:.1f}%")
+    print(f"  验证成功率: {y_val.mean()*100:.1f}%")
+    print("=" * 60)
+
+if __name__ == '__main__':
+    main()

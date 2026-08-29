@@ -1,0 +1,46 @@
+=== [1m_fb5_full] 训练 ===
+  训练(23274, 38) 验证(6944, 38)
+Training until validation scores don't improve for 50 rounds
+Did not meet early stopping. Best iteration is:
+[498]	valid_0's binary_logloss: 0.386481
+              precision    recall  f1-score   support
+
+        LONG      0.819     0.812     0.816      3472
+       SHORT      0.814     0.821     0.817      3472
+
+    accuracy                          0.816      6944
+   macro avg      0.816     0.816     0.816      6944
+weighted avg      0.816     0.816     0.816      6944
+
+  val_acc=0.8164
+  模型: scripts/ml_1m_full\model.txt (2006KB)
+=== [1m_fb5_full] OOS按币PF ===
+  OOS样本: 98560
+
+=== 入选 PF>=1.4: 275 币 ===
+  NES-USDT-SWAP          PF=8.378 WR=88.5% trades=234
+  AEVO-USDT-SWAP         PF=7.982 WR=82.5% trades=160
+  SHIB-USDT-SWAP         PF=6.764 WR=75.6% trades=160
+  FIL-USDT-SWAP          PF=6.762 WR=74.4% trades=168
+  BIO-USDT-SWAP          PF=6.746 WR=75.0% trades=172
+  LQTY-USDT-SWAP         PF=6.342 WR=79.9% trades=154
+  F-USDT-SWAP            PF=6.092 WR=73.8% trades=168
+  SUSHI-USDT-SWAP        PF=6.048 WR=76.3% trades=169
+  PIPPIN-USDT-SWAP       PF=5.933 WR=77.2% trades=167
+  MUU-USDT-SWAP          PF=5.628 WR=78.1% trades=169
+  WLD-USDT-SWAP          PF=5.621 WR=78.4% trades=162
+  IMX-USDT-SWAP          PF=5.482 WR=77.8% trades=167
+  DATA-USDT-SWAP         PF=5.387 WR=76.3% trades=156
+  MON-USDT-SWAP          PF=5.309 WR=73.3% trades=131
+  BIGTIME-USDT-SWAP      PF=5.176 WR=76.6% trades=175
+  H-USDT-SWAP            PF=5.135 WR=79.5% trades=122
+  THETA-USDT-SWAP        PF=5.007 WR=78.3% trades=161
+  BERA-USDT-SWAP         PF=4.967 WR=75.4% trades=167
+  ENJ-USDT-SWAP          PF=4.951 WR=73.7% trades=167
+  STX-USDT-SWAP          PF=4.910 WR=78.3% trades=198
+  ... 共275币
+
+  symbols_1m.json: 275币 -> C:\Users\A\Desktop\text\quant-engine-go\scripts\symbols_1m.json
+  已更新 C:\Users\A\Desktop\text\quant-engine-go\scripts\..\frontend/smart_coins.json ml_pf14 -> 275币
+
+[1m_fb5_full] 总用时 5s  val_acc=0.8164
