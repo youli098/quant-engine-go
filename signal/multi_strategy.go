@@ -15,6 +15,13 @@ type StrategyRouter struct {
 	mlEngine *MLEngine
 	// 实时数据回调 (由engine注入)
 	getRealtimeData func(symbol string) (fundingRate float64, obi float64)
+	// v20特征所需的BTC收盘价序列（引擎预热时注入，提供跨币种市场上下文）
+	btcCloses []float64
+}
+
+// SetBTCCloses 注入BTC-USDT-SWAP收盘价序列（用于v20特征的市场上下文维度）
+func (r *StrategyRouter) SetBTCCloses(c []float64) {
+	r.btcCloses = c
 }
 
 // NewStrategyRouter 创建策略路由器

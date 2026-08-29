@@ -141,13 +141,13 @@ for sym in pf14_syms:
     per_coin_full[sym] = {'long': g_th.get('long', 0.5), 'short': g_th.get('short', 0.5)}
 
 thresholds_go = {
-    'global': {'long': 0.60, 'short': 0.60},
-    'per_coin': per_coin_full,
+    'global': {'long': 0.60, 'short': 0.60, 'hold': 0.90},
+    'per_coin': {},
 }
 out_th = os.path.join(V6_DIR, 'thresholds_go.json')
 with open(out_th, 'w', encoding='utf-8') as f:
     json.dump(thresholds_go, f, ensure_ascii=False, indent=2)
-print(f"  -> thresholds_go.json ({len(per_coin_full)}币阈值)")
+print(f"  -> thresholds_go.json (全局0.6生效, per_coin清空)")
 
 # ============================================================
 # Step 3: 生成前端分类 smart_coins.json

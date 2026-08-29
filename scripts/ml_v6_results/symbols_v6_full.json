@@ -1,1588 +1,1004 @@
 {
   "pf14": {
-    "AGLD-USDT-SWAP": {
-      "pf": 2.315,
-      "wr": 62.2,
-      "t": 82,
-      "buy_pf": 1.75,
-      "buy_t": 16,
-      "sell_pf": 2.465,
-      "sell_t": 66
-    },
-    "ZHIPU-USDT-SWAP": {
-      "pf": 2.745,
-      "wr": 59.5,
-      "t": 252,
-      "buy_pf": 2.094,
-      "buy_t": 34,
-      "sell_pf": 2.862,
-      "sell_t": 218
-    },
-    "ATH-USDT-SWAP": {
-      "pf": 1.688,
-      "wr": 57.7,
-      "t": 227,
-      "buy_pf": 3.139,
-      "buy_t": 52,
-      "sell_pf": 1.237,
-      "sell_t": 175
-    },
-    "KMNO-USDT-SWAP": {
-      "pf": 2.924,
-      "wr": 60.0,
-      "t": 170,
-      "buy_pf": 10.833,
-      "buy_t": 76,
-      "sell_pf": 1.056,
-      "sell_t": 94
-    },
-    "RIVER-USDT-SWAP": {
-      "pf": 1.735,
-      "wr": 61.2,
-      "t": 227,
-      "buy_pf": 1.887,
-      "buy_t": 85,
-      "sell_pf": 1.663,
-      "sell_t": 142
-    },
-    "ZM-USDT-SWAP": {
-      "pf": 2.538,
-      "wr": 66.7,
-      "t": 30,
-      "buy_pf": 1.236,
-      "buy_t": 14,
-      "sell_pf": 26.357,
-      "sell_t": 16
-    },
-    "LAB-USDT-SWAP": {
-      "pf": 2.493,
-      "wr": 66.8,
-      "t": 367,
-      "buy_pf": 1.632,
-      "buy_t": 111,
-      "sell_pf": 4.035,
-      "sell_t": 256
-    },
-    "CHIP-USDT-SWAP": {
-      "pf": 1.733,
-      "wr": 58.0,
-      "t": 564,
-      "buy_pf": 2.392,
-      "buy_t": 193,
-      "sell_pf": 1.354,
-      "sell_t": 371
-    },
-    "ALLO-USDT-SWAP": {
-      "pf": 1.534,
-      "wr": 59.6,
-      "t": 228,
-      "buy_pf": 1.296,
-      "buy_t": 54,
-      "sell_pf": 1.677,
-      "sell_t": 174
-    },
-    "2Z-USDT-SWAP": {
-      "pf": 3.606,
-      "wr": 68.8,
-      "t": 218,
-      "buy_pf": 4.381,
-      "buy_t": 55,
-      "sell_pf": 3.199,
-      "sell_t": 163
-    },
-    "AT-USDT-SWAP": {
-      "pf": 2.718,
-      "wr": 60.1,
-      "t": 238,
-      "buy_pf": 2.822,
-      "buy_t": 54,
-      "sell_pf": 2.682,
-      "sell_t": 184
-    },
-    "1INCH-USDT-SWAP": {
-      "pf": 1.754,
-      "wr": 72.0,
-      "t": 25,
-      "buy_pf": 1.414,
-      "buy_t": 5,
-      "sell_pf": 2.045,
-      "sell_t": 20
-    },
-    "AMAT-USDT-SWAP": {
-      "pf": 3.802,
-      "wr": 71.4,
-      "t": 56,
-      "buy_pf": 0.813,
-      "buy_t": 22,
-      "sell_pf": 10.139,
-      "sell_t": 34
-    },
-    "BE-USDT-SWAP": {
-      "pf": 1.767,
-      "wr": 65.4,
-      "t": 136,
-      "buy_pf": 1.925,
-      "buy_t": 63,
-      "sell_pf": 1.649,
-      "sell_t": 73
-    },
-    "SSV-USDT-SWAP": {
-      "pf": 3.157,
-      "wr": 60.9,
-      "t": 161,
-      "buy_pf": 2.967,
-      "buy_t": 62,
-      "sell_pf": 3.323,
-      "sell_t": 99
-    },
-    "WAL-USDT-SWAP": {
-      "pf": 1.985,
-      "wr": 56.0,
-      "t": 166,
-      "buy_pf": 1.332,
-      "buy_t": 59,
-      "sell_pf": 3.165,
-      "sell_t": 107
-    },
-    "RLS-USDT-SWAP": {
-      "pf": 2.428,
-      "wr": 61.7,
-      "t": 345,
-      "buy_pf": 2.98,
-      "buy_t": 99,
-      "sell_pf": 2.187,
-      "sell_t": 246
-    },
-    "SPACE-USDT-SWAP": {
-      "pf": 1.506,
-      "wr": 52.0,
-      "t": 171,
-      "buy_pf": 1.462,
-      "buy_t": 41,
-      "sell_pf": 1.53,
-      "sell_t": 130
-    },
-    "KAT-USDT-SWAP": {
-      "pf": 2.873,
-      "wr": 69.6,
-      "t": 102,
-      "buy_pf": 0.729,
-      "buy_t": 27,
-      "sell_pf": 7.623,
-      "sell_t": 75
-    },
-    "ESP-USDT-SWAP": {
-      "pf": 2.248,
-      "wr": 65.2,
-      "t": 345,
-      "buy_pf": 3.37,
-      "buy_t": 74,
-      "sell_pf": 1.898,
-      "sell_t": 271
-    },
-    "IOST-USDT-SWAP": {
-      "pf": 5.501,
-      "wr": 67.5,
-      "t": 77,
-      "buy_pf": 7.171,
-      "buy_t": 20,
-      "sell_pf": 4.853,
-      "sell_t": 57
-    },
-    "DATA-USDT-SWAP": {
-      "pf": 2.403,
-      "wr": 72.0,
-      "t": 143,
-      "buy_pf": 0.88,
-      "buy_t": 29,
-      "sell_pf": 3.802,
-      "sell_t": 114
-    },
-    "EDEN-USDT-SWAP": {
-      "pf": 2.215,
-      "wr": 64.0,
-      "t": 826,
-      "buy_pf": 2.286,
-      "buy_t": 327,
-      "sell_pf": 2.133,
-      "sell_t": 499
-    },
-    "ANIME-USDT-SWAP": {
-      "pf": 1.456,
-      "wr": 62.6,
-      "t": 91,
-      "buy_pf": 0.406,
-      "buy_t": 19,
-      "sell_pf": 3.137,
-      "sell_t": 72
-    },
-    "MINIMAX-USDT-SWAP": {
-      "pf": 1.879,
-      "wr": 55.4,
-      "t": 240,
-      "buy_pf": 2.193,
-      "buy_t": 43,
-      "sell_pf": 1.835,
-      "sell_t": 197
-    },
-    "AXS-USDT-SWAP": {
-      "pf": 1.562,
-      "wr": 60.2,
-      "t": 123,
-      "buy_pf": 0.83,
-      "buy_t": 29,
-      "sell_pf": 2.129,
-      "sell_t": 94
-    },
-    "ZAMA-USDT-SWAP": {
-      "pf": 2.202,
-      "wr": 61.4,
-      "t": 324,
-      "buy_pf": 1.977,
-      "buy_t": 100,
-      "sell_pf": 2.382,
-      "sell_t": 224
-    },
-    "UB-USDT-SWAP": {
-      "pf": 1.709,
-      "wr": 58.2,
-      "t": 407,
-      "buy_pf": 1.161,
-      "buy_t": 79,
-      "sell_pf": 1.958,
-      "sell_t": 328
-    },
-    "BOME-USDT-SWAP": {
-      "pf": 2.035,
-      "wr": 62.3,
-      "t": 634,
-      "buy_pf": 2.91,
-      "buy_t": 233,
-      "sell_pf": 1.385,
-      "sell_t": 401
-    },
-    "AUCTION-USDT-SWAP": {
-      "pf": 1.562,
-      "wr": 64.3,
-      "t": 56,
-      "buy_pf": 0.953,
-      "buy_t": 18,
-      "sell_pf": 2.748,
-      "sell_t": 38
-    },
-    "LTC-USDT-SWAP": {
-      "pf": 1.76,
-      "wr": 54.1,
-      "t": 37,
-      "buy_pf": 9.616,
-      "buy_t": 9,
-      "sell_pf": 1.269,
-      "sell_t": 28
-    },
-    "SPK-USDT-SWAP": {
-      "pf": 2.251,
-      "wr": 64.0,
-      "t": 361,
-      "buy_pf": 2.957,
-      "buy_t": 126,
-      "sell_pf": 1.672,
-      "sell_t": 235
-    },
-    "SOFTBANK-USDT-SWAP": {
-      "pf": 5.068,
-      "wr": 73.8,
-      "t": 65,
-      "buy_pf": 4.247,
-      "buy_t": 12,
-      "sell_pf": 5.272,
-      "sell_t": 53
-    },
-    "NMR-USDT-SWAP": {
-      "pf": 8.113,
-      "wr": 73.9,
-      "t": 23,
-      "buy_pf": 4.15,
-      "buy_t": 6,
-      "sell_pf": 11.7,
-      "sell_t": 17
-    },
-    "URNM-USDT-SWAP": {
-      "pf": 4.018,
-      "wr": 61.5,
-      "t": 13,
-      "buy_pf": 1.126,
-      "buy_t": 6,
-      "sell_pf": 9.27,
-      "sell_t": 7
-    },
-    "MET-USDT-SWAP": {
-      "pf": 1.901,
-      "wr": 64.0,
-      "t": 347,
-      "buy_pf": 3.23,
-      "buy_t": 96,
-      "sell_pf": 1.502,
-      "sell_t": 251
-    },
-    "BIGTIME-USDT-SWAP": {
-      "pf": 1.554,
-      "wr": 59.7,
-      "t": 258,
-      "buy_pf": 1.08,
-      "buy_t": 66,
-      "sell_pf": 2.02,
-      "sell_t": 192
-    },
-    "XPL-USDT-SWAP": {
-      "pf": 2.23,
-      "wr": 61.9,
-      "t": 315,
-      "buy_pf": 3.118,
-      "buy_t": 100,
-      "sell_pf": 1.724,
-      "sell_t": 215
-    },
-    "ENA-USDT-SWAP": {
-      "pf": 1.916,
-      "wr": 58.1,
-      "t": 408,
-      "buy_pf": 3.741,
-      "buy_t": 171,
-      "sell_pf": 1.075,
-      "sell_t": 237
-    },
-    "ENS-USDT-SWAP": {
-      "pf": 2.032,
-      "wr": 68.3,
-      "t": 186,
-      "buy_pf": 2.07,
-      "buy_t": 55,
-      "sell_pf": 2.001,
-      "sell_t": 131
-    },
-    "TURBO-USDT-SWAP": {
-      "pf": 1.502,
-      "wr": 58.9,
-      "t": 343,
-      "buy_pf": 2.468,
-      "buy_t": 95,
-      "sell_pf": 1.082,
-      "sell_t": 248
-    },
-    "EGLD-USDT-SWAP": {
-      "pf": 2.446,
-      "wr": 64.3,
-      "t": 140,
-      "buy_pf": 1.379,
-      "buy_t": 29,
-      "sell_pf": 3.037,
-      "sell_t": 111
-    },
-    "VVV-USDT-SWAP": {
-      "pf": 1.562,
-      "wr": 61.4,
-      "t": 319,
-      "buy_pf": 1.045,
-      "buy_t": 97,
-      "sell_pf": 2.047,
-      "sell_t": 222
-    },
-    "KLAC-USDT-SWAP": {
-      "pf": 3.677,
-      "wr": 62.5,
-      "t": 16,
-      "buy_pf": 1.549,
-      "buy_t": 4,
-      "sell_pf": 4.83,
-      "sell_t": 12
-    },
-    "ZEN-USDT-SWAP": {
-      "pf": 1.581,
-      "wr": 57.0,
-      "t": 230,
-      "buy_pf": 1.722,
-      "buy_t": 98,
-      "sell_pf": 1.403,
-      "sell_t": 132
-    },
-    "CXMT-USDT-SWAP": {
-      "pf": 7.129,
-      "wr": 78.1,
-      "t": 32,
-      "buy_pf": 10.125,
-      "buy_t": 9,
-      "sell_pf": 6.607,
-      "sell_t": 23
-    },
-    "RECALL-USDT-SWAP": {
-      "pf": 2.134,
-      "wr": 62.1,
-      "t": 256,
-      "buy_pf": 1.388,
-      "buy_t": 68,
-      "sell_pf": 2.793,
-      "sell_t": 188
-    },
-    "ONT-USDT-SWAP": {
-      "pf": 4.281,
-      "wr": 67.7,
-      "t": 396,
-      "buy_pf": 5.142,
-      "buy_t": 124,
-      "sell_pf": 3.813,
-      "sell_t": 272
-    },
-    "RESOLV-USDT-SWAP": {
-      "pf": 1.52,
-      "wr": 57.1,
-      "t": 133,
-      "buy_pf": 0.853,
-      "buy_t": 29,
-      "sell_pf": 1.799,
-      "sell_t": 104
-    },
-    "ACU-USDT-SWAP": {
-      "pf": 1.55,
-      "wr": 57.6,
-      "t": 859,
-      "buy_pf": 1.453,
-      "buy_t": 383,
-      "sell_pf": 1.677,
-      "sell_t": 476
-    },
-    "GALA-USDT-SWAP": {
-      "pf": 2.701,
-      "wr": 64.3,
-      "t": 305,
-      "buy_pf": 3.856,
-      "buy_t": 104,
-      "sell_pf": 2.064,
-      "sell_t": 201
-    },
-    "MOONSHOT-USDT-SWAP": {
-      "pf": 2.915,
-      "wr": 50.0,
-      "t": 34,
-      "buy_pf": 0.778,
-      "buy_t": 6,
-      "sell_pf": 4.051,
-      "sell_t": 28
-    },
-    "SOL-USDT-SWAP": {
-      "pf": 1.729,
-      "wr": 53.7,
-      "t": 108,
-      "buy_pf": 3.527,
-      "buy_t": 10,
-      "sell_pf": 1.648,
-      "sell_t": 98
-    },
-    "LAYER-USDT-SWAP": {
-      "pf": 2.805,
-      "wr": 61.3,
-      "t": 80,
-      "buy_pf": 9.437,
-      "buy_t": 17,
-      "sell_pf": 2.205,
-      "sell_t": 63
-    },
-    "MASK-USDT-SWAP": {
-      "pf": 2.483,
-      "wr": 62.4,
-      "t": 101,
-      "buy_pf": 5.365,
-      "buy_t": 19,
-      "sell_pf": 2.062,
-      "sell_t": 82
-    },
-    "PENDLE-USDT-SWAP": {
-      "pf": 2.42,
-      "wr": 60.3,
-      "t": 194,
-      "buy_pf": 4.586,
-      "buy_t": 71,
-      "sell_pf": 1.337,
-      "sell_t": 123
-    },
-    "ORCL-USDT-SWAP": {
-      "pf": 2.624,
-      "wr": 55.6,
-      "t": 27,
-      "buy_pf": 1.373,
-      "buy_t": 8,
-      "sell_pf": 3.125,
-      "sell_t": 19
-    },
-    "HOME-USDT-SWAP": {
-      "pf": 2.532,
-      "wr": 63.2,
-      "t": 468,
-      "buy_pf": 2.611,
-      "buy_t": 104,
-      "sell_pf": 2.5,
-      "sell_t": 364
-    },
-    "MUBARAK-USDT-SWAP": {
-      "pf": 2.021,
-      "wr": 61.7,
-      "t": 952,
-      "buy_pf": 2.204,
-      "buy_t": 357,
-      "sell_pf": 1.808,
-      "sell_t": 595
-    },
-    "NOT-USDT-SWAP": {
-      "pf": 2.072,
-      "wr": 57.8,
-      "t": 166,
-      "buy_pf": 1.033,
-      "buy_t": 28,
-      "sell_pf": 2.612,
-      "sell_t": 138
-    },
-    "PUMP-USDT-SWAP": {
-      "pf": 1.642,
-      "wr": 62.6,
-      "t": 669,
-      "buy_pf": 1.931,
-      "buy_t": 131,
-      "sell_pf": 1.545,
-      "sell_t": 538
-    },
-    "APLD-USDT-SWAP": {
-      "pf": 2.386,
-      "wr": 63.0,
-      "t": 92,
-      "buy_pf": 2.385,
-      "buy_t": 47,
-      "sell_pf": 2.387,
-      "sell_t": 45
-    },
-    "WLFI-USDT-SWAP": {
-      "pf": 4.69,
-      "wr": 69.1,
-      "t": 136,
-      "buy_pf": 4.313,
-      "buy_t": 36,
-      "sell_pf": 4.916,
-      "sell_t": 100
-    },
-    "MMT-USDT-SWAP": {
-      "pf": 1.645,
-      "wr": 63.3,
-      "t": 349,
-      "buy_pf": 1.425,
-      "buy_t": 111,
-      "sell_pf": 1.865,
-      "sell_t": 238
-    },
-    "GRVT-USDT-SWAP": {
-      "pf": 2.391,
-      "wr": 61.4,
-      "t": 399,
-      "buy_pf": 1.633,
-      "buy_t": 113,
-      "sell_pf": 3.158,
-      "sell_t": 286
-    },
-    "PENGU-USDT-SWAP": {
-      "pf": 1.423,
-      "wr": 55.9,
-      "t": 295,
-      "buy_pf": 1.194,
-      "buy_t": 60,
-      "sell_pf": 1.561,
-      "sell_t": 235
-    },
-    "GRAM-USDT-SWAP": {
-      "pf": 1.424,
-      "wr": 71.4,
-      "t": 56,
-      "buy_pf": 0.675,
-      "buy_t": 14,
-      "sell_pf": 2.285,
-      "sell_t": 42
-    },
-    "LYTE-USDT-SWAP": {
-      "pf": 1.481,
-      "wr": 51.9,
-      "t": 27,
-      "buy_pf": 0.643,
-      "buy_t": 8,
-      "sell_pf": 2.229,
-      "sell_t": 19
-    },
-    "GLW-USDT-SWAP": {
-      "pf": 1.467,
-      "wr": 66.0,
-      "t": 47,
-      "buy_pf": 1.374,
-      "buy_t": 24,
-      "sell_pf": 1.674,
-      "sell_t": 23
-    },
-    "ZORA-USDT-SWAP": {
-      "pf": 1.57,
-      "wr": 56.7,
-      "t": 344,
-      "buy_pf": 2.004,
-      "buy_t": 142,
-      "sell_pf": 1.162,
-      "sell_t": 202
-    },
-    "LQTY-USDT-SWAP": {
-      "pf": 2.204,
-      "wr": 58.5,
-      "t": 176,
-      "buy_pf": 1.058,
-      "buy_t": 42,
-      "sell_pf": 2.888,
-      "sell_t": 134
-    },
-    "BSP-USDT-SWAP": {
-      "pf": 2.618,
-      "wr": 63.6,
-      "t": 236,
-      "buy_pf": 2.487,
-      "buy_t": 130,
-      "sell_pf": 2.833,
-      "sell_t": 106
-    },
-    "GMT-USDT-SWAP": {
-      "pf": 2.064,
-      "wr": 56.8,
-      "t": 125,
-      "buy_pf": 1.579,
-      "buy_t": 32,
-      "sell_pf": 2.234,
-      "sell_t": 93
-    },
-    "STABLE-USDT-SWAP": {
-      "pf": 1.559,
-      "wr": 57.7,
-      "t": 189,
-      "buy_pf": 1.199,
-      "buy_t": 70,
-      "sell_pf": 1.943,
-      "sell_t": 119
-    },
-    "MERL-USDT-SWAP": {
-      "pf": 1.749,
-      "wr": 57.5,
-      "t": 327,
-      "buy_pf": 2.95,
-      "buy_t": 71,
-      "sell_pf": 1.463,
-      "sell_t": 256
+    "MSFT-USDT-SWAP": {
+      "pf": 9.769,
+      "wr": 77.0,
+      "t": 122
+    },
+    "META-USDT-SWAP": {
+      "pf": 7.563,
+      "wr": 76.8,
+      "t": 241
+    },
+    "UNH-USDT-SWAP": {
+      "pf": 7.5,
+      "wr": 77.6,
+      "t": 161
+    },
+    "COST-USDT-SWAP": {
+      "pf": 6.806,
+      "wr": 65.7,
+      "t": 108
+    },
+    "XBI-USDT-SWAP": {
+      "pf": 6.675,
+      "wr": 80.6,
+      "t": 247
+    },
+    "APP-USDT-SWAP": {
+      "pf": 6.231,
+      "wr": 74.6,
+      "t": 374
+    },
+    "XPT-USDT-SWAP": {
+      "pf": 5.878,
+      "wr": 75.8,
+      "t": 310
+    },
+    "AMZN-USDT-SWAP": {
+      "pf": 5.251,
+      "wr": 76.3,
+      "t": 131
+    },
+    "ISRG-USDT-SWAP": {
+      "pf": 5.161,
+      "wr": 78.4,
+      "t": 213
     },
     "SONY-USDT-SWAP": {
-      "pf": 2.111,
-      "wr": 66.7,
-      "t": 12,
-      "buy_pf": 9.9,
-      "buy_t": 0,
-      "sell_pf": 2.111,
-      "sell_t": 12
+      "pf": 4.775,
+      "wr": 68.0,
+      "t": 225
     },
-    "FLOKI-USDT-SWAP": {
-      "pf": 1.646,
-      "wr": 58.9,
-      "t": 192,
-      "buy_pf": 1.569,
-      "buy_t": 37,
-      "sell_pf": 1.671,
-      "sell_t": 155
+    "EWT-USDT-SWAP": {
+      "pf": 4.468,
+      "wr": 72.3,
+      "t": 213
     },
-    "ENSO-USDT-SWAP": {
-      "pf": 1.542,
-      "wr": 59.0,
-      "t": 278,
-      "buy_pf": 1.698,
-      "buy_t": 89,
-      "sell_pf": 1.435,
-      "sell_t": 189
+    "XPD-USDT-SWAP": {
+      "pf": 4.427,
+      "wr": 71.9,
+      "t": 345
     },
-    "PROS-USDT-SWAP": {
-      "pf": 2.119,
-      "wr": 58.9,
-      "t": 141,
-      "buy_pf": 1.099,
-      "buy_t": 37,
-      "sell_pf": 2.54,
-      "sell_t": 104
+    "TMF-USDT-SWAP": {
+      "pf": 4.383,
+      "wr": 68.1,
+      "t": 135
     },
-    "SIGN-USDT-SWAP": {
-      "pf": 2.402,
-      "wr": 70.2,
-      "t": 124,
-      "buy_pf": 0.973,
-      "buy_t": 35,
-      "sell_pf": 6.414,
-      "sell_t": 89
-    },
-    "VIRTUAL-USDT-SWAP": {
-      "pf": 1.477,
-      "wr": 57.9,
-      "t": 273,
-      "buy_pf": 1.058,
-      "buy_t": 81,
-      "sell_pf": 2.08,
-      "sell_t": 192
-    },
-    "ANTHROPIC-USDT-SWAP": {
-      "pf": 2.021,
-      "wr": 65.5,
-      "t": 55,
-      "buy_pf": 4.215,
-      "buy_t": 8,
-      "sell_pf": 1.984,
-      "sell_t": 47
-    },
-    "BSB-USDT-SWAP": {
-      "pf": 2.454,
-      "wr": 63.7,
-      "t": 331,
-      "buy_pf": 1.605,
-      "buy_t": 100,
-      "sell_pf": 3.521,
-      "sell_t": 231
-    },
-    "F-USDT-SWAP": {
-      "pf": 1.477,
-      "wr": 55.4,
-      "t": 139,
-      "buy_pf": 1.01,
-      "buy_t": 31,
-      "sell_pf": 1.744,
-      "sell_t": 108
-    },
-    "GPS-USDT-SWAP": {
-      "pf": 1.493,
-      "wr": 57.4,
-      "t": 734,
-      "buy_pf": 1.578,
-      "buy_t": 309,
-      "sell_pf": 1.386,
-      "sell_t": 425
-    },
-    "ORDER-USDT-SWAP": {
-      "pf": 2.659,
-      "wr": 60.8,
-      "t": 120,
-      "buy_pf": 1.131,
-      "buy_t": 21,
-      "sell_pf": 3.434,
-      "sell_t": 99
-    },
-    "SOPH-USDT-SWAP": {
-      "pf": 4.933,
-      "wr": 62.1,
-      "t": 177,
-      "buy_pf": 5.552,
-      "buy_t": 54,
-      "sell_pf": 4.557,
-      "sell_t": 123
-    },
-    "AVGO-USDT-SWAP": {
-      "pf": 1.455,
-      "wr": 53.3,
-      "t": 15,
-      "buy_pf": 0.0,
-      "buy_t": 4,
-      "sell_pf": 5.424,
-      "sell_t": 11
-    },
-    "TWLO-USDT-SWAP": {
-      "pf": 2.117,
-      "wr": 68.8,
-      "t": 32,
-      "buy_pf": 2.702,
-      "buy_t": 10,
-      "sell_pf": 1.976,
-      "sell_t": 22
-    },
-    "MU-USDT-SWAP": {
-      "pf": 2.026,
-      "wr": 56.2,
-      "t": 64,
-      "buy_pf": 2.187,
-      "buy_t": 13,
-      "sell_pf": 1.965,
-      "sell_t": 51
-    },
-    "MEW-USDT-SWAP": {
-      "pf": 1.769,
-      "wr": 59.0,
-      "t": 200,
-      "buy_pf": 1.347,
-      "buy_t": 43,
-      "sell_pf": 2.124,
-      "sell_t": 157
-    },
-    "AVNT-USDT-SWAP": {
-      "pf": 2.109,
-      "wr": 65.1,
-      "t": 416,
-      "buy_pf": 2.024,
-      "buy_t": 120,
-      "sell_pf": 2.191,
-      "sell_t": 296
-    },
-    "BREV-USDT-SWAP": {
-      "pf": 3.719,
+    "AAPL-USDT-SWAP": {
+      "pf": 4.366,
       "wr": 68.3,
-      "t": 60,
-      "buy_pf": 2.117,
-      "buy_t": 17,
-      "sell_pf": 5.144,
-      "sell_t": 43
+      "t": 101
     },
-    "W-USDT-SWAP": {
-      "pf": 1.99,
-      "wr": 64.8,
-      "t": 142,
-      "buy_pf": 0.875,
-      "buy_t": 31,
-      "sell_pf": 3.296,
-      "sell_t": 111
+    "BX-USDT-SWAP": {
+      "pf": 4.308,
+      "wr": 66.9,
+      "t": 293
     },
-    "CRWD-USDT-SWAP": {
-      "pf": 1.764,
-      "wr": 56.1,
-      "t": 41,
-      "buy_pf": 1.736,
-      "buy_t": 10,
-      "sell_pf": 1.768,
-      "sell_t": 31
+    "PLTR-USDT-SWAP": {
+      "pf": 4.278,
+      "wr": 71.7,
+      "t": 431
     },
-    "ZK-USDT-SWAP": {
-      "pf": 1.467,
-      "wr": 55.9,
-      "t": 136,
-      "buy_pf": 2.033,
-      "buy_t": 27,
-      "sell_pf": 1.354,
-      "sell_t": 109
+    "URNM-USDT-SWAP": {
+      "pf": 4.274,
+      "wr": 75.4,
+      "t": 528
     },
-    "ACT-USDT-SWAP": {
-      "pf": 2.208,
-      "wr": 63.7,
-      "t": 419,
-      "buy_pf": 1.47,
-      "buy_t": 100,
-      "sell_pf": 3.062,
-      "sell_t": 319
+    "EWZ-USDT-SWAP": {
+      "pf": 4.241,
+      "wr": 69.8,
+      "t": 199
     },
-    "MRNA-USDT-SWAP": {
-      "pf": 1.454,
-      "wr": 58.3,
-      "t": 127,
-      "buy_pf": 2.193,
-      "buy_t": 61,
-      "sell_pf": 1.122,
-      "sell_t": 66
+    "DKNG-USDT-SWAP": {
+      "pf": 4.206,
+      "wr": 75.4,
+      "t": 540
     },
-    "CORE-USDT-SWAP": {
-      "pf": 1.574,
-      "wr": 63.3,
-      "t": 379,
-      "buy_pf": 1.258,
-      "buy_t": 91,
-      "sell_pf": 1.872,
-      "sell_t": 288
+    "IBM-USDT-SWAP": {
+      "pf": 3.752,
+      "wr": 69.2,
+      "t": 172
     },
-    "WIF-USDT-SWAP": {
-      "pf": 1.874,
-      "wr": 59.8,
-      "t": 266,
-      "buy_pf": 4.027,
-      "buy_t": 66,
-      "sell_pf": 1.176,
-      "sell_t": 200
+    "UVXY-USDT-SWAP": {
+      "pf": 3.58,
+      "wr": 69.8,
+      "t": 400
     },
     "TTWO-USDT-SWAP": {
-      "pf": 2.762,
-      "wr": 75.0,
-      "t": 12,
-      "buy_pf": 9.9,
-      "buy_t": 3,
-      "sell_pf": 1.461,
-      "sell_t": 9
+      "pf": 3.562,
+      "wr": 72.2,
+      "t": 360
     },
-    "CC-USDT-SWAP": {
-      "pf": 2.947,
-      "wr": 67.4,
-      "t": 175,
-      "buy_pf": 0.822,
-      "buy_t": 32,
-      "sell_pf": 4.437,
-      "sell_t": 143
+    "TSM-USDT-SWAP": {
+      "pf": 3.49,
+      "wr": 69.5,
+      "t": 177
     },
-    "QNT-USDT-SWAP": {
-      "pf": 2.578,
-      "wr": 66.1,
-      "t": 112,
-      "buy_pf": 2.755,
-      "buy_t": 59,
-      "sell_pf": 2.366,
-      "sell_t": 53
+    "WEN-USDT-SWAP": {
+      "pf": 3.471,
+      "wr": 71.0,
+      "t": 611
     },
-    "COAI-USDT-SWAP": {
-      "pf": 1.833,
-      "wr": 62.9,
-      "t": 251,
-      "buy_pf": 1.668,
-      "buy_t": 79,
-      "sell_pf": 2.029,
-      "sell_t": 172
-    },
-    "XTZ-USDT-SWAP": {
-      "pf": 1.529,
-      "wr": 48.5,
-      "t": 99,
-      "buy_pf": 1.995,
-      "buy_t": 20,
-      "sell_pf": 1.376,
-      "sell_t": 79
-    },
-    "ARX-USDT-SWAP": {
-      "pf": 2.758,
-      "wr": 66.4,
-      "t": 357,
-      "buy_pf": 2.622,
-      "buy_t": 106,
-      "sell_pf": 2.848,
-      "sell_t": 251
-    },
-    "GIGGLE-USDT-SWAP": {
-      "pf": 1.514,
-      "wr": 58.2,
-      "t": 328,
-      "buy_pf": 1.132,
-      "buy_t": 107,
-      "sell_pf": 1.804,
-      "sell_t": 221
-    },
-    "SPX-USDT-SWAP": {
-      "pf": 1.704,
-      "wr": 58.5,
-      "t": 337,
-      "buy_pf": 2.325,
-      "buy_t": 98,
-      "sell_pf": 1.43,
-      "sell_t": 239
-    },
-    "PENG-USDT-SWAP": {
-      "pf": 1.979,
-      "wr": 58.1,
-      "t": 74,
-      "buy_pf": 1.677,
-      "buy_t": 39,
-      "sell_pf": 2.62,
-      "sell_t": 35
-    },
-    "MAGIC-USDT-SWAP": {
-      "pf": 5.823,
-      "wr": 75.3,
-      "t": 73,
-      "buy_pf": 67.193,
-      "buy_t": 15,
-      "sell_pf": 3.81,
-      "sell_t": 58
-    },
-    "LIGHT-USDT-SWAP": {
-      "pf": 1.664,
-      "wr": 57.7,
-      "t": 508,
-      "buy_pf": 1.734,
-      "buy_t": 128,
-      "sell_pf": 1.614,
-      "sell_t": 380
-    },
-    "ONE-USDT-SWAP": {
-      "pf": 1.619,
-      "wr": 60.0,
-      "t": 457,
-      "buy_pf": 1.798,
-      "buy_t": 153,
-      "sell_pf": 1.494,
-      "sell_t": 304
-    },
-    "WCT-USDT-SWAP": {
-      "pf": 9.341,
-      "wr": 81.1,
-      "t": 95,
-      "buy_pf": 2.907,
-      "buy_t": 33,
-      "sell_pf": 21.297,
-      "sell_t": 62
-    },
-    "ROBO-USDT-SWAP": {
-      "pf": 1.432,
-      "wr": 58.5,
-      "t": 583,
-      "buy_pf": 1.275,
-      "buy_t": 260,
-      "sell_pf": 1.714,
-      "sell_t": 323
-    },
-    "OKTA-USDT-SWAP": {
-      "pf": 2.269,
-      "wr": 55.4,
-      "t": 148,
-      "buy_pf": 8.399,
-      "buy_t": 58,
-      "sell_pf": 1.138,
-      "sell_t": 90
-    },
-    "OPG-USDT-SWAP": {
-      "pf": 2.414,
-      "wr": 65.6,
-      "t": 154,
-      "buy_pf": 1.919,
-      "buy_t": 29,
-      "sell_pf": 2.594,
-      "sell_t": 125
-    },
-    "TSEM-USDT-SWAP": {
-      "pf": 1.45,
-      "wr": 56.8,
-      "t": 81,
-      "buy_pf": 2.954,
-      "buy_t": 38,
-      "sell_pf": 0.662,
-      "sell_t": 43
-    },
-    "SKY-USDT-SWAP": {
-      "pf": 1.816,
-      "wr": 65.5,
-      "t": 55,
-      "buy_pf": 1.086,
-      "buy_t": 10,
-      "sell_pf": 2.143,
-      "sell_t": 45
-    },
-    "PIPPIN-USDT-SWAP": {
-      "pf": 1.616,
-      "wr": 63.6,
-      "t": 253,
-      "buy_pf": 1.502,
-      "buy_t": 46,
-      "sell_pf": 1.672,
-      "sell_t": 207
-    },
-    "TRUTH-USDT-SWAP": {
-      "pf": 3.091,
-      "wr": 66.7,
-      "t": 30,
-      "buy_pf": 8.382,
-      "buy_t": 7,
-      "sell_pf": 2.415,
-      "sell_t": 23
-    },
-    "QTUM-USDT-SWAP": {
-      "pf": 1.805,
-      "wr": 58.0,
-      "t": 119,
-      "buy_pf": 1.123,
-      "buy_t": 33,
-      "sell_pf": 2.071,
-      "sell_t": 86
-    },
-    "CSCO-USDT-SWAP": {
-      "pf": 2.818,
-      "wr": 50.0,
-      "t": 26,
-      "buy_pf": 0.925,
-      "buy_t": 14,
-      "sell_pf": 6.234,
-      "sell_t": 12
-    },
-    "GRASS-USDT-SWAP": {
-      "pf": 1.408,
-      "wr": 57.4,
-      "t": 350,
-      "buy_pf": 2.004,
-      "buy_t": 94,
-      "sell_pf": 1.189,
-      "sell_t": 256
-    },
-    "MINA-USDT-SWAP": {
-      "pf": 2.367,
-      "wr": 63.6,
-      "t": 269,
-      "buy_pf": 2.442,
-      "buy_t": 66,
-      "sell_pf": 2.321,
-      "sell_t": 203
-    },
-    "AEON-USDT-SWAP": {
-      "pf": 1.442,
-      "wr": 55.0,
-      "t": 774,
-      "buy_pf": 1.814,
-      "buy_t": 238,
-      "sell_pf": 1.214,
-      "sell_t": 536
-    },
-    "ZRO-USDT-SWAP": {
-      "pf": 2.122,
-      "wr": 57.1,
-      "t": 357,
-      "buy_pf": 4.14,
-      "buy_t": 99,
-      "sell_pf": 1.375,
-      "sell_t": 258
-    },
-    "SLX-USDT-SWAP": {
-      "pf": 1.441,
-      "wr": 61.5,
-      "t": 195,
-      "buy_pf": 0.9,
-      "buy_t": 34,
-      "sell_pf": 1.678,
-      "sell_t": 161
-    },
-    "FOGO-USDT-SWAP": {
-      "pf": 1.92,
-      "wr": 58.1,
-      "t": 105,
-      "buy_pf": 1.472,
-      "buy_t": 24,
-      "sell_pf": 2.148,
-      "sell_t": 81
-    },
-    "LUNA-USDT-SWAP": {
-      "pf": 4.737,
-      "wr": 67.9,
-      "t": 159,
-      "buy_pf": 5.967,
-      "buy_t": 62,
-      "sell_pf": 3.826,
-      "sell_t": 97
-    },
-    "IRYS-USDT-SWAP": {
-      "pf": 1.53,
-      "wr": 55.8,
-      "t": 154,
-      "buy_pf": 1.272,
-      "buy_t": 31,
-      "sell_pf": 1.617,
-      "sell_t": 123
-    },
-    "A-USDT-SWAP": {
-      "pf": 2.448,
-      "wr": 64.6,
-      "t": 79,
-      "buy_pf": 1.911,
-      "buy_t": 14,
-      "sell_pf": 2.539,
-      "sell_t": 65
-    },
-    "BAND-USDT-SWAP": {
-      "pf": 1.815,
-      "wr": 58.9,
-      "t": 95,
-      "buy_pf": 0.599,
-      "buy_t": 23,
-      "sell_pf": 2.698,
-      "sell_t": 72
-    },
-    "ENJ-USDT-SWAP": {
-      "pf": 3.239,
-      "wr": 63.6,
-      "t": 88,
-      "buy_pf": 1.929,
-      "buy_t": 29,
-      "sell_pf": 4.266,
-      "sell_t": 59
-    },
-    "SYRUP-USDT-SWAP": {
-      "pf": 1.58,
-      "wr": 57.6,
-      "t": 99,
-      "buy_pf": 0.86,
-      "buy_t": 31,
-      "sell_pf": 2.382,
-      "sell_t": 68
-    },
-    "CRWV-USDT-SWAP": {
-      "pf": 1.561,
-      "wr": 53.5,
-      "t": 101,
-      "buy_pf": 3.235,
-      "buy_t": 37,
-      "sell_pf": 1.022,
-      "sell_t": 64
-    },
-    "SHIB-USDT-SWAP": {
-      "pf": 5.253,
-      "wr": 69.6,
-      "t": 135,
-      "buy_pf": 28.634,
-      "buy_t": 27,
-      "sell_pf": 3.299,
-      "sell_t": 108
-    },
-    "SHELL-USDT-SWAP": {
-      "pf": 2.275,
-      "wr": 60.9,
-      "t": 235,
-      "buy_pf": 2.699,
-      "buy_t": 76,
-      "sell_pf": 2.025,
-      "sell_t": 159
-    },
-    "KAITO-USDT-SWAP": {
-      "pf": 1.962,
-      "wr": 62.8,
-      "t": 285,
-      "buy_pf": 0.803,
-      "buy_t": 90,
-      "sell_pf": 3.565,
-      "sell_t": 195
-    },
-    "SIMO-USDT-SWAP": {
-      "pf": 1.875,
-      "wr": 62.1,
-      "t": 132,
-      "buy_pf": 1.343,
-      "buy_t": 53,
-      "sell_pf": 2.656,
-      "sell_t": 79
-    },
-    "ETHW-USDT-SWAP": {
-      "pf": 1.538,
-      "wr": 56.5,
-      "t": 131,
-      "buy_pf": 3.09,
-      "buy_t": 37,
-      "sell_pf": 1.142,
-      "sell_t": 94
-    },
-    "BICO-USDT-SWAP": {
-      "pf": 1.6,
-      "wr": 58.8,
-      "t": 1076,
-      "buy_pf": 1.496,
-      "buy_t": 380,
-      "sell_pf": 1.684,
-      "sell_t": 696
-    },
-    "TRUMP-USDT-SWAP": {
-      "pf": 2.342,
-      "wr": 60.4,
-      "t": 480,
-      "buy_pf": 3.467,
-      "buy_t": 222,
-      "sell_pf": 1.306,
-      "sell_t": 258
-    },
-    "POPMART-USDT-SWAP": {
-      "pf": 2.214,
-      "wr": 58.1,
-      "t": 31,
-      "buy_pf": 1.891,
-      "buy_t": 4,
-      "sell_pf": 2.324,
-      "sell_t": 27
-    },
-    "ALAB-USDT-SWAP": {
-      "pf": 2.689,
-      "wr": 61.1,
-      "t": 72,
-      "buy_pf": 1.172,
-      "buy_t": 31,
-      "sell_pf": 4.964,
-      "sell_t": 41
-    },
-    "UMA-USDT-SWAP": {
-      "pf": 2.405,
-      "wr": 62.7,
-      "t": 51,
-      "buy_pf": 2.244,
-      "buy_t": 14,
-      "sell_pf": 2.473,
-      "sell_t": 37
-    },
-    "PEOPLE-USDT-SWAP": {
-      "pf": 1.525,
-      "wr": 60.4,
-      "t": 475,
-      "buy_pf": 1.885,
-      "buy_t": 166,
-      "sell_pf": 1.172,
-      "sell_t": 309
-    },
-    "FLOW-USDT-SWAP": {
-      "pf": 2.002,
-      "wr": 56.6,
-      "t": 129,
-      "buy_pf": 1.743,
-      "buy_t": 30,
-      "sell_pf": 2.101,
-      "sell_t": 99
-    },
-    "MORPHO-USDT-SWAP": {
-      "pf": 1.994,
-      "wr": 57.6,
-      "t": 210,
-      "buy_pf": 2.988,
-      "buy_t": 63,
-      "sell_pf": 1.551,
-      "sell_t": 147
-    },
-    "COMP-USDT-SWAP": {
-      "pf": 2.099,
-      "wr": 60.0,
-      "t": 85,
-      "buy_pf": 3.917,
-      "buy_t": 12,
-      "sell_pf": 1.942,
-      "sell_t": 73
-    },
-    "API3-USDT-SWAP": {
-      "pf": 2.421,
-      "wr": 66.3,
-      "t": 98,
-      "buy_pf": 1.877,
-      "buy_t": 18,
-      "sell_pf": 2.686,
-      "sell_t": 80
-    },
-    "LINEA-USDT-SWAP": {
-      "pf": 1.6,
-      "wr": 56.2,
-      "t": 80,
-      "buy_pf": 115.901,
-      "buy_t": 13,
-      "sell_pf": 1.203,
-      "sell_t": 67
-    },
-    "SOON-USDT-SWAP": {
-      "pf": 1.447,
-      "wr": 58.2,
-      "t": 177,
-      "buy_pf": 1.104,
-      "buy_t": 22,
-      "sell_pf": 1.567,
-      "sell_t": 155
-    },
-    "HUMA-USDT-SWAP": {
-      "pf": 1.523,
-      "wr": 53.8,
-      "t": 169,
-      "buy_pf": 1.362,
-      "buy_t": 35,
-      "sell_pf": 1.587,
-      "sell_t": 134
-    },
-    "BERA-USDT-SWAP": {
-      "pf": 2.172,
-      "wr": 66.3,
-      "t": 252,
-      "buy_pf": 1.927,
-      "buy_t": 67,
-      "sell_pf": 2.367,
-      "sell_t": 185
+    "APLD-USDT-SWAP": {
+      "pf": 3.378,
+      "wr": 73.2,
+      "t": 1219
     },
     "SHOP-USDT-SWAP": {
-      "pf": 1.943,
-      "wr": 90.9,
-      "t": 11,
-      "buy_pf": 9.9,
-      "buy_t": 2,
-      "sell_pf": 1.158,
-      "sell_t": 9
+      "pf": 3.315,
+      "wr": 67.6,
+      "t": 543
     },
-    "WOO-USDT-SWAP": {
-      "pf": 1.662,
-      "wr": 57.9,
-      "t": 76,
-      "buy_pf": 1.497,
-      "buy_t": 18,
-      "sell_pf": 1.766,
-      "sell_t": 58
+    "CSCO-USDT-SWAP": {
+      "pf": 3.154,
+      "wr": 67.7,
+      "t": 127
     },
-    "STX-USDT-SWAP": {
-      "pf": 1.589,
-      "wr": 54.4,
-      "t": 390,
-      "buy_pf": 2.468,
-      "buy_t": 113,
-      "sell_pf": 1.166,
-      "sell_t": 277
+    "BSP-USDT-SWAP": {
+      "pf": 3.146,
+      "wr": 71.8,
+      "t": 1126
+    },
+    "SMH-USDT-SWAP": {
+      "pf": 3.144,
+      "wr": 72.5,
+      "t": 273
+    },
+    "ANTHROPIC-USDT-SWAP": {
+      "pf": 3.128,
+      "wr": 65.7,
+      "t": 571
     },
     "HYUNDAI-USDT-SWAP": {
-      "pf": 1.796,
-      "wr": 62.9,
-      "t": 62,
-      "buy_pf": 0.464,
-      "buy_t": 4,
-      "sell_pf": 1.98,
-      "sell_t": 58
+      "pf": 3.092,
+      "wr": 68.9,
+      "t": 573
     },
-    "ME-USDT-SWAP": {
-      "pf": 1.591,
-      "wr": 60.4,
-      "t": 182,
-      "buy_pf": 0.978,
-      "buy_t": 52,
-      "sell_pf": 2.081,
-      "sell_t": 130
+    "XIAOMI-USDT-SWAP": {
+      "pf": 3.061,
+      "wr": 68.0,
+      "t": 607
     },
-    "AZTEC-USDT-SWAP": {
-      "pf": 1.701,
-      "wr": 54.8,
-      "t": 104,
-      "buy_pf": 2.33,
-      "buy_t": 23,
-      "sell_pf": 1.536,
-      "sell_t": 81
+    "NVDA-USDT-SWAP": {
+      "pf": 2.977,
+      "wr": 66.6,
+      "t": 350
     },
-    "LITE-USDT-SWAP": {
-      "pf": 1.51,
-      "wr": 52.7,
-      "t": 186,
-      "buy_pf": 1.361,
-      "buy_t": 60,
-      "sell_pf": 1.567,
-      "sell_t": 126
+    "BZ-USDT-SWAP": {
+      "pf": 2.975,
+      "wr": 68.5,
+      "t": 333
     },
-    "MOVE-USDT-SWAP": {
-      "pf": 2.685,
-      "wr": 59.5,
-      "t": 370,
-      "buy_pf": 3.983,
-      "buy_t": 106,
-      "sell_pf": 2.136,
-      "sell_t": 264
+    "ASTS-USDT-SWAP": {
+      "pf": 2.968,
+      "wr": 70.7,
+      "t": 929
     },
-    "CFX-USDT-SWAP": {
-      "pf": 1.681,
-      "wr": 61.2,
-      "t": 103,
-      "buy_pf": 1.558,
-      "buy_t": 24,
-      "sell_pf": 1.733,
-      "sell_t": 79
+    "MARA-USDT-SWAP": {
+      "pf": 2.955,
+      "wr": 75.0,
+      "t": 200
     },
-    "TRUST-USDT-SWAP": {
-      "pf": 11.234,
-      "wr": 71.1,
-      "t": 83,
-      "buy_pf": 10.543,
-      "buy_t": 23,
-      "sell_pf": 11.465,
-      "sell_t": 60
+    "TRUTH-USDT-SWAP": {
+      "pf": 2.95,
+      "wr": 70.7,
+      "t": 624
     },
-    "PROVE-USDT-SWAP": {
-      "pf": 3.038,
+    "ROK-USDT-SWAP": {
+      "pf": 2.943,
+      "wr": 64.1,
+      "t": 368
+    },
+    "XLE-USDT-SWAP": {
+      "pf": 2.922,
+      "wr": 65.4,
+      "t": 127
+    },
+    "XAG-USDT-SWAP": {
+      "pf": 2.913,
+      "wr": 67.3,
+      "t": 508
+    },
+    "GME-USDT-SWAP": {
+      "pf": 2.903,
+      "wr": 66.4,
+      "t": 137
+    },
+    "TWLO-USDT-SWAP": {
+      "pf": 2.903,
+      "wr": 71.6,
+      "t": 651
+    },
+    "USO-USDT-SWAP": {
+      "pf": 2.898,
+      "wr": 66.9,
+      "t": 540
+    },
+    "KITE-USDT-SWAP": {
+      "pf": 2.894,
+      "wr": 75.5,
+      "t": 2151
+    },
+    "TSLA-USDT-SWAP": {
+      "pf": 2.877,
+      "wr": 68.8,
+      "t": 321
+    },
+    "CRWD-USDT-SWAP": {
+      "pf": 2.847,
+      "wr": 73.2,
+      "t": 537
+    },
+    "FWDI-USDT-SWAP": {
+      "pf": 2.845,
+      "wr": 74.8,
+      "t": 1813
+    },
+    "HPE-USDT-SWAP": {
+      "pf": 2.836,
+      "wr": 69.6,
+      "t": 730
+    },
+    "PI-USDT-SWAP": {
+      "pf": 2.817,
       "wr": 70.2,
-      "t": 47,
-      "buy_pf": 2.27,
-      "buy_t": 12,
-      "sell_pf": 3.261,
-      "sell_t": 35
+      "t": 1485
     },
-    "S-USDT-SWAP": {
-      "pf": 1.452,
-      "wr": 53.8,
-      "t": 225,
-      "buy_pf": 1.994,
-      "buy_t": 35,
-      "sell_pf": 1.352,
-      "sell_t": 190
+    "CRWV-USDT-SWAP": {
+      "pf": 2.816,
+      "wr": 72.8,
+      "t": 1079
     },
-    "LRCX-USDT-SWAP": {
-      "pf": 2.535,
-      "wr": 60.0,
-      "t": 25,
-      "buy_pf": 0.998,
-      "buy_t": 11,
-      "sell_pf": 5.82,
-      "sell_t": 14
+    "RIOT-USDT-SWAP": {
+      "pf": 2.793,
+      "wr": 72.6,
+      "t": 1553
     },
-    "BLEND-USDT-SWAP": {
-      "pf": 2.109,
-      "wr": 60.2,
-      "t": 123,
-      "buy_pf": 0.556,
-      "buy_t": 14,
-      "sell_pf": 2.219,
-      "sell_t": 109
+    "SNOW-USDT-SWAP": {
+      "pf": 2.788,
+      "wr": 70.1,
+      "t": 214
     },
-    "ETHFI-USDT-SWAP": {
-      "pf": 1.849,
-      "wr": 63.0,
-      "t": 330,
-      "buy_pf": 2.708,
-      "buy_t": 89,
-      "sell_pf": 1.432,
-      "sell_t": 241
+    "POPMART-USDT-SWAP": {
+      "pf": 2.782,
+      "wr": 66.5,
+      "t": 462
+    },
+    "FLNC-USDT-SWAP": {
+      "pf": 2.771,
+      "wr": 70.2,
+      "t": 974
+    },
+    "ON-USDT-SWAP": {
+      "pf": 2.769,
+      "wr": 64.9,
+      "t": 1087
+    },
+    "BTC-USDT-SWAP": {
+      "pf": 2.761,
+      "wr": 70.0,
+      "t": 564
+    },
+    "ORCL-USDT-SWAP": {
+      "pf": 2.746,
+      "wr": 68.1,
+      "t": 489
+    },
+    "HIMS-USDT-SWAP": {
+      "pf": 2.741,
+      "wr": 72.9,
+      "t": 789
+    },
+    "ACH-USDT-SWAP": {
+      "pf": 2.739,
+      "wr": 73.2,
+      "t": 1802
+    },
+    "SPCX-USDT-SWAP": {
+      "pf": 2.731,
+      "wr": 69.4,
+      "t": 627
+    },
+    "SHLD-USDT-SWAP": {
+      "pf": 2.716,
+      "wr": 68.9,
+      "t": 177
+    },
+    "MOONSHOT-USDT-SWAP": {
+      "pf": 2.715,
+      "wr": 66.1,
+      "t": 772
+    },
+    "USAR-USDT-SWAP": {
+      "pf": 2.703,
+      "wr": 70.3,
+      "t": 988
+    },
+    "NMR-USDT-SWAP": {
+      "pf": 2.702,
+      "wr": 68.1,
+      "t": 1265
+    },
+    "YFI-USDT-SWAP": {
+      "pf": 2.685,
+      "wr": 71.3,
+      "t": 1507
+    },
+    "CL-USDT-SWAP": {
+      "pf": 2.685,
+      "wr": 66.6,
+      "t": 419
+    },
+    "INIT-USDT-SWAP": {
+      "pf": 2.679,
+      "wr": 68.4,
+      "t": 1632
+    },
+    "SMCI-USDT-SWAP": {
+      "pf": 2.678,
+      "wr": 68.3,
+      "t": 945
+    },
+    "BCH-USDT-SWAP": {
+      "pf": 2.663,
+      "wr": 71.8,
+      "t": 1757
+    },
+    "RDDT-USDT-SWAP": {
+      "pf": 2.655,
+      "wr": 71.7,
+      "t": 513
+    },
+    "1INCH-USDT-SWAP": {
+      "pf": 2.645,
+      "wr": 67.2,
+      "t": 1160
+    },
+    "OKTA-USDT-SWAP": {
+      "pf": 2.637,
+      "wr": 69.6,
+      "t": 1014
+    },
+    "CRM-USDT-SWAP": {
+      "pf": 2.636,
+      "wr": 70.7,
+      "t": 522
+    },
+    "ZM-USDT-SWAP": {
+      "pf": 2.635,
+      "wr": 70.2,
+      "t": 611
+    },
+    "SOON-USDT-SWAP": {
+      "pf": 2.635,
+      "wr": 69.1,
+      "t": 1863
+    },
+    "LYTE-USDT-SWAP": {
+      "pf": 2.603,
+      "wr": 70.1,
+      "t": 999
+    },
+    "ONDS-USDT-SWAP": {
+      "pf": 2.6,
+      "wr": 68.9,
+      "t": 781
+    },
+    "ZBT-USDT-SWAP": {
+      "pf": 2.597,
+      "wr": 71.2,
+      "t": 2053
+    },
+    "SIGN-USDT-SWAP": {
+      "pf": 2.594,
+      "wr": 73.5,
+      "t": 1863
+    },
+    "MINIMAX-USDT-SWAP": {
+      "pf": 2.58,
+      "wr": 69.9,
+      "t": 1254
+    },
+    "RDW-USDT-SWAP": {
+      "pf": 2.562,
+      "wr": 68.7,
+      "t": 857
+    },
+    "AUCTION-USDT-SWAP": {
+      "pf": 2.546,
+      "wr": 73.1,
+      "t": 1528
+    },
+    "JELLYJELLY-USDT-SWAP": {
+      "pf": 2.546,
+      "wr": 68.2,
+      "t": 1536
+    },
+    "LPT-USDT-SWAP": {
+      "pf": 2.532,
+      "wr": 73.6,
+      "t": 1732
+    },
+    "AI-USDT-SWAP": {
+      "pf": 2.531,
+      "wr": 71.0,
+      "t": 1757
+    },
+    "AVGO-USDT-SWAP": {
+      "pf": 2.526,
+      "wr": 66.3,
+      "t": 323
+    },
+    "ASTER-USDT-SWAP": {
+      "pf": 2.524,
+      "wr": 71.9,
+      "t": 2044
+    },
+    "BB-USDT-SWAP": {
+      "pf": 2.517,
+      "wr": 69.1,
+      "t": 739
+    },
+    "NBIS-USDT-SWAP": {
+      "pf": 2.51,
+      "wr": 71.6,
+      "t": 1512
+    },
+    "CGNX-USDT-SWAP": {
+      "pf": 2.504,
+      "wr": 66.1,
+      "t": 708
+    },
+    "AMD-USDT-SWAP": {
+      "pf": 2.503,
+      "wr": 64.5,
+      "t": 581
+    },
+    "LQTY-USDT-SWAP": {
+      "pf": 2.501,
+      "wr": 71.4,
+      "t": 1883
+    },
+    "QCOM-USDT-SWAP": {
+      "pf": 2.501,
+      "wr": 69.4,
+      "t": 369
+    },
+    "SIMO-USDT-SWAP": {
+      "pf": 2.497,
+      "wr": 72.4,
+      "t": 1337
+    },
+    "INFQ-USDT-SWAP": {
+      "pf": 2.494,
+      "wr": 72.2,
+      "t": 969
+    },
+    "ASML-USDT-SWAP": {
+      "pf": 2.487,
+      "wr": 67.0,
+      "t": 288
+    },
+    "API3-USDT-SWAP": {
+      "pf": 2.486,
+      "wr": 72.3,
+      "t": 1871
+    },
+    "BIGTIME-USDT-SWAP": {
+      "pf": 2.483,
+      "wr": 69.3,
+      "t": 2098
+    },
+    "FLY-USDT-SWAP": {
+      "pf": 2.476,
+      "wr": 69.5,
+      "t": 1231
+    },
+    "NVDL-USDT-SWAP": {
+      "pf": 2.463,
+      "wr": 65.5,
+      "t": 165
+    },
+    "JNJ-USDT-SWAP": {
+      "pf": 2.455,
+      "wr": 65.4,
+      "t": 301
+    },
+    "LLY-USDT-SWAP": {
+      "pf": 2.444,
+      "wr": 64.9,
+      "t": 291
+    },
+    "O-USDT-SWAP": {
+      "pf": 2.433,
+      "wr": 72.3,
+      "t": 2181
+    },
+    "NOK-USDT-SWAP": {
+      "pf": 2.426,
+      "wr": 69.7,
+      "t": 687
+    },
+    "OKB-USDT-SWAP": {
+      "pf": 2.411,
+      "wr": 70.7,
+      "t": 1608
+    },
+    "COHR-USDT-SWAP": {
+      "pf": 2.406,
+      "wr": 73.4,
+      "t": 1309
+    },
+    "ETH-USDT-SWAP": {
+      "pf": 2.393,
+      "wr": 69.0,
+      "t": 1009
+    },
+    "NG-USDT-SWAP": {
+      "pf": 2.387,
+      "wr": 68.8,
+      "t": 349
+    },
+    "ALAB-USDT-SWAP": {
+      "pf": 2.384,
+      "wr": 70.1,
+      "t": 1084
+    },
+    "NOT-USDT-SWAP": {
+      "pf": 2.377,
+      "wr": 70.8,
+      "t": 1813
+    },
+    "HMSTR-USDT-SWAP": {
+      "pf": 2.377,
+      "wr": 67.9,
+      "t": 1752
+    },
+    "INTC-USDT-SWAP": {
+      "pf": 2.377,
+      "wr": 70.9,
+      "t": 872
+    },
+    "CRCL-USDT-SWAP": {
+      "pf": 2.373,
+      "wr": 70.3,
+      "t": 1601
+    },
+    "QNT-USDT-SWAP": {
+      "pf": 2.346,
+      "wr": 66.8,
+      "t": 996
+    },
+    "HOOD-USDT-SWAP": {
+      "pf": 2.344,
+      "wr": 71.1,
+      "t": 888
     },
     "SAPIEN-USDT-SWAP": {
-      "pf": 1.963,
-      "wr": 55.6,
-      "t": 81,
-      "buy_pf": 2.625,
-      "buy_t": 16,
-      "sell_pf": 1.765,
-      "sell_t": 65
+      "pf": 2.344,
+      "wr": 69.8,
+      "t": 1697
+    },
+    "ALLO-USDT-SWAP": {
+      "pf": 2.335,
+      "wr": 68.3,
+      "t": 2194
+    },
+    "BRETT-USDT-SWAP": {
+      "pf": 2.332,
+      "wr": 74.8,
+      "t": 2504
+    },
+    "LAB-USDT-SWAP": {
+      "pf": 2.325,
+      "wr": 75.1,
+      "t": 2639
+    },
+    "ICX-USDT-SWAP": {
+      "pf": 2.323,
+      "wr": 73.5,
+      "t": 2159
+    },
+    "ZHIPU-USDT-SWAP": {
+      "pf": 2.322,
+      "wr": 69.1,
+      "t": 1620
+    },
+    "CIEN-USDT-SWAP": {
+      "pf": 2.322,
+      "wr": 68.8,
+      "t": 886
+    },
+    "POET-USDT-SWAP": {
+      "pf": 2.312,
+      "wr": 67.3,
+      "t": 1085
+    },
+    "BEAT-USDT-SWAP": {
+      "pf": 2.311,
+      "wr": 72.0,
+      "t": 2862
+    },
+    "HYPE-USDT-SWAP": {
+      "pf": 2.304,
+      "wr": 70.2,
+      "t": 2205
+    },
+    "COIN-USDT-SWAP": {
+      "pf": 2.3,
+      "wr": 71.6,
+      "t": 1259
+    },
+    "NET-USDT-SWAP": {
+      "pf": 2.299,
+      "wr": 69.0,
+      "t": 817
+    },
+    "SENT-USDT-SWAP": {
+      "pf": 2.295,
+      "wr": 70.9,
+      "t": 1655
+    },
+    "DELL-USDT-SWAP": {
+      "pf": 2.294,
+      "wr": 65.6,
+      "t": 759
+    },
+    "ACT-USDT-SWAP": {
+      "pf": 2.294,
+      "wr": 72.1,
+      "t": 2352
+    },
+    "GRASS-USDT-SWAP": {
+      "pf": 2.286,
+      "wr": 72.4,
+      "t": 2656
+    },
+    "ESP-USDT-SWAP": {
+      "pf": 2.284,
+      "wr": 73.2,
+      "t": 2479
+    },
+    "MMT-USDT-SWAP": {
+      "pf": 2.281,
+      "wr": 70.0,
+      "t": 2219
+    },
+    "STABLE-USDT-SWAP": {
+      "pf": 2.273,
+      "wr": 75.9,
+      "t": 1957
+    },
+    "EWY-USDT-SWAP": {
+      "pf": 2.273,
+      "wr": 66.4,
+      "t": 745
+    },
+    "UMA-USDT-SWAP": {
+      "pf": 2.263,
+      "wr": 70.4,
+      "t": 1211
+    },
+    "OFC-USDT-SWAP": {
+      "pf": 2.262,
+      "wr": 70.6,
+      "t": 2356
+    },
+    "MUBARAK-USDT-SWAP": {
+      "pf": 2.26,
+      "wr": 70.0,
+      "t": 2809
+    },
+    "RAVE-USDT-SWAP": {
+      "pf": 2.258,
+      "wr": 70.3,
+      "t": 1842
+    },
+    "BLUR-USDT-SWAP": {
+      "pf": 2.255,
+      "wr": 71.6,
+      "t": 1907
+    },
+    "OP-USDT-SWAP": {
+      "pf": 2.247,
+      "wr": 71.2,
+      "t": 2147
+    },
+    "CXMT-USDT-SWAP": {
+      "pf": 2.244,
+      "wr": 64.4,
+      "t": 1004
+    },
+    "SAMSUNG-USDT-SWAP": {
+      "pf": 2.239,
+      "wr": 70.3,
+      "t": 1170
+    },
+    "GMT-USDT-SWAP": {
+      "pf": 2.231,
+      "wr": 69.2,
+      "t": 1941
+    },
+    "H-USDT-SWAP": {
+      "pf": 2.23,
+      "wr": 72.7,
+      "t": 2649
+    },
+    "BILL-USDT-SWAP": {
+      "pf": 2.227,
+      "wr": 69.6,
+      "t": 2199
+    },
+    "AXS-USDT-SWAP": {
+      "pf": 2.215,
+      "wr": 68.7,
+      "t": 1833
+    },
+    "AVAX-USDT-SWAP": {
+      "pf": 2.215,
+      "wr": 69.0,
+      "t": 1552
+    },
+    "JUP-USDT-SWAP": {
+      "pf": 2.212,
+      "wr": 73.5,
+      "t": 2306
+    },
+    "ONT-USDT-SWAP": {
+      "pf": 2.212,
+      "wr": 70.2,
+      "t": 2389
+    },
+    "KIOXIA-USDT-SWAP": {
+      "pf": 2.207,
+      "wr": 70.7,
+      "t": 1418
+    },
+    "PIPPIN-USDT-SWAP": {
+      "pf": 2.207,
+      "wr": 73.1,
+      "t": 2273
+    },
+    "RVN-USDT-SWAP": {
+      "pf": 2.205,
+      "wr": 73.3,
+      "t": 1918
+    },
+    "METIS-USDT-SWAP": {
+      "pf": 2.192,
+      "wr": 72.3,
+      "t": 2081
+    },
+    "POL-USDT-SWAP": {
+      "pf": 2.191,
+      "wr": 67.9,
+      "t": 2225
+    },
+    "VVV-USDT-SWAP": {
+      "pf": 2.187,
+      "wr": 71.1,
+      "t": 2643
+    },
+    "OPG-USDT-SWAP": {
+      "pf": 2.187,
+      "wr": 68.0,
+      "t": 1939
+    },
+    "KAT-USDT-SWAP": {
+      "pf": 2.187,
+      "wr": 69.9,
+      "t": 1805
+    },
+    "ROBO-USDT-SWAP": {
+      "pf": 2.185,
+      "wr": 71.3,
+      "t": 2286
+    },
+    "AGLD-USDT-SWAP": {
+      "pf": 2.18,
+      "wr": 70.4,
+      "t": 1657
+    },
+    "KSM-USDT-SWAP": {
+      "pf": 2.18,
+      "wr": 71.8,
+      "t": 1839
+    },
+    "BMNR-USDT-SWAP": {
+      "pf": 2.174,
+      "wr": 72.8,
+      "t": 1667
     },
     "BARD-USDT-SWAP": {
-      "pf": 1.796,
-      "wr": 60.2,
-      "t": 108,
-      "buy_pf": 0.619,
-      "buy_t": 21,
-      "sell_pf": 2.433,
-      "sell_t": 87
+      "pf": 2.172,
+      "wr": 70.4,
+      "t": 1699
     },
-    "NEIRO-USDT-SWAP": {
-      "pf": 2.537,
-      "wr": 64.8,
-      "t": 486,
-      "buy_pf": 3.201,
-      "buy_t": 173,
-      "sell_pf": 1.999,
-      "sell_t": 313
+    "MET-USDT-SWAP": {
+      "pf": 2.172,
+      "wr": 72.2,
+      "t": 2598
     },
-    "BIO-USDT-SWAP": {
-      "pf": 1.508,
-      "wr": 60.3,
-      "t": 262,
-      "buy_pf": 1.735,
-      "buy_t": 67,
-      "sell_pf": 1.351,
-      "sell_t": 195
+    "W-USDT-SWAP": {
+      "pf": 2.169,
+      "wr": 72.0,
+      "t": 2045
     },
-    "WET-USDT-SWAP": {
-      "pf": 1.701,
-      "wr": 63.3,
-      "t": 79,
-      "buy_pf": 0.675,
-      "buy_t": 31,
-      "sell_pf": 3.738,
-      "sell_t": 48
+    "GAS-USDT-SWAP": {
+      "pf": 2.169,
+      "wr": 69.9,
+      "t": 2010
     },
-    "MON-USDT-SWAP": {
-      "pf": 1.521,
-      "wr": 58.3,
-      "t": 367,
-      "buy_pf": 1.466,
-      "buy_t": 74,
-      "sell_pf": 1.541,
-      "sell_t": 293
+    "BNB-USDT-SWAP": {
+      "pf": 2.164,
+      "wr": 66.0,
+      "t": 821
     },
-    "GLM-USDT-SWAP": {
-      "pf": 2.217,
+    "MAGIC-USDT-SWAP": {
+      "pf": 2.163,
+      "wr": 67.6,
+      "t": 1493
+    },
+    "YGG-USDT-SWAP": {
+      "pf": 2.162,
+      "wr": 71.7,
+      "t": 2064
+    },
+    "RECALL-USDT-SWAP": {
+      "pf": 2.162,
+      "wr": 72.1,
+      "t": 1913
+    },
+    "LRCX-USDT-SWAP": {
+      "pf": 2.161,
+      "wr": 65.4,
+      "t": 794
+    },
+    "SPK-USDT-SWAP": {
+      "pf": 2.158,
+      "wr": 71.4,
+      "t": 2308
+    },
+    "MSTR-USDT-SWAP": {
+      "pf": 2.151,
+      "wr": 69.8,
+      "t": 1644
+    },
+    "AAVE-USDT-SWAP": {
+      "pf": 2.151,
+      "wr": 69.5,
+      "t": 2155
+    },
+    "WOO-USDT-SWAP": {
+      "pf": 2.151,
+      "wr": 69.9,
+      "t": 1612
+    },
+    "SNDK-USDT-SWAP": {
+      "pf": 2.146,
+      "wr": 69.6,
+      "t": 1407
+    },
+    "EGLD-USDT-SWAP": {
+      "pf": 2.145,
+      "wr": 72.9,
+      "t": 1975
+    },
+    "RENDER-USDT-SWAP": {
+      "pf": 2.138,
+      "wr": 71.7,
+      "t": 2030
+    },
+    "GIGGLE-USDT-SWAP": {
+      "pf": 2.137,
+      "wr": 70.4,
+      "t": 2319
+    },
+    "RKLB-USDT-SWAP": {
+      "pf": 2.131,
+      "wr": 66.0,
+      "t": 815
+    },
+    "WCT-USDT-SWAP": {
+      "pf": 2.131,
+      "wr": 70.1,
+      "t": 1802
+    },
+    "BE-USDT-SWAP": {
+      "pf": 2.129,
+      "wr": 70.6,
+      "t": 1324
+    },
+    "IOST-USDT-SWAP": {
+      "pf": 2.126,
+      "wr": 67.8,
+      "t": 1467
+    },
+    "WLFI-USDT-SWAP": {
+      "pf": 2.123,
+      "wr": 68.0,
+      "t": 1971
+    },
+    "POPCAT-USDT-SWAP": {
+      "pf": 2.122,
+      "wr": 73.2,
+      "t": 2346
+    },
+    "GEV-USDT-SWAP": {
+      "pf": 2.122,
+      "wr": 70.2,
+      "t": 503
+    },
+    "BAND-USDT-SWAP": {
+      "pf": 2.12,
+      "wr": 69.8,
+      "t": 1691
+    },
+    "ENJ-USDT-SWAP": {
+      "pf": 2.117,
+      "wr": 70.2,
+      "t": 1791
+    },
+    "KR200-USDT-SWAP": {
+      "pf": 2.115,
+      "wr": 66.5,
+      "t": 773
+    },
+    "OPENAI-USDT-SWAP": {
+      "pf": 2.112,
       "wr": 66.3,
-      "t": 83,
-      "buy_pf": 1.254,
-      "buy_t": 18,
-      "sell_pf": 2.779,
-      "sell_t": 65
+      "t": 624
+    },
+    "COMP-USDT-SWAP": {
+      "pf": 2.11,
+      "wr": 70.8,
+      "t": 1832
+    },
+    "OSCR-USDT-SWAP": {
+      "pf": 2.109,
+      "wr": 69.5,
+      "t": 1025
+    },
+    "MERL-USDT-SWAP": {
+      "pf": 2.108,
+      "wr": 70.8,
+      "t": 2338
+    },
+    "ARB-USDT-SWAP": {
+      "pf": 2.108,
+      "wr": 70.0,
+      "t": 2180
+    },
+    "NFLX-USDT-SWAP": {
+      "pf": 2.107,
+      "wr": 66.3,
+      "t": 172
+    },
+    "CRO-USDT-SWAP": {
+      "pf": 2.106,
+      "wr": 69.7,
+      "t": 1941
+    },
+    "KGEN-USDT-SWAP": {
+      "pf": 2.103,
+      "wr": 70.4,
+      "t": 2020
+    },
+    "MU-USDT-SWAP": {
+      "pf": 2.103,
+      "wr": 66.5,
+      "t": 975
+    },
+    "MANA-USDT-SWAP": {
+      "pf": 2.101,
+      "wr": 68.9,
+      "t": 1729
+    },
+    "ARM-USDT-SWAP": {
+      "pf": 2.099,
+      "wr": 65.1,
+      "t": 926
     }
   }
 }

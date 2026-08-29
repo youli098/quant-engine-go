@@ -33,7 +33,7 @@ TRAIN_DAYS = 50
 VAL_DAYS = 10
 FUTURE_BARS = 12
 FEE_PCT = 0.08
-MIN_EDGE = 0.25
+MIN_EDGE = 0.6
 MIN_ATR = 0.08
 SAMPLE_STRIDE = 3
 RANDOM_SEED = 42
@@ -236,26 +236,41 @@ def main():
     print(f"  Train: {datetime.fromtimestamp(g_start/1000).strftime('%Y-%m-%d')} -> {datetime.fromtimestamp(train_end/1000).strftime('%Y-%m-%d')}")
     print(f"  Val:   {datetime.fromtimestamp(train_end/1000).strftime('%Y-%m-%d')} -> {datetime.fromtimestamp(val_end/1000).strftime('%Y-%m-%d')}")
 
-    # [2] 训练集
+    # [2] 训练集 (多进程并行)
     print("\n[2/7] 提取训练样本...")
-    X_train_list, y_train_list = [], []
-    for idx, sym in enumerate(sorted(candles5m.keys())):
+    def extract_train(sym):
         bars = candles5m[sym]
         ts = np.array(bars['ts'])
         n = len(ts)
-        if n < 200: continue
+        if n < 200: return None, None
         mask = ts < train_end
-        if mask.sum() < 100: continue
-        period_bars = {k: np.array(v)[mask].tolist() for k, v in bars.items()}
+        if mask.sum() < 100: return None, None
+        period_bars = {}
+        for k, v in bars.items():
+            arr = np.asarray(v)
+            if arr.ndim == 0:
+                continue
+            period_bars[k] = arr[mask].tolist()
         X_feat = feat35(period_bars)
-        if X_feat is None: continue
+        if X_feat is None: return None, None
         atr_arr = X_feat[:, 6]
-        if np.median(atr_arr[-100:]) < MIN_ATR: continue
+        if np.median(atr_arr[-100:]) < MIN_ATR: return None, None
         labels = make_labels(period_bars)
-        if labels is None: continue
-        X_train_list.append(X_feat)
-        y_train_list.append(labels)
-        if idx % 100 == 0: gc.collect()
+        if labels is None: return None, None
+        return X_feat, labels
+    X_train_list, y_train_list = [], []
+    with ThreadPoolExecutor(max_workers=32) as ex:
+        futs = {ex.submit(extract_train, sym): sym for sym in sorted(candles5m.keys())}
+        done = 0
+        for fut in as_completed(futs):
+            done += 1
+            X_feat, labels = fut.result()
+            if X_feat is not None:
+                X_train_list.append(X_feat)
+                y_train_list.append(labels)
+            if done % 50 == 0:
+                print(f"  [{done}/{len(candles5m)}] ...", flush=True)
+                gc.collect()
 
     X_train = np.vstack(X_train_list)
     y_train = np.concatenate(y_train_list)
@@ -274,23 +289,39 @@ def main():
     names = {0:'LONG', 1:'SHORT', 2:'HOLD'}
     print(f"  类别: {dict(zip([names[i] for i in unique], counts))}")
 
-    # [3] 验证集
+    # [3] 验证集 (多进程并行)
     print("\n[3/7] 提取验证样本...")
-    X_val_list, y_val_list = [], []
-    for idx, sym in enumerate(sorted(candles5m.keys())):
+    def extract_val(sym):
         bars = candles5m[sym]
         ts = np.array(bars['ts'])
         n = len(ts)
-        if n < 200: continue
+        if n < 200: return None, None
         mask = (ts >= train_end) & (ts < val_end)
-        if mask.sum() < 50: continue
-        period_bars = {k: np.array(v)[mask].tolist() for k, v in bars.items()}
+        if mask.sum() < 50: return None, None
+        period_bars = {}
+        for k, v in bars.items():
+            arr = np.asarray(v)
+            if arr.ndim == 0:
+                continue
+            period_bars[k] = arr[mask].tolist()
         X_feat = feat35(period_bars)
-        if X_feat is None: continue
+        if X_feat is None: return None, None
         labels = make_labels(period_bars)
-        if labels is None: continue
-        X_val_list.append(X_feat)
-        y_val_list.append(labels)
+        if labels is None: return None, None
+        return X_feat, labels
+    X_val_list, y_val_list = [], []
+    with ThreadPoolExecutor(max_workers=32) as ex:
+        futs = {ex.submit(extract_val, sym): sym for sym in sorted(candles5m.keys())}
+        done = 0
+        for fut in as_completed(futs):
+            done += 1
+            X_feat, labels = fut.result()
+            if X_feat is not None:
+                X_val_list.append(X_feat)
+                y_val_list.append(labels)
+            if done % 50 == 0:
+                print(f"  [{done}/{len(candles5m)}] ...", flush=True)
+                gc.collect()
 
     X_val = np.vstack(X_val_list)
     y_val = np.concatenate(y_val_list)
@@ -313,15 +344,15 @@ def main():
         'objective': 'multiclass',
         'num_class': 3,
         'metric': 'multi_logloss',
-        'n_estimators': 500,
-        'max_depth': 6,
-        'learning_rate': 0.03,
-        'num_leaves': 63,
-        'min_child_samples': 50,
+        'n_estimators': 800,
+        'max_depth': 8,
+        'learning_rate': 0.05,
+        'num_leaves': 127,
+        'min_child_samples': 20,
         'subsample': 0.8,
         'colsample_bytree': 0.8,
         'reg_alpha': 0.5,
-        'reg_lambda': 2.0,
+        'reg_lambda': 0.5,
         'verbose': -1,
         'n_jobs': -1,
         'random_state': RANDOM_SEED,
@@ -345,6 +376,14 @@ def main():
     booster = model.booster_
     mj = booster.dump_model()
     booster.save_model(OUTPUT_TXT)
+
+    # [6.5] 重新生成 val_probs_calib.npz (用新模型在验证集上的预测, 供 export 真Platt校准)
+    print("\n[6.5/7] 生成 val_probs_calib.npz (新模型校准数据)...")
+    val_probs = model.predict_proba(X_val)
+    np.savez(os.path.join(OUT_DIR, 'val_probs_calib.npz'),
+             probs=val_probs.astype(np.float32),
+             labels=y_val.astype(np.int32))
+    print(f"  保存: val_probs_calib.npz ({len(y_val)}样本)")
 
     export = {
         'version': '6.0-triclass',
@@ -389,7 +428,12 @@ def main():
         vi = np.where(mask)[0]
         if len(vi) < 80: return sym, []
         # 切片OOS段数据(保证cl/h/l/feat索引对齐)
-        seg = {k: np.array(v)[vi[0]:vi[-1]+1].tolist() for k, v in c.items()}
+        seg = {}
+        for k, v in c.items():
+            arr = np.asarray(v)
+            if arr.ndim == 0:
+                continue
+            seg[k] = arr[vi[0]:vi[-1]+1].tolist()
         cl = np.array(seg['c'], float); h = np.array(seg['h'], float); l = np.array(seg['l'], float)
         ap = calc_atr_pct(h, l, cl, 14)
         feat = feat35(seg)

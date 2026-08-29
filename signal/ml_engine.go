@@ -245,14 +245,25 @@ func (e *MLEngine) ShouldTradeWithSymbol(symbol string, features []float64, atrP
 		shortThr += 0.05
 	}
 
-	if longProb > longThr && longProb > shortProb && longProb > holdProb {
+	// [2026-08-30 修复] 原逻辑要求 long>short 且 short>long，在单边市里会完全压制一方
+	// 改为：先判 hold 观望，再独立判 long/short，取概率更大的一方
+	if holdProb > e.thresholds.Hold {
+		e.IncHold()
+		return "", holdProb
+	}
+
+	longPass := longProb > longThr && longProb > holdProb
+	shortPass := shortProb > shortThr && shortProb > holdProb
+
+	if longPass && (!shortPass || longProb >= shortProb) {
 		e.IncSignal("buy", longProb)
 		return "buy", longProb
 	}
-	if shortProb > shortThr && shortProb > longProb && shortProb > holdProb {
+	if shortPass && (!longPass || shortProb > longProb) {
 		e.IncSignal("sell", shortProb)
 		return "sell", shortProb
 	}
+
 	e.IncHold()
 	return "", 0
 }
@@ -389,7 +400,6 @@ func (e *MLEngine) ShouldTrade(features []float64, atrPct float64) (direction st
 		return "", holdProb
 	}
 
-	// 动态阈值: 高波动时提高阈值(减少低质量信号)
 	longThr := e.thresholds.Long
 	shortThr := e.thresholds.Short
 	if atrPct > 1.5 {
@@ -397,10 +407,14 @@ func (e *MLEngine) ShouldTrade(features []float64, atrPct float64) (direction st
 		shortThr += 0.05
 	}
 
-	if longProb > longThr && longProb > shortProb && longProb > holdProb {
+	// [2026-08-30 修复] 同 ShouldTradeWithSymbol：去掉 >对立方向 强制条件
+	longPass := longProb > longThr && longProb > holdProb
+	shortPass := shortProb > shortThr && shortProb > holdProb
+
+	if longPass && (!shortPass || longProb >= shortProb) {
 		return "buy", longProb
 	}
-	if shortProb > shortThr && shortProb > longProb && shortProb > holdProb {
+	if shortPass && (!longPass || shortProb > longProb) {
 		return "sell", shortProb
 	}
 	return "", 0
