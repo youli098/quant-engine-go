@@ -1874,15 +1874,19 @@ const app = createApp({
         function getPf14Symbols() {
             try {
                 const meta = smartCoinsMeta.value;
-                // 优先取 all_pf14 (147币全量PF≥1.4)
-                const allCat = meta && meta.categories && meta.categories.all_pf14;
-                if (allCat && Array.isArray(allCat.coins) && allCat.coins.length > 0) {
-                    const sourceList = allCat.coins.map(c => c.symbol);
-                    return autoTrade.tradeType === 'contract'
-                        ? sourceList
-                        : sourceList.map(s => s.replace('-USDT-SWAP', '-USDT'));
+                if (!meta || !meta.categories) return [];
+                // 按优先级查找: all_pf14 > ml_pf14 > pf14
+                const keyOrder = ['all_pf14', 'ml_pf14', 'pf14'];
+                for (const key of keyOrder) {
+                    const cat = meta.categories[key];
+                    if (cat && Array.isArray(cat.coins) && cat.coins.length > 0) {
+                        const sourceList = cat.coins.map(c => c.symbol);
+                        return autoTrade.tradeType === 'contract'
+                            ? sourceList
+                            : sourceList.map(s => s.replace('-USDT-SWAP', '-USDT'));
+                    }
                 }
-                // 回退到顶层 coins (147币)
+                // 回退到顶层 coins
                 if (smartCoins.value && smartCoins.value.length > 0) {
                     const sourceList = smartCoins.value.map(c => c.symbol);
                     return autoTrade.tradeType === 'contract'
