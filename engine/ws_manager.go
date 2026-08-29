@@ -800,12 +800,17 @@ func (w *WSManager) refreshTickersREST(gen int64) {
 		// 每轮刷新符号集，确保前端改符号池后 REST 自动覆盖最新全集
 		buildSymSet()
 		round++
-		resp, err := client.Get(tickerURL)
+		req, _ := http.NewRequest("GET", tickerURL, nil)
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+		resp, err := client.Do(req)
 		if err != nil {
 			failCnt++
 			// 静默刷屏控制：连续失败才打印，避免每3秒一条噪音
 			if failCnt%5 == 0 {
 				log.Printf("[REST兜底] 第%d轮失败(累计失败%d): %v", round, failCnt, err)
+			}
+			if transport, ok := client.Transport.(*http.Transport); ok {
+				transport.CloseIdleConnections()
 			}
 			time.Sleep(3 * time.Second)
 			continue
