@@ -194,6 +194,11 @@ for sym, trs in train_coin_pf.items():
     else:
         direction_stats['excluded'].append((sym, len(bl), len(sh), buy_pf, sell_pf, dir_ratio))
 print(f'测试期PF>=1.4+方向平衡 = {len(pf14_set)}币 (buy={direction_stats["buy_t"]}, sell={direction_stats["sell_t"]}, ratio={direction_stats["buy_t"]/max(direction_stats["sell_t"],1):.2f}) | {time.time()-t0:.1f}s')
+
+# Save excluded coins for frontend
+excluded_data = {sym: {'buy_t': bt, 'sell_t': st, 'buy_pf': bp, 'sell_pf': spr, 'dir_ratio': dr} for sym, bt, st, bp, spr, dr in direction_stats['excluded']}
+json.dump(excluded_data, open(os.path.join(OUT_DIR, 'excluded_coins.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+print(f'排除币已保存 excluded_coins.json ({len(excluded_data)}币) | {time.time()-t0:.1f}s')
 print(f'  方向排除: {len(direction_stats["excluded"])}币 (样本)') 
 for sym,bt,st,bp,spr,dr in direction_stats['excluded'][:5]:
     print(f'    {sym}: buy_t={bt} sell_t={st} buy_pf={bp:.2f} sell_pf={spr:.2f} ratio={dr:.1f}')
