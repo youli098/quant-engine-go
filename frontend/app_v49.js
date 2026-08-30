@@ -1784,8 +1784,7 @@ const app = createApp({
             const allSymbols = new Set();
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
-                // [2026-08-23] 前端只保留一个分类: pf14 (ML v6模型: 全量418币全链路PF≥1.4 → 筛选223币)
-                        if (cat === 'pf14') syms = getPf14Symbols();
+                if (cat === 'pf14') syms = getPf14Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];
@@ -1842,16 +1841,24 @@ const app = createApp({
             return sourceList;
         }
 
-        // 回测稳赚币（数据源 frontend/smart_coins.json，由 cmd/coin_picker 生成）
+        // 回测稳赚币（数据源 frontend/smart_coins.json）
         async function loadSmartCoins() {
             try {
                 const r = await fetch('smart_coins.json', { cache: 'no-store' });
                 if (!r.ok) return;
                 const d = await r.json();
-                smartCoins.value = d.coins || [];
+                // 兼容两种格式: 顶层 coins 数组 或 categories.ml_pf14.coins
+                if (d.coins && Array.isArray(d.coins)) {
+                    smartCoins.value = d.coins;
+                } else if (d.categories) {
+                    const cat = d.categories.ml_pf14 || d.categories.all_pf14 || d.categories.pf14;
+                    if (cat && Array.isArray(cat.coins)) {
+                        smartCoins.value = cat.coins;
+                    }
+                }
                 smartCoinsMeta.value = d;
             } catch (e) {
-                console.warn('smart_coins.json 加载失败（运行 go run ./cmd/coin_picker 生成）', e);
+                console.warn('smart_coins.json 加载失败', e);
             }
         }
 

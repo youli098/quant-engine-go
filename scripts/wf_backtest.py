@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, '.cache_5m_60d.json')
-MODEL = os.path.join(HERE, 'ml_v6_results', 'model_v6_wf.txt')
+MODEL = os.path.join(HERE, "ml_v6_results", "model_v6_wf.txt")
 FEE = 0.08
 
 # === 实盘出场参数 (对齐 trade/executor.go + engine/engine.go) ===
@@ -104,36 +104,44 @@ def feat35(c):
         f[:, 23 + pi] = vol
     return np.nan_to_num(f, 0)
 
-def backtest_window(candles, sym, booster, s, e):
+def backtest_window(candles, sym, booster, ws, we, platt_A=None, platt_B=None, LONG_THR=0.5, SHORT_THR=0.5, HOLD_THR=0.9):
     """对齐实盘出场的回测: SL/TP/盈利回撤/超时"""
     c = candles[sym]
     ts = np.array(c['ts']); n = len(ts)
     if n < 200: return []
-    cl = np.array(c['c'], float); h = np.array(c['h'], float); l = np.array(c['l'], float)
+    
+    # 时间戳 → 索引
+    mask = (ts >= ws) & (ts < we)
+    vi = np.where(mask)[0]
+    if len(vi) < 50: return []
+    s, e = vi[0], vi[-1] + 1
+    
+    cl = np.array(c['c'], float)[s:e]; h = np.array(c['h'], float)[s:e]; l = np.array(c['l'], float)[s:e]
+    o = np.array(c['o'], float)[s:e]
+    ts_seg = ts[s:e]
     ap = atr_pct(h, l, cl, 14)
-    feat = feat35(c)
-    if feat is None: return []
+    feat = feat35({'ts': ts_seg.tolist(), 'c': cl.tolist(), 'h': h.tolist(), 'l': l.tolist(), 'o': o.tolist()})
+    if feat is None or len(feat) == 0: return []
     
-    # 取窗口
-    seg = slice(s, min(e, n - 1))
-    fs = feat[seg]
-    if len(fs) == 0: return []
+    raw = booster.predict(feat, raw_score=True)
+    mx = raw.max(axis=1, keepdims=True)
+    exps = np.exp(raw - mx); probs = exps / exps.sum(axis=1, keepdims=True)
+    if platt_A is not None and platt_B is not None:
+        for i in range(3):
+            p = probs[:, i].copy(); mask = (p > 0) & (p < 1)
+            logit = np.log(p / (1 - p + 1e-10)); cal = 1.0 / (1.0 + np.exp(-(platt_A[i] * logit + platt_B[i]))); p[mask] = cal[mask]; probs[:, i] = p
+    s_sum = probs.sum(axis=1, keepdims=True); probs = probs / s_sum
     
-    probs = booster.predict(fs)
     idx = np.arange(s, min(e, n - 1))
     
     trades = []
-    for k in range(len(idx)):
-        i = idx[k]
-        if i >= n: continue
+    for k in range(len(feat)):
         lp, sp, hp = probs[k, 0], probs[k, 1], probs[k, 2]
         
-        # 信号判定 (对齐 ShouldTradeWithSymbol: 独立判 >thr 和 >hold, 取更大)
-        hold_thr = 0.9
-        if hp > hold_thr:
+        if hp > HOLD_THR:
             continue
-        long_pass = lp > 0.5 and lp > hp
-        short_pass = sp > 0.5 and sp > hp
+        long_pass = lp > LONG_THR and lp >= sp
+        short_pass = sp > SHORT_THR and sp > lp
         
         if long_pass and (not short_pass or lp >= sp):
             direction = 'buy'
@@ -142,36 +150,33 @@ def backtest_window(candles, sym, booster, s, e):
         else:
             continue
         
-        atr_v = ap[i] if i < len(ap) else 1.0
+        atr_v = ap[k] if k < len(ap) else 1.0
         if direction == 'buy':
             sl_pct = max(atr_v * SL_MULT_LONG, SL_FLOOR)
             tp_pct = max(atr_v * TP_MULT, TP_FLOOR)
-            sl_price = cl[i] * (1 - sl_pct / 100)
-            tp_price = cl[i] * (1 + tp_pct / 100)
+            sl_price = cl[k] * (1 - sl_pct / 100)
+            tp_price = cl[k] * (1 + tp_pct / 100)
         else:
             sl_pct = max(atr_v * SL_MULT_SHORT, SL_FLOOR)
             tp_pct = max(atr_v * TP_MULT, TP_FLOOR)
-            sl_price = cl[i] * (1 + sl_pct / 100)
-            tp_price = cl[i] * (1 - tp_pct / 100)
+            sl_price = cl[k] * (1 + sl_pct / 100)
+            tp_price = cl[k] * (1 - tp_pct / 100)
         
         peak_pnl = 0.0
         exit_price = None
         reason = ''
         
-        je = min(i + MAX_HOLD + 1, n)
-        if je <= i + 1:
+        je = min(k + MAX_HOLD + 1, len(cl))
+        if je <= k + 1:
             continue
         
-        for j in range(i + 1, je):
+        for j in range(k + 1, je):
             if direction == 'buy':
-                pnl = (cl[j] / cl[i] - 1) * 100
-                # 止盈
+                pnl = (cl[j] / cl[k] - 1) * 100
                 if cl[j] >= tp_price:
                     exit_price = tp_price; reason = 'TP'; break
-                # 止损
                 if cl[j] <= sl_price:
                     exit_price = sl_price; reason = 'SL'; break
-                # 盈利回撤
                 if pnl > peak_pnl:
                     peak_pnl = pnl
                 if peak_pnl > 0:
@@ -182,7 +187,7 @@ def backtest_window(candles, sym, booster, s, e):
                         if retract > ratio:
                             exit_price = cl[j]; reason = f'DD(peak{peak_pnl:.1f}->cur{pnl:.1f})'; break
             else:
-                pnl = (1 - cl[j] / cl[i]) * 100
+                pnl = (1 - cl[j] / cl[k]) * 100
                 if cl[j] <= tp_price:
                     exit_price = tp_price; reason = 'TP'; break
                 if cl[j] >= sl_price:
@@ -198,11 +203,11 @@ def backtest_window(candles, sym, booster, s, e):
                             exit_price = cl[j]; reason = f'DD(peak{peak_pnl:.1f}->cur{pnl:.1f})'; break
         
         if exit_price is None:
-            exit_price = cl[min(i + MAX_HOLD, n - 1)]
+            exit_price = cl[min(k + MAX_HOLD, len(cl) - 1)]
             reason = f'TIMEOUT({MAX_HOLD}m)'
         
-        pnl = (exit_price / cl[i] - 1) * 100 - FEE if direction == 'buy' else (1 - exit_price / cl[i]) * 100 - FEE
-        trades.append((int(ts[i]), direction, pnl, reason))
+        pnl_final = (exit_price / cl[k] - 1) * 100 - FEE if direction == 'buy' else (1 - exit_price / cl[k]) * 100 - FEE
+        trades.append((int(ts_seg[k]), direction, pnl_final, reason))
     
     return trades
 
@@ -223,8 +228,12 @@ def main():
     g_end = max(candles[sym]['ts'][-1] for sym in candles if len(candles[sym].get('ts', [])) > 100)
     
     booster = lgb.Booster(model_file=MODEL)
-    print(f"模型: {MODEL}")
-    print(f"数据范围: {datetime.utcfromtimestamp(g_start/1000).strftime('%Y-%m-%d')} -> {datetime.utcfromtimestamp(g_end/1000).strftime('%Y-%m-%d')}")
+    # 注意: 新模型 Platt B 为负值会进一步压低概率, 回测用 raw softmax + 自适应阈值
+    # Platt 校准在回测中效果不佳(训练集拟合, 测试集退化), 故回测不用
+    platt_A = None; platt_B = None
+    # raw softmax 概率中位约 0.25, 0.35 仍全拦死; 用 0.2 让信号出来观察稳定性
+    LONG_THR = 0.2; SHORT_THR = 0.2; HOLD_THR = 0.9
+    print(f"模型: {MODEL} (raw softmax, 阈值={LONG_THR})")
     
     # 6 个 5 天窗口
     window_days = 5
@@ -248,7 +257,7 @@ def main():
         
         all_trades = []
         with ThreadPoolExecutor(max_workers=32) as ex:
-            futs = {ex.submit(backtest_window, candles, sym, booster, ws, we): sym for sym in candles}
+            futs = {ex.submit(backtest_window, candles, sym, booster, ws, we, platt_A, platt_B, LONG_THR, SHORT_THR, HOLD_THR): sym for sym in candles}
             for fut in as_completed(futs):
                 sym = futs[fut]
                 try:
@@ -282,7 +291,7 @@ def main():
     print("=" * 60)
     pfs = [r['pf'] for r in results]
     wrs = [r['wr'] for r in results]
-    print(f"  PF 范围: {min(pfs):.2f} ~ {max(pfs)::.2f} | 均值={np.mean(pfs):.2f} 标准差={np.std(pfs):.2f}")
+    print(f"  PF 范围: {min(pfs):.2f} ~ {max(pfs):.2f} | 均值={np.mean(pfs):.2f} 标准差={np.std(pfs):.2f}")
     print(f"  WR 范围: {min(wrs):.1f}% ~ {max(wrs):.1f}% | 均值={np.mean(wrs):.1f}%")
     all_buys = sum(r['buy_n'] for r in results)
     all_sells = sum(r['sell_n'] for r in results)
