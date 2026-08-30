@@ -231,8 +231,8 @@ def main():
     # 注意: 新模型 Platt B 为负值会进一步压低概率, 回测用 raw softmax + 自适应阈值
     # Platt 校准在回测中效果不佳(训练集拟合, 测试集退化), 故回测不用
     platt_A = None; platt_B = None
-    # raw softmax 概率中位约 0.25, 0.35 仍全拦死; 用 0.2 让信号出来观察稳定性
-    LONG_THR = 0.2; SHORT_THR = 0.2; HOLD_THR = 0.9
+    # raw softmax 概率中位约 0.25, 阈值测试: 0.7 和 0.8
+    LONG_THR = 0.8; SHORT_THR = 0.8; HOLD_THR = 0.9
     print(f"模型: {MODEL} (raw softmax, 阈值={LONG_THR})")
     
     # 6 个 5 天窗口

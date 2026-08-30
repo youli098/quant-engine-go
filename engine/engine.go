@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"quant-engine/okx"
 	"quant-engine/signal"
 	"quant-engine/trade"
@@ -853,13 +855,14 @@ func (e *Engine) scanCycle() {
 			mu.Unlock()
 		}(sym)
 	}
-	// 等待所有goroutine完成（最多30秒，防止主循环卡死）
+	// 等待所有goroutine完成（最多120秒，防止主循环卡死）
+	// [2026-08-31 修复] 原30秒在348币全量扫描时频繁超时, 放宽到120秒
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
-	case <-time.After(30 * time.Second):
-		e.addLog("[扫描超时] 30秒未完成，用已收集的候选继续开仓")
+	case <-time.After(120 * time.Second):
+		e.addLog("[扫描超时] 120秒未完成，用已收集的候选继续开仓")
 		// 不return，用已收集的candidates继续执行Phase 2
 	}
 
@@ -1935,15 +1938,23 @@ func (e *Engine) GetSymbols() []string {
 }
 
 func (e *Engine) UpdateSymbols(symbols []string) {
-	// [2026-08-23 Fix] 严格白名单：只保留config.json白名单内的币种
-	// 旧bug: 前端切合约/全选时灌入230币覆盖30币白名单
-	// 新逻辑: 无论传多少币，只允许白名单内的币种进入扫描池
-	e.mu.RLock()
-	whitelist := make(map[string]bool, len(e.symbols))
-	for _, s := range e.symbols {
+	// [2026-08-31 修复] 白名单改为模型筛选的PF>=1.4币种(348), 不再用e.symbols(config 200币)
+	// Reference: sweep_sltp_aligned.py 验证 PF=2.19 (阈值0.5/TP×8/持仓60m)
+	// 旧逻辑: whitelist=e.symbols(config 200币), 前端传模型348币被砍到151(交集)
+	// 新逻辑: whitelist=模型symbols_v6.json的348币, 前端传348全过, 传多也不超348
+	whitelist := make(map[string]bool)
+	modelSyms := loadModelPf14SymbolsFromEngine()
+	for _, s := range modelSyms {
 		whitelist[s] = true
 	}
-	e.mu.RUnlock()
+	if len(whitelist) == 0 {
+		// 兜底: 模型币表读取失败, 退回e.symbols
+		e.mu.RLock()
+		for _, s := range e.symbols {
+			whitelist[s] = true
+		}
+		e.mu.RUnlock()
+	}
 
 	filtered := make([]string, 0, len(symbols))
 	for _, s := range symbols {
@@ -2560,4 +2571,35 @@ func (e *Engine) cleanExpiredCooldowns() {
 			delete(e.signalCooldown, sym)
 		}
 	}
+}
+
+// loadModelPf14SymbolsFromEngine 读取模型筛选产出的 PF>=1.4 币种列表
+// [2026-08-31 修复] 引擎白名单改用模型348币, 不再用e.symbols(config 200币, 与模型交集仅151)
+func loadModelPf14SymbolsFromEngine() []string {
+	exePath, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	base := filepath.Dir(exePath) // quant-engine-go/
+	candidates := []string{
+		filepath.Join(base, "scripts", "ml_v6_results", "symbols_v6.json"),
+		filepath.Join(base, "ml_v6_results", "symbols_v6.json"),
+	}
+	var data []byte
+	for _, p := range candidates {
+		if d, e := os.ReadFile(p); e == nil {
+			data = d
+			break
+		}
+	}
+	if data == nil {
+		return nil
+	}
+	var parsed struct {
+		Pf14 []string `json:"pf14"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil
+	}
+	return parsed.Pf14
 }

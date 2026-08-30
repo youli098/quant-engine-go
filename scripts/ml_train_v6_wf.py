@@ -9,7 +9,7 @@ HERE=os.path.dirname(os.path.abspath(__file__))
 CACHE=os.path.join(HERE,'.cache_5m_60d.json')
 OUT_DIR=os.path.join(HERE,'ml_v6_results')
 TRAIN_DAYS=40; TEST_DAYS=20
-FUTURE_BARS=12; FEE_PCT=0.08; MIN_EDGE=0.25; SAMPLE_STRIDE=3
+FUTURE_BARS=12; FEE_PCT=0.08; FEE=0.08; MIN_EDGE=0.25; SAMPLE_STRIDE=3
 SL_S=8.0; SL_L=12.0; TP=5.0; SL_FLOOR=3.0; MAX_HOLD=120
 SLIPPAGE=0.05
 LT=0.5;ST=0.5;HT=0.9
@@ -46,40 +46,26 @@ def atr_pct(h,l,c,p=14):
     a=np.zeros(n);a[p]=np.mean(tr[1:p+1])
     for i in range(p+1,n):a[i]=(a[i-1]*(p-1)+tr[i])/p
     return np.where(c>0,a/c*100,0)
+# [2026-08-30 修复] 用 feat_align.extract_ml_features_aligned (对齐Go实盘 ml_feature.go)
+# 替代原 leaky feat35 (原版 basis=np.convolve(mode='same') 中心化窗口=前视泄漏, 且后9维恒0)
+# 取 [:35] 与 Go 推理 featSlice[:35] 完全一致
+from feat_align import extract_ml_features_aligned
+
 def feat35(c):
-    """生产对齐的 feat35 (含当前bar信息)"""
-    n=len(c['ts'])
-    if n<80:return None
-    cl=np.array(c['c'],float);o=np.array(c['o'],float);h=np.array(c['h'],float);l=np.array(c['l'],float)
-    e12=ema(cl,12);e20=ema(cl,20);e26=ema(cl,26);e50=ema(cl,50);e80=ema(cl,80)
-    r14=rsi(cl,14);ap=atr_pct(h,l,cl,14);dif=e12-e26;dea=ema(dif,9);hist=2*(dif-dea)
-    basis=np.convolve(cl,np.ones(20)/20,mode='same')
-    std=np.array([np.std(cl[max(0,i-19):i+1]) for i in range(n)]);bm=basis;bs=std
-    f=np.zeros((n,35))
-    f[:,0]=np.where(e20>1e-10,(cl-e20)/np.where(e20>1e-10,e20,1)*100,0)
-    f[:,1]=np.where(e50>1e-10,(cl-e50)/np.where(e50>1e-10,e50,1)*100,0)
-    f[:,2]=np.where(e80>1e-10,(cl-e80)/np.where(e80>1e-10,e80,1)*100,0)
-    f[:,3]=np.where(e50>1e-10,(e20-e50)/np.where(e50>1e-10,e50,1)*100,0)
-    f[:,4]=np.where(e80>1e-10,(e50-e80)/np.where(e80>1e-10,e80,1)*100,0)
-    f[:,5]=r14;f[:,6]=ap;f[:,7]=dif;f[:,8]=dea;f[:,9]=hist
-    f[:,10]=np.where(bm>1e-10,(bm-2*bs)/np.where(bm>1e-10,bm,1)*100,0)
-    f[:,11]=np.where(bs>1e-10,(cl-(bm-2*bs))/(4*np.where(bs>1e-10,bs,1))*100-50,0)
-    for pi,p in enumerate([1,3,6,12,24,48]):
-        ret=np.zeros(n)
-        if p<n:ret[p:]=(cl[p:]-cl[:-p])/np.where(cl[:-p]>1e-10,cl[:-p],1)*100
-        f[:,12+pi]=ret
-    f[:,18]=np.where(cl>1e-10,(h-l)/np.where(cl>1e-10,cl,1)*100,0)
-    f[:,19]=np.where((h-l)>1e-10,(cl-o)/np.where((h-l)>1e-10,(h-l),1)*100,0)
-    for pi,p in enumerate([5,10,20]):
-        mom=np.zeros(n)
-        if p<n:mom[p:]=(cl[p:]-cl[:-p])/np.where(cl[:-p]>1e-10,cl[:-p],1)*100
-        f[:,20+pi]=mom
-    logret=np.diff(np.log(cl+1e-10))
-    for pi,p in enumerate([10,20,40]):
-        vol=np.zeros(n)
-        for i in range(p,n):vol[i]=np.std(logret[i-p:i])*100 if i-p>0 else 0
-        f[:,23+pi]=vol
-    return np.nan_to_num(f,0)
+    """对齐 Go 实盘的 35维特征 (causal, 无泄漏), 返回 (n,35) 或 None"""
+    n = len(c['ts'])
+    if n < 80:
+        return None
+    ts = np.array(c['ts'], int)
+    o = np.array(c['o'], float)
+    h = np.array(c['h'], float)
+    l = np.array(c['l'], float)
+    cl = np.array(c['c'], float)
+    v = np.array(c.get('v', [0.0] * n), float)
+    f = extract_ml_features_aligned(ts, o, h, l, cl, v)
+    if f is None:
+        return None
+    return f[:, :35]
 def make_labels(bars):
     n=len(bars['ts'])
     if n<FUTURE_BARS+50:return None
@@ -102,7 +88,8 @@ def run_period(candles, sym, s, e, booster):
     n = len(cl)
     if n < 100: return []
     c_dict = {'ts': ts.tolist(), 'c': cl.tolist(), 'o': ((h+l)/2).tolist(),
-              'h': h.tolist(), 'l': l.tolist()}
+              'h': h.tolist(), 'l': l.tolist(),
+              'v': np.array(candles[sym].get('v', [0.0]*len(ts)))[s:e].tolist()}
     feat = feat35(c_dict)
     if feat is None: return []
     ap = atr_pct(h, l, cl, 14)
@@ -177,7 +164,7 @@ X_train,y_train=[],[]
 for sym,c,ts,cl,h,l in jobs:
     mask=ts<TRAIN_END
     if mask.sum()<100:continue
-    pb={k:np.array(v)[mask].tolist() for k,v in c.items()}
+    pb={k:np.array(v)[mask].tolist() for k,v in c.items() if k in ('ts','o','h','l','c','v')}
     feat=feat35(pb)
     if feat is None:continue
     labels=make_labels(pb)
@@ -221,6 +208,9 @@ for sym in sorted(pf14_set):
     for ts_,d,pnl,bars in trades:test_sigs.append((sym,d,pnl,bars))
 
 print(f'测试期({TEST_DAYS}天): {len(test_sigs)}笔 | {time.time()-t0:.1f}s')
+
+# 闸门模拟所需常量 (对齐生产配置)
+MAX_POS = 5; PER_ROUND = 3; EQUITY = 1000.0; LEVERAGE = 13
 
 rb=[pnl for sym,d,pnl,bars in test_sigs if d=='buy']
 rs=[pnl for sym,d,pnl,bars in test_sigs if d=='sell']

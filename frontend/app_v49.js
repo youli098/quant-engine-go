@@ -1784,7 +1784,7 @@ const app = createApp({
             const allSymbols = new Set();
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
-                if (cat === 'pf14') syms = getPf14Symbols();
+                if (cat === 'pf14' || cat === 'ml_pf14') syms = getPf14Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];

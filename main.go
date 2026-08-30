@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	osSignal "os/signal"
+	"path/filepath"
 	"quant-engine/config"
 	"quant-engine/engine"
 	"quant-engine/okx"
@@ -291,9 +292,15 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	{
-		// 更新symbols: 强制用config白名单(278个PF>=1.4), 不信任前端传入
-		// [2026-08-26 修复] 前端localStorage残留5560币 -> UpdateSymbols(5560) -> WS订阅5560 -> 进程崩溃
-		eng.UpdateSymbols(cfg.Symbols)
+		// 更新symbols: 用模型筛选的PF>=1.4币种(348)作为白名单, 而非config硬编码200币
+		// [2026-08-31 修复] 原逻辑用cfg.Symbols(200)当白名单, 与模型348币交集仅151,
+		// 导致前端选ml_pf14分类(348币)被砍到151。现改用模型产出symbols_v6.json(348)
+		modelSyms := loadModelPf14Symbols()
+		if len(modelSyms) > 0 {
+			eng.UpdateSymbols(modelSyms)
+		} else {
+			eng.UpdateSymbols(cfg.Symbols)
+		}
 		// 更新杠杆
 		if body.Leverage != "" {
 			eng.SetLeverage(body.Leverage)
@@ -310,7 +317,11 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			eng.SetDemoMode(false)
 			eng.SyncBalance()
 			// 切换实盘key后重新过滤币种（实盘live合约远多于模拟盘，之前用模拟盘client过滤会误杀）
-			eng.UpdateSymbols(cfg.Symbols)
+			if ms := loadModelPf14Symbols(); len(ms) > 0 {
+				eng.UpdateSymbols(ms)
+			} else {
+				eng.UpdateSymbols(cfg.Symbols)
+			}
 			log.Printf("[启动] 切换到实盘Key")
 		} else if body.Mode == "demo" {
 			// 模拟盘：优先用demo key，没有就用real key
@@ -987,3 +998,35 @@ func noCacheMiddleware(next http.Handler) http.Handler {
 }
 
 var startTime = time.Now()
+
+// loadModelPf14Symbols 读取模型筛选产出的 PF>=1.4 币种列表 (scripts/ml_v6_results/symbols_v6.json)
+// [2026-08-31 修复] 引擎白名单改用模型348币, 不再用config硬编码200币(与模型交集仅151导致砍币)
+func loadModelPf14Symbols() []string {
+	// 从可执行文件所在目录回溯到 scripts/ml_v6_results/symbols_v6.json
+	exePath, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	base := filepath.Dir(exePath) // quant-engine-go/
+	candidates := []string{
+		filepath.Join(base, "scripts", "ml_v6_results", "symbols_v6.json"),
+		filepath.Join(base, "ml_v6_results", "symbols_v6.json"),
+	}
+	var data []byte
+	for _, p := range candidates {
+		if d, e := os.ReadFile(p); e == nil {
+			data = d
+			break
+		}
+	}
+	if data == nil {
+		return nil
+	}
+	var parsed struct {
+		Pf14 []string `json:"pf14"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil
+	}
+	return parsed.Pf14
+}

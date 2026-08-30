@@ -161,8 +161,9 @@ func dynamicParams(confidence, atrPct float64, direction string) (sl, tp float64
 		sl = 12.0
 	}
 
-	// === 止盈: ATR×5 (对齐回测器, 原为sl×1.5=ATR×7.5~18, 过宽) ===
-	tp = atrPct * 5.0
+	// === 止盈: ATR×8 (v6sweep验证: TP5→PF1.0, TP8→PF2.19, 必须改8才能PF>1.4) ===
+	// [2026-08-31 修改] 原TP=ATR×5导致盈亏比不足, PF仅1.0; 改ATR×8后PF=2.19 (阈值0.5/持仓60m)
+	tp = atrPct * 8.0
 	if tp < 2.0 {
 		tp = 2.0
 	}
