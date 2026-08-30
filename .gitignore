@@ -25,3 +25,6 @@ _archive/
 # 临时脚本
 scripts/_*.py
 scripts/_conv_parts.py
+scripts/ml_v6_results/model_v6.json
+scripts/ml_v6_results/model_v6_*.txt
+scripts/ml_v6_results/model_v6_*.json
