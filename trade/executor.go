@@ -2133,16 +2133,16 @@ func (e *Executor) UpdateLastPPLog(symbol string) {
 // 做多降低至1.0%（扫描实证：gate1.0%做多胜率66.9%总+100%，优于线上gate2.0的55.5%胜率+124%——
 // 小资金账户浮盈常仅+1~2%就回落，gate2.0导致大部分做多单够不到保护线；gate1.0让更多单享受保护）。
 // 做空保持2.0%（扫描实证：做空gate2.0+回吐50%总+204%为各档最高，低gate反而降收益）。
-const ddThresholdLong = 2.0  // 做多启用门槛(2026-08-24 全量418币回测: dd=2.0+hold=120min → PF1.90 WF mean=1.777 全窗口>1.4, 优于dd=1.0的PF1.50; 让小资金单子浮盈多跑)
+const ddThresholdLong = 1.0  // 做多启用门槛: 峰值>1%即激活盈利回撤保护
 const ddThresholdShort = 3.0 // 做空盈利回撤保护启用门槛: 峰值>3%才激活(2026-08-18: 2.0→3.0 让赚钱单多跑)
 
 // ddRatioFor 盈利回撤保护的回吐比例；返回 0 表示该方向关闭此机制。
 //
 // 动态回吐（2026-08-06）：峰值越高，回吐比例越小（保护越紧）。
-// 公式: max(0.10, 0.50 - peak*0.05)
-//   峰值 2% → 0.40（宽松，给空间）
-//   峰值 5% → 0.25（中等）
-//   峰值 8% → 0.10（紧，锁利润）
+// 公式: max(0.10, 0.30 - peak*0.05)
+//   峰值 2% → 0.20（收紧锁利）
+//   峰值 4% → 0.10（紧，锁利润）
+//   峰值 6%+ → 0.10（下限）
 func (e *Executor) ddRatioFor(side string, peak float64) float64 {
 	if side == "buy" {
 		return dynamicDDRatioFor(peak, ddThresholdLong)
@@ -2154,7 +2154,7 @@ func dynamicDDRatioFor(peak, gate float64) float64 {
 	if peak <= gate {
 		return 0 // 未达启用门槛，关闭该机制（交给SL接管）
 	}
-	r := 0.50 - peak*0.05
+	r := 0.30 - peak*0.05
 	if r < 0.10 {
 		r = 0.10
 	}
