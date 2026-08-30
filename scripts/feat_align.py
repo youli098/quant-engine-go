@@ -106,7 +106,7 @@ def extract_ml_features_aligned(ts, o, h, l, c, v, funding_rate=0.0, obi=0.0):
     f[:,10] = bb_width
     f[:,11] = bb_pos
     for pi, p in enumerate([1,3,6,12,24,48]):
-        f[pi+p:, 12+pi] = np.where(c[pi+p:]>0, (c[pi+p:]-c[:-pi-p])/c[:-pi-p]*100, 0)
+        f[p:, 12+pi] = np.where(c[p:]>0, (c[p:]-c[:-p])/c[:-p]*100, 0)
     f[:,18] = np.where(c>0, (h-l)/c*100, 0)
     f[:,19] = np.where(h>l, (c-o)/(h-l)*100, 0)
     for pi, p in enumerate([5,10,20]):
@@ -119,12 +119,17 @@ def extract_ml_features_aligned(ts, o, h, l, c, v, funding_rate=0.0, obi=0.0):
             if n >= vp:
                 sw = sliding_window_view(rets_all, vp-1)  # (n-vp+1, vp-1)
                 sd = sw.std(axis=1)
-                f[vp-1:n, 23+pi] = sd
+                f[vp:n, 23+pi] = sd[:n-vp]
     hour = (ts/1000/3600) % 24
     f[:,26] = np.sin(2*np.pi*hour/24)
     f[:,27] = np.cos(2*np.pi*hour/24)
     if n >= 20:
-        vol_mean20 = np.convolve(v, np.ones(20)/20, mode='same')
+        # 修复未来泄漏: 改为截至i的trailing窗口(对齐Go ml_feature.go:180-189, 仅后者推理只用末行故等价)
+        vol_mean20 = np.zeros(n)
+        csum = np.cumsum(v)
+        vol_mean20[19:] = (csum[19:] - np.concatenate([[0.0], csum[:-20]])) / 20.0
+        for j in range(19):
+            vol_mean20[j] = csum[j] / (j + 1)
         f[:,28] = np.where(vol_mean20>0, (v/vol_mean20-1)*100, 0)
     f[:,29] = np.zeros(n)
     # 价格加速度: (c[i]-c[i-1]) - (c[i-1]-c[i-2])
@@ -151,7 +156,12 @@ def extract_ml_features_aligned(ts, o, h, l, c, v, funding_rate=0.0, obi=0.0):
     lower_w = np.where(np.minimum(c,o)>l, np.minimum(c,o)-l, 0)
     f[:,33] = np.where(h>l, lower_w/(h-l)*100, 0)
     if n >= 40:
-        vol40 = np.convolve(v, np.ones(40)/40, mode='same')
+        # 修复未来泄漏: 改为截至i的trailing窗口(对齐Go ml_feature.go:233-241)
+        vol40 = np.zeros(n)
+        csum = np.cumsum(v)
+        vol40[39:] = (csum[39:] - np.concatenate([[0.0], csum[:-40]])) / 40.0
+        for j in range(39):
+            vol40[j] = csum[j] / (j + 1)
         f[:,34] = np.where(vol40>0, (v/vol40-1)*100, 0)
     f[:,35] = funding_rate*100
     f[:,36] = 0

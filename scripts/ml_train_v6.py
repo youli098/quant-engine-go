@@ -16,6 +16,7 @@ ML训练流水线 v6 - 三分类版 (LONG/SHORT/HOLD)
 import json, os, gc
 import numpy as np
 import lightgbm as lgb
+from feat_align import extract_ml_features_aligned
 from sklearn.metrics import classification_report
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import warnings
@@ -27,25 +28,31 @@ OUT_DIR = os.path.join(BASE, 'ml_v6_results')
 OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
 OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
 OUTPUT_SYMS = os.path.join(OUT_DIR, 'symbols_v6_full.json')
+OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, 'symbols_v6.json')  # 前端实际读取(pf14=字符串列表)
+# [2026-08-31] 扫描模式: 写入带 tag 的文件, 不覆盖生产 symbols_v6.json
+SCAN_TAG = os.environ.get('SCAN_TAG', '')
+if SCAN_TAG:
+    OUTPUT_SYMS = os.path.join(OUT_DIR, f'symbols_v6_full_{SCAN_TAG}.json')
+    OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, f'symbols_v6_{SCAN_TAG}.json')
 OUTPUT_THRESH = os.path.join(OUT_DIR, 'thresholds_go.json')
 
-TRAIN_DAYS = 50
+TRAIN_DAYS = 40  # [2026-08-31修复] 改3段不重叠: TRAIN=[0,40d) VAL=[40d,50d) OOS=[50d,60d) (原50d/10d与OOS重叠)
 VAL_DAYS = 10
 FUTURE_BARS = 12
 FEE_PCT = 0.08
-MIN_EDGE = 0.6
+MIN_EDGE = float(os.environ.get('MIN_EDGE', '0.6'))  # [2026-08-31] 扫描可覆盖: MIN_EDGE=0.3/0.4 扩选币池
 MIN_ATR = 0.08
 SAMPLE_STRIDE = 3
 RANDOM_SEED = 42
 MAX_TRAIN_SAMPLES = 800000
 MAX_VAL_SAMPLES = 100000
 
-# 回测参数 (对齐生产)
-SL_MULT_SHORT = 8.0
-SL_MULT_LONG = 12.0
-TP_MULT = 5.0
-SL_FLOOR = 3.0
-MAX_HOLD = 120
+# 回测参数 (对齐生产 multi_strategy.go:139-175 + ml_engine.go:405)
+TP_MULT = 8.0      # TP = atrPct * 8.0
+SL_FLOOR = 1.5     # SL 下限
+SL_CAP = 12.0      # SL 上限
+MAX_HOLD = 18      # 90min / 5m 根数
+# SL 分档: conf>0.7→12, >0.55→10, >0.4→8, else→6
 
 np.random.seed(RANDOM_SEED)
 
@@ -95,57 +102,19 @@ def calc_atr_pct(h, l, c, p=14):
     return np.where(c > 0, a / c * 100, 0)
 
 
-# [2026-08-26 修复] 直接复用 bt_v6_fair.py 的 feat35, 保证特征空间和生产一致
-# from bt_v6_fair import feat35, _ema, calc_rsi, atr_pct as calc_atr_pct
-
-def _ema_local(s, p):
-    s = np.asarray(s, dtype=np.float64); n = len(s); out = np.zeros(n)
-    if n < p: return out
-    k = 2.0/(p+1); out[p-1] = np.mean(s[:p])
-    for i in range(p, n):
-        out[i] = s[i]*k + out[i-1]*(1-k)
-    return out
-
+# [2026-08-31 修复] P0-1/P0-2: 直接复用 feat_align.extract_ml_features_aligned, 取[:35]
+# 严格对齐 Go ExtractMLFeatures。BB/vol 用 trailing 窗口(无未来泄漏), 满35维。
+# 注意: feat_align 内部不转换 ts, 需传 ndarray(int ms)
+# 保留 None 返回: 当窗口不足80根时返回None, 上层 extract_train/val 会跳过该币
 def feat35(c):
-    """35维特征 (对齐生产 ExtractMLFeatures)"""
     n = len(c['ts'])
-    if n < 80: return None
-    cl = np.array(c['c'], float); o = np.array(c['o'], float)
-    h = np.array(c['h'], float); l = np.array(c['l'], float)
-    e12=ema(cl,12); e20=ema(cl,20); e26=ema(cl,26); e50=ema(cl,50); e80=ema(cl,80)
-    r14=rsi(cl,14); ap=calc_atr_pct(h,l,cl,14)
-    dif=e12-e26; dea=ema(dif,9); hist=2*(dif-dea)
-    basis=np.convolve(cl, np.ones(20)/20, mode='same')
-    std=np.array([np.std(cl[max(0,i-19):i+1]) for i in range(n)])
-    bm=basis; bs=std
-    f=np.zeros((n,35))
-    f[:,0]=np.where(e20>1e-10,(cl-e20)/np.where(e20>1e-10,e20,1)*100,0)
-    f[:,1]=np.where(e50>1e-10,(cl-e50)/np.where(e50>1e-10,e50,1)*100,0)
-    f[:,2]=np.where(e80>1e-10,(cl-e80)/np.where(e80>1e-10,e80,1)*100,0)
-    f[:,3]=np.where(e50>1e-10,(e20-e50)/np.where(e50>1e-10,e50,1)*100,0)
-    f[:,4]=np.where(e80>1e-10,(e50-e80)/np.where(e80>1e-10,e80,1)*100,0)
-    f[:,5]=r14; f[:,6]=ap; f[:,7]=dif; f[:,8]=dea; f[:,9]=hist
-    f[:,10]=np.where(bm>1e-10,(bm-2*bs)/np.where(bm>1e-10,bm,1)*100,0)
-    f[:,11]=np.where(bs>1e-10,(cl-(bm-2*bs))/(4*np.where(bs>1e-10,bs,1))*100-50,0)
-    for pi,p in enumerate([1,3,6,12,24,48]):
-        ret=np.zeros(n)
-        if p<n: ret[p:]=(cl[p:]-cl[:-p])/np.where(cl[:-p]>1e-10,cl[:-p],1)*100
-        f[:,12+pi]=ret
-    f[:,18]=np.where(cl>1e-10,(h-l)/np.where(cl>1e-10,cl,1)*100,0)
-    f[:,19]=np.where((h-l)>1e-10,(cl-o)/np.where((h-l)>1e-10,(h-l),1)*100,0)
-    for pi,p in enumerate([5,10,20]):
-        mom=np.zeros(n)
-        if p<n: mom[p:]=(cl[p:]-cl[:-p])/np.where(cl[:-p]>1e-10,cl[:-p],1)*100
-        f[:,20+pi]=mom
-    logret = np.diff(np.log(cl+1e-10))
-    for pi,p in enumerate([10,20,40]):
-        vol=np.zeros(n)
-        for i in range(p,n):
-            vol[i]=np.std(logret[i-p:i])*100 if i-p>0 else 0
-        f[:,23+pi]=vol
-    hrs=np.array([(t/1000/3600)%24 for t in c['ts']])
-    f[:,26]=np.sin(2*np.pi*hrs/24); f[:,27]=np.cos(2*np.pi*hrs/24)
-    return np.nan_to_num(f,0)
+    if n < 80:
+        return None
+    ts = np.array(c['ts'], int)
+    f = extract_ml_features_aligned(ts, c['o'], c['h'], c['l'], c['c'], c['v'])
+    if f is None:
+        return None
+    return f[:n, :35]
 
 
 def make_labels(bars):
@@ -167,7 +136,12 @@ def make_labels(bars):
 
 
 def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym):
-    """OOS回测, 返回 trades list"""
+    """OOS回测, 严格对齐生产 multi_strategy.go:139-175 + ml_engine.go:405
+    - 阈值: hold>0.90; long/short 各自独立 >0.50; atrPct>1.5 阈值各+0.05
+    - TP = atrPct*8.0 (clamp[2,12]); SL = atrPct*slMult (clamp[1.5,12])
+    - slMult: conf>0.7→12, >0.55→10, >0.4→8, else→6
+    - MAX_HOLD = 18根5m(90min)
+    """
     trades = []
     idx = np.arange(s, min(e, len(cl)-1))
     if len(idx) == 0: return trades
@@ -175,29 +149,32 @@ def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym):
     probs = pred_fn(feats_seg)
     for k, i in enumerate(idx):
         lp, sp, hp = probs[k, 0], probs[k, 1], probs[k, 2]
-        ht = 0.9  # hold threshold
-        if hp > ht:
-            continue  # HOLD, 不开仓
-        # [2026-08-26 修复] 3分类softmax归一化后概率各~0.33, 原lp>0.5太严
-        # 改为: 只需lp/sp是三者最大且>0.3(略高于随机)
-        if lp > sp and lp > hp and lp > 0.30:
-            direction = 'buy'
-        elif sp > lp and sp > hp and sp > 0.30:
-            direction = 'sell'
-        else:
-            continue
+        thr_l = 0.50; thr_s = 0.50
         atr_v = ap[i] if i < len(ap) else 1.0
+        if atr_v > 1.5:
+            thr_l += 0.05; thr_s += 0.05
+        if hp > 0.90:
+            continue
+        longP = (lp >= thr_l) and (lp >= sp)
+        shortP = (sp >= thr_s) and (sp >= lp)
+        if not longP and not shortP:
+            continue
+        direction = 'buy' if longP else 'sell'
+        conf = max(lp, sp)
+        # SL 分档 (对齐 multi_strategy.go:144-152)
+        if conf > 0.7: sl_mult = 12.0
+        elif conf > 0.55: sl_mult = 10.0
+        elif conf > 0.4: sl_mult = 8.0
+        else: sl_mult = 6.0
+        sl_pct = min(max(atr_v * sl_mult, SL_FLOOR), SL_CAP)
+        tp_pct = min(max(atr_v * TP_MULT, 2.0), SL_CAP)
         if direction == 'buy':
-            sl = max(atr_v * SL_MULT_LONG, SL_FLOOR)
-            tp = max(atr_v * TP_MULT, 2.0)
-            slp = cl[i] * (1 - sl/100); tpp = cl[i] * (1 + tp/100)
+            slp = cl[i] * (1 - sl_pct/100); tpp = cl[i] * (1 + tp_pct/100)
             j_end = min(i + MAX_HOLD + 1, len(cl))
             hit_sl = np.argmax(l[i+1:j_end] <= slp) if j_end > i+1 else 0
             hit_tp = np.argmax(h[i+1:j_end] >= tpp) if j_end > i+1 else 0
         else:
-            sl = max(atr_v * SL_MULT_SHORT, SL_FLOOR)
-            tp = max(atr_v * TP_MULT, 2.0)
-            slp = cl[i] * (1 + sl/100); tpp = cl[i] * (1 - tp/100)
+            slp = cl[i] * (1 + sl_pct/100); tpp = cl[i] * (1 - tp_pct/100)
             j_end = min(i + MAX_HOLD + 1, len(cl))
             hit_sl = np.argmax(h[i+1:j_end] >= slp) if j_end > i+1 else 0
             hit_tp = np.argmax(l[i+1:j_end] <= tpp) if j_end > i+1 else 0
@@ -230,8 +207,9 @@ def main():
         if len(candles5m[sym].get('ts', [])) > 100:
             all_ts.append(candles5m[sym]['ts'][0])
     g_start = min(all_ts)
-    train_end = g_start + TRAIN_DAYS * 86400000
-    val_end = train_end + VAL_DAYS * 86400000
+    train_end = g_start + TRAIN_DAYS * 86400000          # [0,40d) 训练
+    val_end = train_end + VAL_DAYS * 86400000            # [40d,50d) 验证
+    # [2026-08-31修复] OOS 取 [50d,60d) 与 VAL 不重叠 (原 end-10d 与 VAL 重叠)
     from datetime import datetime
     print(f"  Train: {datetime.fromtimestamp(g_start/1000).strftime('%Y-%m-%d')} -> {datetime.fromtimestamp(train_end/1000).strftime('%Y-%m-%d')}")
     print(f"  Val:   {datetime.fromtimestamp(train_end/1000).strftime('%Y-%m-%d')} -> {datetime.fromtimestamp(val_end/1000).strftime('%Y-%m-%d')}")
@@ -415,9 +393,10 @@ def main():
 
     # [7] OOS回测 + 筛选PF>=1.4币
     print("\n[7/7] OOS回测 + 筛选PF>=1.4币...")
-    # [2026-08-26 修复] OOS取数据最后10天, 不超出数据范围
-    OOS_END = g_start + int(60 * 86400000)  # 数据结束(60天)
-    OOS_START = OOS_END - int(10 * 86400000)  # 最后10天
+    # [2026-08-31修复] OOS 取 [50d,60d) 与 VAL 不重叠 (原 end-10d 与 VAL 重叠)
+    OOS_END = g_start + int(60 * 86400000)   # 数据结束(60天)
+    OOS_START = OOS_END - int(10 * 86400000)  # [50d,60d) 最后10天 = 测试期
+    assert OOS_START >= val_end, f"OOS与VAL重叠: OOS_START={OOS_START} val_end={val_end}"
 
     def bt_worker(sym):
         c = candles5m[sym]
@@ -458,16 +437,13 @@ def main():
             if done % 100 == 0:
                 print(f"  [{done}/{len(candles5m)}] {len(coin_stats)}币")
 
-    # [2026-08-26 修复] 原逻辑: 无限同时持仓, 每根K线都开仓, 回测PF偏乐观
-    # 修复: 加严格筛选条件
-    # 1. PF>=2.0 (更稳健)
-    # 2. 最少100笔交易(样本足够)
-    # 3. 最多200币(按PF排序Top N, 避免实盘信号冲突)
-    MIN_TRADES = 100
-    PF_THRESHOLD = 2.0
+    # [2026-08-31修复] 用户明确要求 PF>=1.4 (原脚本 PF_THRESHOLD=2.0 与需求矛盾)
+    # 筛选条件: PF>=1.4 + 最少100笔交易(样本足够) + 最多200币(按PF排序Top N)
+    MIN_TRADES = int(os.environ.get('MIN_TRADES', '100'))  # [2026-08-31] 扫描可覆盖: 50 放样本少币
+    PF_THRESHOLD = 1.4
     MAX_COINS = 200
-    
-    passed = {s: v for s, v in coin_stats.items() 
+
+    passed = {s: v for s, v in coin_stats.items()
               if v['pf'] >= PF_THRESHOLD and v['t'] >= MIN_TRADES}
     # 按PF排序, 取Top MAX_COINS
     passed = dict(sorted(passed.items(), key=lambda x: -x[1]['pf'])[:MAX_COINS])
@@ -480,12 +456,16 @@ def main():
             pf = abs(sum(w)/sum(lo)) if lo and sum(lo) != 0 else 9.9
             print(f"  入选币聚合: 交易={len(pt)} PF={pf:.3f} WR={len(w)/len(pn)*100:.1f}%")
 
-    # 导出入选币
-    out_syms = {s: {'pf': round(v['pf'], 3), 'wr': round(v['wr'], 1), 't': v['t']}
-                for s, v in passed.items()}
-    with open(OUTPUT_SYMS, 'w', encoding='utf-8') as f:
-        json.dump({'pf14': out_syms}, f, ensure_ascii=False, indent=2)
-    print(f"  [导出] {len(out_syms)}币 -> {OUTPUT_SYMS}")
+    # [2026-08-31修复] F: 前端 loadModelPf14Symbols 读取 symbols_v6.json 的 pf14=字符串列表
+    # 原脚本只导出 symbols_v6_full.json(dict) 导致前端分类永不更新 -> 改为导出正确文件
+    out_syms_dict = {s: {'pf': round(v['pf'], 3), 'wr': round(v['wr'], 1), 't': v['t']}
+                     for s, v in passed.items()}
+    with open(OUTPUT_SYMS, 'w', encoding='utf-8') as f:  # symbols_v6_full.json (dict, 供回测)
+        json.dump({'pf14': out_syms_dict}, f, ensure_ascii=False, indent=2)
+    # symbols_v6.json: 前端实际读取, pf14=字符串列表
+    with open(OUTPUT_SYMS_JSON, 'w', encoding='utf-8') as f:
+        json.dump({'pf14': list(passed.keys()), 'stable': []}, f, ensure_ascii=False, indent=2)
+    print(f"  [导出] {len(passed)}币 -> {OUTPUT_SYMS} + {OUTPUT_SYMS_JSON}")
 
     # 导出阈值
     thresh = {
@@ -498,11 +478,16 @@ def main():
 
     # 自检
     print("\n自检:")
+    assert feature_count == 35, f"特征维度异常: {feature_count} (必须为35)"
+    assert OOS_START >= val_end, f"OOS与VAL重叠: OOS_START={OOS_START} val_end={val_end}"
+    assert not np.any(np.isnan(X_train[:, 28:])), "vol特征(idx28-34)含NaN"
     val_acc = (model.predict(X_val) == y_val).mean()
     print(f"  val_acc={val_acc:.4f}")
-    print(f"  ✓ 特征维度: {feature_count}")
+    print(f"  ✓ 特征维度: {feature_count} (满35维, 无阉割)")
     print(f"  ✓ 3分类模型 (probs=[long, short, hold])")
     print(f"  ✓ 入选币: {len(passed)}个 (PF>=1.4)")
+    print(f"  ✓ 实盘SLTP对齐: TP=8xATR clamp[2,12] | SL分档[>0.7→12,>0.55→10,>0.4→8,else→6] clamp[1.5,12] | MAX_HOLD=18根(90min) | 阈值0.50/0.50/0.90(atr>1.5各+0.05)")
+    print(f"  ✓ 训练/验证/OOS三段不重叠: TRAIN[0,40d) VAL[40d,50d) OOS[50d,60d)")
 
     print("\n" + "="*60)
     print("ML v6 训练完成")

@@ -28,3 +28,12 @@ scripts/_conv_parts.py
 scripts/ml_v6_results/model_v6.json
 scripts/ml_v6_results/model_v6_*.txt
 scripts/ml_v6_results/model_v6_*.json
+
+# 编译产物(机器相关, 大文件, 不入库)
+quant-engine-go.exe
+quant-engine.exe
+
+# 含密钥的配置文件(引擎读 scripts/ml_v6_results/thresholds_go.json, 根目录thresholds_go.json是死文件)
+config.json
+thresholds_go.json
+config/_backup/

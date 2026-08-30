@@ -249,6 +249,20 @@ func (c *Client) doRequest(method, path string, body interface{}) ([]byte, error
 			time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 			continue
 		}
+		// [2026-08-31 修复] 代理/网关瞬时故障会返回 HTML 错误页(以 '<' 开头),
+		// 若直接 return 给调用方 json.Unmarshal 会报 "invalid character '<' looking for beginning of value",
+		// 进而污染余额/持仓同步。非2xx 或 HTML 响应一律当作网络错误重试,
+		// 重试耗尽后向上返回 error(不返回裸HTML), 引擎侧仅记日志并自愈, 不会panic。
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			lastErr = fmt.Errorf("OKX HTTP %d (path=%s)", resp.StatusCode, path)
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+			continue
+		}
+		if len(data) > 0 && (data[0] == '<' || bytes.HasPrefix(bytes.TrimSpace(data), []byte("<!"))) {
+			lastErr = fmt.Errorf("OKX返回非JSON响应(疑似代理/网关HTML错误页, %d字节, path=%s)", len(data), path)
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+			continue
+		}
 		return data, nil
 	}
 	if lastErr != nil {
@@ -302,6 +316,17 @@ func (c *Client) doSyncRequest(method, path string) ([]byte, error) {
 			time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 			continue
 		}
+		// [2026-08-31 修复] 同步类(余额/持仓)同样需拦截非2xx与HTML错误页, 否则代理抖动会污染json解析
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			lastErr = fmt.Errorf("OKX HTTP %d (sync, path=%s)", resp.StatusCode, path)
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+			continue
+		}
+		if len(data) > 0 && (data[0] == '<' || bytes.HasPrefix(bytes.TrimSpace(data), []byte("<!"))) {
+			lastErr = fmt.Errorf("OKX返回非JSON响应(同步类, 疑似代理HTML错误页, %d字节, path=%s)", len(data), path)
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+			continue
+		}
 		return data, nil
 	}
 	if lastErr != nil {
@@ -341,6 +366,17 @@ func (c *Client) doPublicRequest(path string) ([]byte, error) {
 		resp.Body.Close()
 		if readErr != nil {
 			return nil, readErr
+		}
+		// [2026-08-31 修复] 公开行情同样拦截非2xx与HTML错误页, 避免代理抖动的HTML污染json解析(0/N假死)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			lastErr = fmt.Errorf("OKX HTTP %d (public, path=%s)", resp.StatusCode, path)
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+			continue
+		}
+		if len(data) > 0 && (data[0] == '<' || bytes.HasPrefix(bytes.TrimSpace(data), []byte("<!"))) {
+			lastErr = fmt.Errorf("OKX返回非JSON响应(公开类, 疑似代理HTML错误页, %d字节, path=%s)", len(data), path)
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+			continue
 		}
 		return data, nil
 	}
