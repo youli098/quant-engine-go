@@ -205,15 +205,25 @@ except Exception as e:
     print(f"  ⚠️ parity 自检异常(未阻塞导出): {e}")
 
 # ============================================================
-# Step 2: 从 symbols_v6_full.json 提取 PF>=1.4 币种 + 阈值
+# Step 2: 从 symbols_v6_wf.json (WF双窗口并集) 提取 PF>=1.4 币种 + 阈值
+# [2026-08-31修复] 单窗口 symbols_v6_full.json 只筛当前窗口, 覆盖度低(~60币);
+# WF双窗口并集消除单窗口幸存者偏差, 覆盖度~117币, 与生产一致。
 # ============================================================
-print("\n[2/4] 提取 PF>=1.4 币种与阈值...")
-with open(SYMBOLS_FULL, 'r', encoding='utf-8') as f:
-    sym_full = json.load(f)
-
-pf14_data = sym_full['pf14']  # {sym: {pf, wr, t, buy_pf, buy_t, sell_pf, sell_t}}
-pf14_syms = sorted(pf14_data.keys(), key=lambda s: pf14_data[s]['pf'], reverse=True)
-print(f"  PF>=1.4: {len(pf14_syms)}币")
+print("\n[2/4] 提取 WF双窗口并集 PF>=1.4 币种与阈值...")
+SYMBOLS_WF = os.path.join(V6_DIR, 'symbols_v6_wf.json')
+if os.path.exists(SYMBOLS_WF):
+    with open(SYMBOLS_WF, 'r', encoding='utf-8') as f:
+        wf_raw = json.load(f)
+    pf14_data = wf_raw.get('detail', {})
+    pf14_syms = sorted(pf14_data.keys(), key=lambda s: pf14_data[s].get('pf', 0), reverse=True)
+    print(f"  WF并集 PF>=1.4: {len(pf14_syms)}币")
+else:
+    print("  ⚠️ symbols_v6_wf.json 缺失, 回退单窗口 symbols_v6_full.json")
+    with open(SYMBOLS_FULL, 'r', encoding='utf-8') as f:
+        sym_full = json.load(f)
+    pf14_data = sym_full['pf14']
+    pf14_syms = sorted(pf14_data.keys(), key=lambda s: pf14_data[s].get('pf', 0), reverse=True)
+    print(f"  单窗口 PF>=1.4: {len(pf14_syms)}币")
 
 # per-coin 阈值: 用全局 (对齐重训统一 0.75, 见 thresholds_go.json 已设)
 per_coin_full = {}

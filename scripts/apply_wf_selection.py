@@ -16,7 +16,7 @@ FRONT = os.path.join(ROOT, 'frontend', 'smart_coins.json')
 wf = json.load(open(WF, encoding='utf-8'))
 pf14 = wf['pf14']
 detail = wf.get('detail', {})
-assert len(pf14) == 116, f'期望116币, 实际{len(pf14)}'
+assert len(pf14) >= 100, f'期望>=100币(并集), 实际{len(pf14)}'
 
 # 1) 引擎白名单
 json.dump({'pf14': pf14, 'stable': []}, open(PROD, 'w', encoding='utf-8'),

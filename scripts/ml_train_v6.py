@@ -27,6 +27,7 @@ CACHE_5M = os.path.join(BASE, '.cache_5m_60d.json')
 OUT_DIR = os.path.join(BASE, 'ml_v6_results')
 OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
 OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
+MODEL_WF = os.path.join(OUT_DIR, 'model_v6_wf.txt')
 OUTPUT_SYMS = os.path.join(OUT_DIR, 'symbols_v6_full.json')
 OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, 'symbols_v6.json')  # 前端实际读取(pf14=字符串列表)
 # [2026-08-31] 扫描模式: 写入带 tag 的文件, 不覆盖生产 symbols_v6.json
@@ -324,7 +325,7 @@ def main():
         'objective': 'multiclass',
         'num_class': 3,
         'metric': 'multi_logloss',
-        'n_estimators': 800,
+        'n_estimators': 2400,
         'max_depth': 8,
         'learning_rate': 0.05,
         'num_leaves': 127,
@@ -356,6 +357,7 @@ def main():
     booster = model.booster_
     mj = booster.dump_model()
     booster.save_model(OUTPUT_TXT)
+    booster.save_model(MODEL_WF)  # export_v6_for_go.py 读取 model_v6_wf.txt, 必须同步更新
 
     # [6.5] 重新生成 val_probs_calib.npz (用新模型在验证集上的预测, 供 export 真Platt校准)
     print("\n[6.5/7] 生成 val_probs_calib.npz (新模型校准数据)...")
