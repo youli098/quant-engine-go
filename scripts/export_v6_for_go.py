@@ -87,8 +87,8 @@ else:
         'feature_names': feature_names,
         'trees': trees_out,
         'best_thresholds': {
-            'long': g_th.get('long', 0.55),
-            'short': g_th.get('short', 0.55),
+            'long': g_th.get("long", 0.50),
+            'short': g_th.get("short", 0.50),
             'hold': 0.90,
         },
     }
@@ -228,10 +228,10 @@ else:
 # per-coin 阈值: 用全局 (对齐重训统一 0.75, 见 thresholds_go.json 已设)
 per_coin_full = {}
 for sym in pf14_syms:
-    per_coin_full[sym] = {'long': g_th.get('long', 0.55), 'short': g_th.get('short', 0.55)}
+    per_coin_full[sym] = {'long': g_th.get("long", 0.50), 'short': g_th.get("short", 0.50)}
 
 thresholds_go = {
-    'global': {'long': g_th.get('long', 0.55), 'short': g_th.get('short', 0.55), 'hold': 0.90},
+    'global': {'long': g_th.get("long", 0.50), 'short': g_th.get("short", 0.50), 'hold': 0.90},
     'per_coin': {},
 }
 out_th = os.path.join(V6_DIR, 'thresholds_go.json')
