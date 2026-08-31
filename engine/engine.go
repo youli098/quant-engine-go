@@ -1088,8 +1088,12 @@ func (e *Engine) scanCycle() {
 		if err != nil {
 			e.addLog(fmt.Sprintf("[开仓失败] %s: %v", c.symbol, err))
 			if strings.Contains(err.Error(), "51001") {
-				e.executor.AddBlacklist(c.symbol, 24*time.Hour)
-				e.addLog(fmt.Sprintf("[黑名单] %s: 合约不存在", c.symbol))
+				// [2026-08-31修复] 51001=合约不存在, 但开仓时设置杠杆/下单瞬时失败也可能带51001
+				// (OKX限流/临时状态/数据延迟)。无差别24h永久拉黑会吞掉大量有效信号。
+				// 改为: 作废规格缓存(下轮重拉真实状态) + 短暂拉黑10分钟, 偶发可恢复。
+				e.client.InvalidateInstruments()
+				e.executor.AddBlacklist(c.symbol, 10*time.Minute)
+				e.addLog(fmt.Sprintf("[黑名单] %s: 51001(可能瞬时), 作废规格缓存+暂停10分钟", c.symbol))
 			}
 			if strings.Contains(err.Error(), "51087") {
 				e.executor.AddBlacklist(c.symbol, 24*time.Hour)
