@@ -169,14 +169,16 @@ func LoadMLEngine(path string) (*MLEngine, error) {
 		}
 		engine.isBinary = true
 	} else {
-		// 标准multiclass格式: num_class * num_trees_per_class 棵树
+		// 标准multiclass格式: LightGBM 按 iteration 交织导出树
+		// position k 的树属于 class (k % num_class), 即 iter j 的 class i 树在位置 j*num_class + i
+		// 必须用 INTERLEAVED 顺序读取, 否则每个class的树集合被打散成三类混合 -> softmax概率全错
 		engine.numClass = raw.NumClass
 		treesPerClass := raw.TreeCount / raw.NumClass
 		engine.trees = make([][]LightGBMTree, raw.NumClass)
 		for i := 0; i < raw.NumClass; i++ {
 			engine.trees[i] = make([]LightGBMTree, 0, treesPerClass)
 			for j := 0; j < treesPerClass; j++ {
-				idx := i*treesPerClass + j
+				idx := j*raw.NumClass + i // [2026-08-31 修复] INTERLEAVED: class i 的第j棵树在位置 j*numClass+i (原BLOCKED: i*treesPerClass+j 是错的)
 				if idx < len(raw.Trees) {
 					engine.trees[i] = append(engine.trees[i], LightGBMTree{Root: raw.Trees[idx].TreeStruct})
 				}

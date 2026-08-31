@@ -149,14 +149,16 @@ def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym):
     probs = pred_fn(feats_seg)
     for k, i in enumerate(idx):
         lp, sp, hp = probs[k, 0], probs[k, 1], probs[k, 2]
-        thr_l = 0.50; thr_s = 0.50
+        thr_l = float(os.environ.get('THR', '0.50')); thr_s = thr_l
         atr_v = ap[i] if i < len(ap) else 1.0
         if atr_v > 1.5:
             thr_l += 0.05; thr_s += 0.05
         if hp > 0.90:
             continue
-        longP = (lp >= thr_l) and (lp >= sp)
-        shortP = (sp >= thr_s) and (sp >= lp)
+        # [2026-08-31 对齐实盘] ShouldTradeWithSymbol 还要求 longProb>holdProb / shortProb>holdProb
+        # 原回测缺这条 -> 虚高buy信号量, 与实盘分布不符
+        longP = (lp >= thr_l) and (lp >= sp) and (lp >= hp)
+        shortP = (sp >= thr_s) and (sp >= lp) and (sp >= hp)
         if not longP and not shortP:
             continue
         direction = 'buy' if longP else 'sell'
@@ -373,7 +375,10 @@ def main():
         'num_class': 3,
         'trees': mj['tree_info'],
         'tree_count': len(mj['tree_info']),
-        'platt_A': [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        # [2026-08-31 修复] platt_A 必须是标量列表[3]float64 (Go rawModel.PlattA 期望标量)
+        # 之前写成3x3单位矩阵 -> json: cannot unmarshal array into Go struct field platt_A of type float64
+        # 无校准: A=1,B=0 (与 Go fallback 等价, 不影响预测)
+        'platt_A': [1.0, 1.0, 1.0],
         'platt_B': [0.0, 0.0, 0.0],
         'best_thresholds': {'long': 0.50, 'short': 0.50, 'hold': 0.90},
         'params': {
