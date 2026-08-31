@@ -87,8 +87,8 @@ else:
         'feature_names': feature_names,
         'trees': trees_out,
         'best_thresholds': {
-            'long': g_th.get('long', 0.5),
-            'short': g_th.get('short', 0.5),
+            'long': g_th.get('long', 0.55),
+            'short': g_th.get('short', 0.55),
             'hold': 0.90,
         },
     }
@@ -218,16 +218,16 @@ print(f"  PF>=1.4: {len(pf14_syms)}币")
 # per-coin 阈值: 用全局 (对齐重训统一 0.75, 见 thresholds_go.json 已设)
 per_coin_full = {}
 for sym in pf14_syms:
-    per_coin_full[sym] = {'long': g_th.get('long', 0.5), 'short': g_th.get('short', 0.5)}
+    per_coin_full[sym] = {'long': g_th.get('long', 0.55), 'short': g_th.get('short', 0.55)}
 
 thresholds_go = {
-    'global': {'long': 0.60, 'short': 0.60, 'hold': 0.90},
+    'global': {'long': g_th.get('long', 0.55), 'short': g_th.get('short', 0.55), 'hold': 0.90},
     'per_coin': {},
 }
 out_th = os.path.join(V6_DIR, 'thresholds_go.json')
 with open(out_th, 'w', encoding='utf-8') as f:
     json.dump(thresholds_go, f, ensure_ascii=False, indent=2)
-print(f"  -> thresholds_go.json (全局0.6生效, per_coin清空)")
+print(f"  -> thresholds_go.json (全局 {g_th.get('long', 0.5)} 生效, 与 best_thresholds 一致, per_coin清空)")
 
 # ============================================================
 # Step 3: 生成前端分类 smart_coins.json

@@ -149,7 +149,7 @@ def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym):
     probs = pred_fn(feats_seg)
     for k, i in enumerate(idx):
         lp, sp, hp = probs[k, 0], probs[k, 1], probs[k, 2]
-        thr_l = float(os.environ.get('THR', '0.50')); thr_s = thr_l
+        thr_l = float(os.environ.get('THR', '0.55')); thr_s = thr_l
         atr_v = ap[i] if i < len(ap) else 1.0
         if atr_v > 1.5:
             thr_l += 0.05; thr_s += 0.05
@@ -380,7 +380,7 @@ def main():
         # 无校准: A=1,B=0 (与 Go fallback 等价, 不影响预测)
         'platt_A': [1.0, 1.0, 1.0],
         'platt_B': [0.0, 0.0, 0.0],
-        'best_thresholds': {'long': 0.50, 'short': 0.50, 'hold': 0.90},
+        'best_thresholds': {'long': 0.55, 'short': 0.55, 'hold': 0.90},
         'params': {
             'future_bars': FUTURE_BARS,
             'fee_pct': FEE_PCT,
@@ -474,8 +474,8 @@ def main():
 
     # 导出阈值
     thresh = {
-        'global': {'long': 0.5, 'short': 0.5, 'hold': 0.9},
-        'per_coin': {s: {'long': 0.5, 'short': 0.5} for s in passed}
+        'global': {'long': 0.55, 'short': 0.55, 'hold': 0.9},
+        'per_coin': {s: {'long': 0.55, 'short': 0.55} for s in passed}
     }
     with open(OUTPUT_THRESH, 'w', encoding='utf-8') as f:
         json.dump(thresh, f, ensure_ascii=False, indent=2)

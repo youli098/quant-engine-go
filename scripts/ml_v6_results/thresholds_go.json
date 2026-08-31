@@ -1,7 +1,7 @@
 {
   "global": {
-    "long": 0.6,
-    "short": 0.6,
+    "long": 0.55,
+    "short": 0.55,
     "hold": 0.9
   },
   "per_coin": {}
