@@ -25,23 +25,23 @@ warnings.filterwarnings('ignore')
 BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE_5M = os.path.join(BASE, '.cache_5m_60d.json')
 OUT_DIR = os.path.join(BASE, 'ml_v6_results')
-OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
-OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
-MODEL_WF = os.path.join(OUT_DIR, 'model_v6_wf.txt')
-OUTPUT_SYMS = os.path.join(OUT_DIR, 'symbols_v6_full.json')
-OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, 'symbols_v6.json')  # 前端实际读取(pf14=字符串列表)
+OUTPUT_MODEL = os.path.join(OUT_DIR, 'sweep_ME0.6', 'model_v6.json')
+OUTPUT_TXT = os.path.join(OUT_DIR, 'sweep_ME0.6', 'model_v6.txt')
+MODEL_WF = os.path.join(OUT_DIR, 'sweep_ME0.6', 'model_v6_wf.txt')
+OUTPUT_SYMS = os.path.join(OUT_DIR, 'sweep_ME0.6', 'symbols_v6_full.json')
+OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, 'sweep_ME0.6', 'symbols_v6.json')  # 前端实际读取(pf14=字符串列表)
 # [2026-08-31] 扫描模式: 写入带 tag 的文件, 不覆盖生产 symbols_v6.json
 SCAN_TAG = os.environ.get('SCAN_TAG', '')
 if SCAN_TAG:
     OUTPUT_SYMS = os.path.join(OUT_DIR, f'symbols_v6_full_{SCAN_TAG}.json')
     OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, f'symbols_v6_{SCAN_TAG}.json')
-OUTPUT_THRESH = os.path.join(OUT_DIR, 'thresholds_go.json')
+OUTPUT_THRESH = os.path.join(OUT_DIR, 'sweep_ME0.6', 'thresholds_go.json')
 
 TRAIN_DAYS = 40  # [2026-08-31修复] 改3段不重叠: TRAIN=[0,40d) VAL=[40d,50d) OOS=[50d,60d) (原50d/10d与OOS重叠)
 VAL_DAYS = 10
 FUTURE_BARS = 12
 FEE_PCT = 0.08
-MIN_EDGE = float(os.environ.get('MIN_EDGE', '0.6'))  # [2026-08-31] 扫描可覆盖: MIN_EDGE=0.3/0.4 扩选币池
+MIN_EDGE = float(os.environ.get('MIN_EDGE', '0.4'))  # [2026-08-31] 0.6->0.4: 激活更多long/short样本(原72.5%被标HOLD导致模型保守少信号)
 MIN_ATR = 0.08
 SAMPLE_STRIDE = 3
 RANDOM_SEED = 42
