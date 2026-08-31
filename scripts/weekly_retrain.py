@@ -62,13 +62,22 @@ def backup_config():
 
 
 def load_syms_from_result():
-    """从训练结果加载入选币"""
-    if not os.path.exists(SYMS_FILE):
-        print(f"❌ 未找到入选币文件: {SYMS_FILE}")
+    """从 WF 双窗口并集结果加载入选币 (消除单窗口幸存者偏差, 覆盖度~117)
+    [2026-08-31修复] 原读 symbols_v6_full.json(单窗口~59币), 现读 symbols_v6_wf.json(并集~117)
+    """
+    WF_FILE = os.path.join(OUT_DIR, 'symbols_v6_wf.json')
+    src = WF_FILE if os.path.exists(WF_FILE) else SYMS_FILE
+    if not os.path.exists(src):
+        print(f"❌ 未找到入选币文件: {src}")
         return None
-    with open(SYMS_FILE, encoding='utf-8') as f:
+    with open(src, encoding='utf-8') as f:
         d = json.load(f)
-    pf14 = d.get('pf14', {})
+    pf14 = d.get('pf14', {}) if 'pf14' in d else d  # wf 文件 top-level pf14 是列表, detail 在 detail 下
+    # symbols_v6_wf.json 结构: {'pf14': [syms], 'detail': {sym: {pf,wr,t}}}
+    if isinstance(pf14, list):
+        # 用 detail 补全 pf/wr/t
+        detail = d.get('detail', {})
+        pf14 = {s: detail.get(s, {'pf': 0, 'wr': 0, 't': 0}) for s in pf14}
     if not pf14:
         print("❌ 入选币列表为空")
         return None
@@ -191,6 +200,29 @@ def main():
     report['steps'].append({'name': '训练', 'ok': ok})
     if not ok:
         print("❌ 训练失败, 终止")
+        return report
+
+    # 2.5 WF 双窗口并集选币 (生成 symbols_v6_wf.json, 覆盖度~117 而非单窗口~59)
+    ok, out = run_cmd(
+        f'{sys.executable} {os.path.join(HERE, "select_wf_multi.py")}',
+        "WF双窗口并集选币",
+        timeout=600
+    )
+    report['steps'].append({'name': 'WF并集选币', 'ok': ok})
+    if not ok:
+        print("❌ WF并集选币失败, 终止")
+        return report
+
+    # 2.6 导出模型 (model_v6.json + thresholds_go.json + 前端分类, 含内置parity自检)
+    # [2026-08-31修复] 原 weekly_retrain 不调 export, 导致 model_v6.json(引擎实际加载)不更新
+    ok, out = run_cmd(
+        f'{sys.executable} {os.path.join(HERE, "export_v6_for_go.py")}',
+        "导出Go模型(model_v6.json)",
+        timeout=300
+    )
+    report['steps'].append({'name': '导出模型', 'ok': ok})
+    if not ok:
+        print("❌ 导出模型失败(内置parity自检未过或异常), 终止")
         return report
 
     # 3. 加载入选币
