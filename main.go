@@ -537,8 +537,9 @@ func handleSymbolsContract(w http.ResponseWriter, r *http.Request) {
 	// 应返回引擎实际扫描池(白名单, 278个PF>=1.4), 而非OKX全量
 	syms := eng.GetSymbols()
 	if len(syms) == 0 {
-		// 兜底: 引擎未就绪时返回白名单配置
-		if cfg != nil {
+		// 兜底: 引擎未就绪时返回模型筛选的PF>=1.4币种
+		syms = loadModelPf14Symbols()
+		if len(syms) == 0 && cfg != nil {
 			syms = cfg.Symbols
 		}
 	}
