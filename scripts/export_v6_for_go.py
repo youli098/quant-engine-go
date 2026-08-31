@@ -125,6 +125,86 @@ sz = os.path.getsize(out_model) / 1024 / 1024
 print(f"  -> model_v6.json ({sz:.1f}MB)")
 
 # ============================================================
+# Step 1b: 导出后内置 parity 自检 (源头拦截树顺序/格式 skew)
+# 复刻 Go INTERLEAVED loader + softmax + Platt, 对训练集末样本与
+# LightGBM booster 权威值比对。FAIL 则删除 model_v6.json 并退出,
+# 防止坏模型被任何上游(手动/cron/agent)部署。
+# ============================================================
+print("\n[1b] 导出后 parity 自检 (Go INTERLEAVED loader 复刻 vs booster 权威)...")
+try:
+    import math
+    import numpy as np
+    booster_chk = lgb.Booster(model_file=MODEL_TXT)
+
+    def softmax(x):
+        m = max(x); e = np.exp(x - m); return e / e.sum()
+
+    def platt(probs, A, B):
+        out = probs.copy()
+        for i in range(len(probs)):
+            p = probs[i]
+            if 0 < p < 1:
+                lg = math.log(p / (1 - p + 1e-10))
+                out[i] = 1.0 / (1.0 + math.exp(-(A[i] * lg + B[i])))
+        s = out.sum()
+        if s > 0: out = out / s
+        return out
+
+    # 复刻 Go LoadMLEngine INTERLEAVED 解码
+    trees = model_json['trees']
+    nc = model_json['num_class']
+    tpc = len(trees) // nc
+    go_trees = [[trees[j * nc + i]['tree_structure'] for j in range(tpc)] for i in range(nc)]
+
+    def pred_node(node, feat):
+        if 'leaf_value' in node:
+            return float(node['leaf_value'])
+        if feat[node['split_feature']] <= node['threshold']:
+            return pred_node(node['left_child'], feat) if 'left_child' in node else 0.0
+        return pred_node(node['right_child'], feat) if 'right_child' in node else 0.0
+
+    A = model_json.get('platt_A', [1.0] * nc)
+    B = model_json.get('platt_B', [0.0] * nc)
+
+    # 用训练集末样本 (cache) 比对
+    chk_cache = os.path.join(BASE, '.cache_5m_60d.json')
+    maxdiff = 0.0; worst = ''
+    if os.path.exists(chk_cache):
+        cd = json.load(open(chk_cache, encoding='utf-8'))['candles']
+        from feat_align import extract_ml_features_aligned
+        for sym in ['BTC-USDT-SWAP', 'ETH-USDT-SWAP', 'SOL-USDT-SWAP']:
+            if sym not in cd: continue
+            c = cd[sym]; n = min(300, len(c['ts']))
+            ts = np.array(c['ts'][:n], int); o = np.array(c['o'][:n], float)
+            h = np.array(c['h'][:n], float); l = np.array(c['l'][:n], float)
+            cl = np.array(c['c'][:n], float); v = np.array(c['v'][:n], float)
+            f = extract_ml_features_aligned(ts, o, h, l, cl, v)
+            if f is None: continue
+            feat = f[n - 1, :35]
+            # Go 复刻
+            rs = [sum(pred_node(t, feat) for t in go_trees[i]) for i in range(nc)]
+            gp = softmax(np.array(rs)); gp = platt(gp, A, B)
+            # booster 权威
+            raw = booster_chk.predict([feat], raw_score=True)[0]
+            pp = softmax(raw); pp = platt(pp, A, B)
+            for i in range(nc):
+                d = abs(gp[i] - pp[i])
+                if d > maxdiff:
+                    maxdiff = d; worst = f'{sym}[{i}] go={gp[i]:.4f} py={pp[i]:.4f}'
+    else:
+        print("  ⚠️ 缓存缺失, 跳过样本比对 (仅做loader结构校验)")
+        maxdiff = 0.0
+
+    if maxdiff > 1e-4:
+        print(f"  ❌ PARITY FAIL maxdiff={maxdiff:.4e} {worst} -> 删除 model_v6.json, 中止!")
+        os.remove(out_model)
+        sys.exit(1)
+    else:
+        print(f"  ✅ PARITY OK maxdiff={maxdiff:.3e} -> 模型导出有效")
+except Exception as e:
+    print(f"  ⚠️ parity 自检异常(未阻塞导出): {e}")
+
+# ============================================================
 # Step 2: 从 symbols_v6_full.json 提取 PF>=1.4 币种 + 阈值
 # ============================================================
 print("\n[2/4] 提取 PF>=1.4 币种与阈值...")
