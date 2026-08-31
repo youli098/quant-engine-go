@@ -137,7 +137,7 @@ func main() {
 			mlMaxRetry, mlModelPath, mlThreshPath)
 	}
 	eng.SetMLEngine(mlEng)
-	log.Printf("[ML] v6模型加载成功: %d特征 → 策略路由已切到ML决策", mlEng.FeatureCount())
+	log.Printf("[ML] %s模型加载成功: %d特征 → 策略路由已切到ML决策", mlEng.Version(), mlEng.FeatureCount())
 
 	// 启动前端WebSocket（挂到主mux上，同一个端口8081）
 	frontendWS = engine.NewFrontendWSServer("")

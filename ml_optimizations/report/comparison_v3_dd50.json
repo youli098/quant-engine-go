@@ -1,0 +1,20 @@
+[
+  {
+    "experiment": "baseline_v3",
+    "oos_pf": 1.682968229107383,
+    "oos_wr": 66.68340867235895,
+    "oos_avg_pnl": 0.2233102627535359,
+    "total_trades": 23892,
+    "daily_trades": 2389.2,
+    "coins_passed": 103
+  },
+  {
+    "experiment": "P0_v3",
+    "oos_pf": 2.0420903153580197,
+    "oos_wr": 69.47640966628308,
+    "oos_avg_pnl": 0.3785511850231652,
+    "total_trades": 13904,
+    "daily_trades": 1390.4,
+    "coins_passed": 147
+  }
+]

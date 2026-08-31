@@ -444,10 +444,11 @@ func (e *Engine) Start() error {
 		e.ClassifyAll()
 	}()
 
-	// 异步：5m/1H/15m 缓存刷新
+	// 异步：5m 缓存刷新（ML路径只用5m，1H/15m旧策略不用）
 	go e.refreshCacheGeneric("5m", e.cache5m, &e._cache5mMu, &e._cache5mTs)
-	go e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
-	go e.refreshCacheGeneric("15m", e.cache15m, &e._cache15mMu, &e._cache15mTs)
+	// 1H/15m预热关闭：ML路径不用，减轻API限流压力
+	// go e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
+	// go e.refreshCacheGeneric("15m", e.cache15m, &e._cache15mMu, &e._cache15mTs)
 	e.addLog("[缓存] 5m/1H/15m K线预热完成（异步后台刷新）")
 
 	// 启动WS
@@ -581,23 +582,23 @@ func (e *Engine) mainLoop() {
 		// 1H缓存每1分钟刷新（方向判断，1H K线每60分钟收一根，1分钟刷够，对齐回测4H方向过滤）
 		// 【P0修复】加 CAS 守卫：单轮刷新 427 币需 ~51 秒 >> 24 秒触发间隔，
 		// 无守卫时上一轮没跑完新一轮又 spawn，goroutine 净积压 ~46/秒。
-		if cycle%12 == 0 {
-			if atomic.CompareAndSwapInt32(&e._refreshing1H, 0, 1) {
-				go func() {
-					defer atomic.StoreInt32(&e._refreshing1H, 0)
-					e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
-				}()
-			}
-		}
-		// 15m缓存每1分钟刷新（方向过滤，回测最优DIR=15m）
-		if cycle%12 == 0 {
-			if atomic.CompareAndSwapInt32(&e._refreshing15m, 0, 1) {
-				go func() {
-					defer atomic.StoreInt32(&e._refreshing15m, 0)
-					e.refreshCacheGeneric("15m", e.cache15m, &e._cache15mMu, &e._cache15mTs)
-				}()
-			}
-		}
+		// 1H/15m缓存刷新关闭：ML路径不用
+		// if cycle%12 == 0 {
+		// 	if atomic.CompareAndSwapInt32(&e._refreshing1H, 0, 1) {
+		// 		go func() {
+		// 			defer atomic.StoreInt32(&e._refreshing1H, 0)
+		// 			e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
+		// 		}()
+		// 	}
+		// }
+		// if cycle%12 == 0 {
+		// 	if atomic.CompareAndSwapInt32(&e._refreshing15m, 0, 1) {
+		// 		go func() {
+		// 			defer atomic.StoreInt32(&e._refreshing15m, 0)
+		// 			e.refreshCacheGeneric("15m", e.cache15m, &e._cache15mMu, &e._cache15mTs)
+		// 		}()
+		// 	}
+		// }
 		// 5m缓存每1分钟刷新（入场信号，5m K线每5分钟收一根，不能太旧）
 		if cycle%12 == 0 {
 			if atomic.CompareAndSwapInt32(&e._refreshing5m, 0, 1) {

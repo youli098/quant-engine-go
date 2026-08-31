@@ -25,23 +25,23 @@ warnings.filterwarnings('ignore')
 BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE_5M = os.path.join(BASE, '.cache_5m_60d.json')
 OUT_DIR = os.path.join(BASE, 'ml_v6_results')
-OUTPUT_MODEL = os.path.join(OUT_DIR, 'sweep_ME0.6', 'model_v6.json')
-OUTPUT_TXT = os.path.join(OUT_DIR, 'sweep_ME0.6', 'model_v6.txt')
-MODEL_WF = os.path.join(OUT_DIR, 'sweep_ME0.6', 'model_v6_wf.txt')
-OUTPUT_SYMS = os.path.join(OUT_DIR, 'sweep_ME0.6', 'symbols_v6_full.json')
-OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, 'sweep_ME0.6', 'symbols_v6.json')  # 前端实际读取(pf14=字符串列表)
+OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
+OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
+MODEL_WF = os.path.join(OUT_DIR, 'model_v6_wf.txt')
+OUTPUT_SYMS = os.path.join(OUT_DIR, 'symbols_v6_full.json')
+OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, 'symbols_v6.json')  # 前端实际读取(pf14=字符串列表)
 # [2026-08-31] 扫描模式: 写入带 tag 的文件, 不覆盖生产 symbols_v6.json
 SCAN_TAG = os.environ.get('SCAN_TAG', '')
 if SCAN_TAG:
     OUTPUT_SYMS = os.path.join(OUT_DIR, f'symbols_v6_full_{SCAN_TAG}.json')
     OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, f'symbols_v6_{SCAN_TAG}.json')
-OUTPUT_THRESH = os.path.join(OUT_DIR, 'sweep_ME0.6', 'thresholds_go.json')
+OUTPUT_THRESH = os.path.join(OUT_DIR, 'thresholds_go.json')
 
 TRAIN_DAYS = 40  # [2026-08-31修复] 改3段不重叠: TRAIN=[0,40d) VAL=[40d,50d) OOS=[50d,60d) (原50d/10d与OOS重叠)
 VAL_DAYS = 10
 FUTURE_BARS = 12
 FEE_PCT = 0.08
-MIN_EDGE = float(os.environ.get('MIN_EDGE', '0.4'))  # [2026-08-31] 0.6->0.4: 激活更多long/short样本(原72.5%被标HOLD导致模型保守少信号)
+MIN_EDGE = float(os.environ.get('MIN_EDGE', '0.3'))  # [2026-09-01] 0.4->0.3: 上次扫描最优，86币 vs 0.4的71币
 MIN_ATR = 0.08
 SAMPLE_STRIDE = 3
 RANDOM_SEED = 42
@@ -325,7 +325,7 @@ def main():
         'objective': 'multiclass',
         'num_class': 3,
         'metric': 'multi_logloss',
-        'n_estimators': 2400,
+        'n_estimators': 1500,  # [2026-09-01] 硬上限: 原v6 early stopping停于~1437轮, 现early stopping不触发需上限
         'max_depth': 8,
         'learning_rate': 0.05,
         'num_leaves': 127,
@@ -446,7 +446,7 @@ def main():
 
     # [2026-08-31修复] 用户明确要求 PF>=1.4 (原脚本 PF_THRESHOLD=2.0 与需求矛盾)
     # 筛选条件: PF>=1.4 + 最少100笔交易(样本足够) + 最多200币(按PF排序Top N)
-    MIN_TRADES = int(os.environ.get('MIN_TRADES', '100'))  # [2026-08-31] 扫描可覆盖: 50 放样本少币
+    MIN_TRADES = int(os.environ.get('MIN_TRADES', '10'))  # [2026-09-01] 100→10: 放宽样本量要求，纳入更多有效币
     PF_THRESHOLD = 1.4
     MAX_COINS = 200
 

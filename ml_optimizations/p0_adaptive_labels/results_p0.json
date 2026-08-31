@@ -1,0 +1,21 @@
+{
+  "experiment": "P0_adaptive_labels",
+  "val_accuracy": 0.53346,
+  "oos_pf": 2.544390769452992,
+  "oos_wr": 62.96027131782945,
+  "oos_trades": 4128,
+  "coins_passed": 86,
+  "feature_count": 35,
+  "tree_count": 234,
+  "train_samples": 64829,
+  "val_samples": 100000,
+  "class_distribution": {
+    "LONG": 28988,
+    "SHORT": 29802,
+    "HOLD": 6039
+  },
+  "buy_sell_distribution": {
+    "buy": 2452,
+    "sell": 1676
+  }
+}

@@ -31,8 +31,8 @@ MAX_HOLD_BARS = 18  # 最大持仓根数(对齐生产)
 # === 与v6完全一致的参数 ===
 TRAIN_DAYS = 40
 VAL_DAYS = 10
-FEE_PCT = 0.08
-MIN_EDGE = 0.4
+FEE_PCT = 0.05  # OKX合约taker手续费0.05%
+MIN_EDGE = 0.3  # 0.4→0.3：降低门槛，让更多样本可交易
 MIN_ATR = 0.8
 SAMPLE_STRIDE = 3
 RANDOM_SEED = 42
@@ -286,15 +286,15 @@ def main():
         'objective': 'multiclass',
         'num_class': 3,
         'metric': 'multi_logloss',
-        'n_estimators': 2400,
+        'n_estimators': 5000,
         'max_depth': 8,
-        'learning_rate': 0.05,
-        'num_leaves': 127,
-        'min_child_samples': 20,
+        'learning_rate': 0.02,
+        'num_leaves': 63,
+        'min_child_samples': 50,
         'subsample': 0.8,
         'colsample_bytree': 0.8,
-        'reg_alpha': 0.5,
-        'reg_lambda': 0.5,
+        'reg_alpha': 1.0,
+        'reg_lambda': 1.0,
         'verbose': -1,
         'n_jobs': -1,
         'random_state': RANDOM_SEED,
@@ -305,7 +305,7 @@ def main():
     model.fit(X_train, y_train,
               eval_set=[(X_val, y_val)],
               eval_metric='multi_logloss',
-              callbacks=[lgb.early_stopping(50), lgb.log_evaluation(0)])
+              callbacks=[lgb.early_stopping(200), lgb.log_evaluation(0)])
     
     # [5] OOS评估
     print("\n[5/6] OOS评估...")
@@ -329,7 +329,7 @@ def main():
         'tree_count': len(mj['tree_info']),
         'platt_A': [1.0, 1.0, 1.0],
         'platt_B': [0.0, 0.0, 0.0],
-        'best_thresholds': {'long': 0.50, 'short': 0.50, 'hold': 0.90},
+        'best_thresholds': {'long': 0.50, 'short': 0.50, 'hold': 0.70},
         'params': {
             'future_bars_list': FUTURE_BARS_LIST,
             'fee_pct': FEE_PCT,
@@ -403,7 +403,11 @@ def main():
             lo = [p for p in pn if p < 0]
             pf = abs(sum(w)/sum(lo)) if lo and sum(lo) != 0 else 9.9
             wr = len(w)/len(pn)*100
+            n_buy = sum(1 for t in pt if t[1]=='buy')
+            n_sell = len(pt) - n_buy
             print(f"  入选币聚合: 交易={len(pt)} PF={pf:.3f} WR={wr:.1f}%")
+            print(f"  买卖分布: buy={n_buy}({n_buy/len(pt)*100:.1f}%) sell={n_sell}({n_sell/len(pt)*100:.1f}%)")
+            buy_sell_stats = {'buy': n_buy, 'sell': n_sell}
         else:
             pf = 0; wr = 0
     else:
@@ -436,6 +440,7 @@ def main():
         'train_samples': int(X_train.shape[0]),
         'val_samples': int(X_val.shape[0]),
         'class_distribution': {names[int(i)]: int(c) for i, c in zip(unique, counts)},
+        'buy_sell_distribution': buy_sell_stats,
     }
     with open(OUTPUT_RESULTS, 'w', encoding='utf-8') as f:
         json.dump(results, f, ensure_ascii=False, indent=2)

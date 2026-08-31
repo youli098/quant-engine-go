@@ -1816,23 +1816,35 @@
                             </span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">模型</span>
-                            <span class="monitor-stat-value">{{ mlStats.model }}</span>
+                            <span class="monitor-stat-label">模型版本</span>
+                            <span class="monitor-stat-value">{{ mlStats.model || '-' }}</span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">特征数</span>
+                            <span class="monitor-stat-label">模型描述</span>
+                            <span class="monitor-stat-value" style="font-size:0.85em">{{ mlStats.desc || '-' }}</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">树数量</span>
+                            <span class="monitor-stat-value">{{ mlStats.tree_count || '-' }}棵</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">特征数 / 类别</span>
                             <span class="monitor-stat-value">{{ mlStats.feature_count }}D / {{ mlStats.num_class }}类</span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">做多阈值 / 做空阈值</span>
-                            <span class="monitor-stat-value">{{ (mlStats.threshold_long * 100).toFixed(0) }}% / {{ (mlStats.threshold_short * 100).toFixed(0) }}%</span>
+                            <span class="monitor-stat-label">做多 / 做空 / HOLD阈值</span>
+                            <span class="monitor-stat-value">{{ (mlStats.threshold_long * 100).toFixed(0) }}% / {{ (mlStats.threshold_short * 100).toFixed(0) }}% / {{ (mlStats.threshold_hold * 100).toFixed(0) }}%</span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">Platt校准</span>
+                            <span class="monitor-stat-value">{{ mlStats.platt_A ? 'A=' + mlStats.platt_A.join(',') : '无' }}</span>
                         </div>
                         <div class="monitor-stat">
                             <span class="monitor-stat-label">累计ML信号</span>
                             <span class="monitor-stat-value">{{ mlStats.signal_count }}个</span>
                         </div>
                         <div class="monitor-stat">
-                            <span class="monitor-stat-label">模型否决</span>
+                            <span class="monitor-stat-label">模型否决(HOLD)</span>
                             <span class="monitor-stat-value">{{ mlStats.hold_count }}个</span>
                         </div>
                         <div class="monitor-stat">
@@ -1865,6 +1877,10 @@
                             <span class="monitor-stat-value" :class="parseFloat(mlStats.trade_pnl_pct) >= 0 ? 'good' : 'bad'">
                                 {{ mlStats.trade_pnl_pct }}%
                             </span>
+                        </div>
+                        <div class="monitor-stat">
+                            <span class="monitor-stat-label">训练参数</span>
+                            <span class="monitor-stat-value" style="font-size:0.8em;max-height:60px;overflow:auto">{{ mlStats.params_str || '-' }}</span>
                         </div>
                     </div>
                 </div>

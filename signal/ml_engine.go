@@ -2,6 +2,7 @@ package signal
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"sync"
@@ -13,6 +14,10 @@ type MLEngine struct {
 	trees    [][]LightGBMTree // [classIdx] → 该类的树列表
 	numClass int
 	featLen  int
+	version  string // 模型版本标识
+	treeCount int // 树数量
+	desc     string // 描述
+	params   map[string]interface{} // 训练参数
 	isBinary   bool // true=LightGBM binary格式(num_class=1, 所有树输出一个score, shortProb=sigmoid(score))
 	isRegression bool // true=LightGBM回归格式(num_class=1, 所有树输出一个raw return值, 正=做多/负=做空)
 	thresholds struct {
@@ -32,7 +37,10 @@ type MLEngine struct {
 	lastConf   float64
 }
 
-// IncSignal 记录一次有效信号(buy/sell)
+// Version 返回模型版本
+func (e *MLEngine) Version() string {
+	return e.version
+}
 func (e *MLEngine) IncSignal(dir string, conf float64) {
 	e.muStats.Lock()
 	e.signalCount++
@@ -74,18 +82,22 @@ func (e *MLEngine) Stats() map[string]interface{} {
 		passRate = float64(e.signalCount) / float64(total) * 100
 	}
 	return map[string]interface{}{
-		"model":         "v6 LightGBM 3-class",
+		"model":         e.version,
+		"desc":          e.desc,
 		"feature_count": e.featLen,
 		"num_class":     e.numClass,
+		"tree_count":    e.treeCount,
 		"threshold_long":  e.thresholds.Long,
 		"threshold_short": e.thresholds.Short,
 		"threshold_hold":  e.thresholds.Hold,
+		"platt_A":       e.plattA,
 		"signal_count":  e.signalCount,
 		"hold_count":    e.holdCount,
 		"pass_rate":     passRate,
 		"last_dir":      e.lastDir,
 		"last_conf":     e.lastConf,
 		"ml_enabled":    true,
+		"params_str":    fmt.Sprintf("%.0f树 lr=%.03f depth=%d leaves=%d", float64(e.treeCount), e.params["learning_rate"], e.params["max_depth"], e.params["num_leaves"]),
 	}
 }
 
@@ -108,6 +120,7 @@ type GBMNode struct {
 // rawModel 与model_v3.json对齐
 type rawModel struct {
 	Version      string    `json:"version"`
+	Description  string    `json:"description"`
 	NumClass     int       `json:"num_class"`
 	FeatureCount int       `json:"feature_count"`
 	TreeCount    int       `json:"tree_count"`
@@ -138,6 +151,9 @@ func LoadMLEngine(path string) (*MLEngine, error) {
 
 	engine := &MLEngine{
 		featLen:           raw.FeatureCount,
+		version:           raw.Version,
+		treeCount:         len(raw.Trees),
+		desc:              raw.Description,
 		perCoinThresholds: make(map[string]struct{ Long, Short float64 }),
 	}
 	engine.thresholds.Long = raw.Thresholds.Long

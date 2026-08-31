@@ -1,0 +1,22 @@
+[
+  {
+    "experiment": "baseline",
+    "oos_pf": 1.7108286924443168,
+    "oos_wr": 57.81353317169936,
+    "oos_avg_pnl": 0.30016663042855246,
+    "total_trades": 22685,
+    "daily_trades": 2268.5,
+    "coins_passed": 104,
+    "oos_days": 10.0
+  },
+  {
+    "experiment": "P0_adaptive_labels",
+    "oos_pf": 1.8976846594170294,
+    "oos_wr": 59.33901502830005,
+    "oos_avg_pnl": 0.4880001860674123,
+    "total_trades": 15371,
+    "daily_trades": 1537.1,
+    "coins_passed": 160,
+    "oos_days": 10.0
+  }
+]
