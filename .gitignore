@@ -37,3 +37,10 @@ quant-engine.exe
 config.json
 thresholds_go.json
 config/_backup/
+
+# parity debug artifacts
+scripts/.featparity_input.json
+scripts/.featparity_go.json
+scripts/.inferparity_input.json
+scripts/.inferparity_go.json
+__pycache__/

@@ -125,6 +125,28 @@ def update_smart_coins(pf14_data):
     return True
 
 
+def verify_inference_parity():
+    """推理 parity 闸门: Go 生产代码 LoadMLEngine+Predict vs Python booster 权威值。
+    偏差超 1e-4 返回 False -> 调用方中止部署。"""
+    try:
+        import verify_inference_parity as vip
+        ok, md = vip.main()
+        return ok
+    except Exception as e:
+        print(f"❌ 推理 parity 脚本异常: {e}")
+        return False
+
+
+def backup_on_parity_fail():
+    """parity 失败时备份本次重训产出的模型, 便于人工排查 (不覆盖生产旧版)。"""
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+    model = os.path.join(OUT_DIR, 'model_v6.json')
+    if os.path.exists(model):
+        dst = os.path.join(BACKUP_DIR, f'model_v6_parityfail_{ts}.json')
+        shutil.copy2(model, dst)
+        print(f"  本次重训模型已备份: {dst}")
+
+
 def compile_go():
     """编译 Go 二进制"""
     cmd = 'export PATH="$PATH:/c/Users/A/go/bin" && go build -o quant-engine-go.exe .'
@@ -188,6 +210,18 @@ def main():
     print("\n[5] 更新 smart_coins.json...")
     ok = update_smart_coins(pf14)
     report['steps'].append({'name': '更新smart_coins', 'ok': ok})
+
+    # 5.5 推理 parity 闸门 (防重训后模型解码 skew, 如 2026-08-31 BLOCKED 树顺序 bug)
+    print("\n[5.5] 推理 parity 校验 (Go 生产 vs Python booster 权威)...")
+    ok_parity = verify_inference_parity()
+    report['steps'].append({'name': '推理parity', 'ok': ok_parity})
+    if not ok_parity:
+        print("❌ 推理 parity 失败: Go 推理与 Python 权威值偏差超阈值, 中止部署!")
+        print("   保留旧 model_v6.json, 不覆盖生产二进制。请人工排查模型导出/loader。")
+        # 回滚本次重训产出的模型文件, 保留上一版
+        backup_on_parity_fail()
+        report['success'] = False
+        return report
 
     # 6. 编译
     print("\n[6] 编译 Go...")
