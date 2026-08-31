@@ -749,8 +749,6 @@ func (e *Engine) scanCycle() {
 		return
 	}
 
-	positions := e.executor.GetPositions()
-
 	// 预提取黑名单（一次加锁，Phase 1 goroutine不碰executor锁）
 	e.executor.PrepareCooldownSnapshot()
 
@@ -778,7 +776,9 @@ func (e *Engine) scanCycle() {
 			continue
 		}
 		// 有持仓的跳过（平仓由盈利回撤/移动止损/SL/超时负责，不再做信号反转检查）
-		if _, ok := positions[sym]; ok {
+		// [2026-09-01 修复] 不用本地positions map副本,改用线程安全的GetPosition
+		// 避免positions浅拷贝中的Position指针被UpdatePositionField并发修改导致的数据竞争
+		if e.executor.GetPosition(sym) != nil {
 			continue
 		}
 
@@ -1278,7 +1278,9 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	if instLever := e.maxLeverOf(sig.Symbol); instLever >= 1 && float64(int(lever)) > instLever {
 		lever = instLever
 	}
-	return int(lever)
+	// [2026-09-01 修复] math.Round替代int()截断：杠杆14.9999应取15而非14
+	// 避免浮点精度导致杠杆偏低→保证金占用偏高→资金效率降低
+	return int(math.Round(lever))
 }
 
 // maxLeverOf 查合约允许的最大杠杆（0=查不到）
@@ -1883,7 +1885,9 @@ func sortByStale(all map[string]*MarketData, syms []string) {
 func staleSec(all map[string]*MarketData, sym string) float64 {
 	md := all[sym]
 	if md == nil {
-		return 1e9
+		// [2026-09-01 修复] 返回0而非1e9：nil条目排到最后（而非最前）
+		// WS大面积断流时不浪费REST配额，让真正有过期数据的币优先兜底
+		return 0
 	}
 	return time.Since(md.Timestamp).Seconds()
 }
