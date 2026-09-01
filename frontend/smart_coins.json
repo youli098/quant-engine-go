@@ -1,126 +1,739 @@
 {
-  "pf14": [
-    "NVDA-USDT-SWAP",
-    "TMF-USDT-SWAP",
-    "OPENAI-USDT-SWAP",
-    "ROK-USDT-SWAP",
-    "LYTE-USDT-SWAP",
-    "USO-USDT-SWAP",
-    "HPE-USDT-SWAP",
-    "JELLYJELLY-USDT-SWAP",
-    "1INCH-USDT-SWAP",
-    "OPG-USDT-SWAP",
-    "GLW-USDT-SWAP",
-    "VRT-USDT-SWAP",
-    "UNH-USDT-SWAP",
-    "ASML-USDT-SWAP",
-    "INTC-USDT-SWAP",
-    "KAT-USDT-SWAP",
-    "RECALL-USDT-SWAP",
-    "PROVE-USDT-SWAP",
-    "INIT-USDT-SWAP",
-    "KLAC-USDT-SWAP",
-    "TRUST-USDT-SWAP",
-    "ON-USDT-SWAP",
-    "NOK-USDT-SWAP",
-    "CXMT-USDT-SWAP",
-    "ONT-USDT-SWAP",
-    "SIGN-USDT-SWAP",
-    "WAL-USDT-SWAP",
-    "SAPIEN-USDT-SWAP",
-    "SIMO-USDT-SWAP",
-    "PLTR-USDT-SWAP",
-    "XTZ-USDT-SWAP",
-    "CRM-USDT-SWAP",
-    "SNOW-USDT-SWAP",
-    "LRCX-USDT-SWAP",
-    "EGLD-USDT-SWAP",
-    "GEV-USDT-SWAP",
-    "BE-USDT-SWAP",
-    "OFC-USDT-SWAP",
-    "AMAT-USDT-SWAP",
-    "ANTHROPIC-USDT-SWAP",
-    "LITE-USDT-SWAP",
-    "QNT-USDT-SWAP",
-    "RESOLV-USDT-SWAP",
-    "AVGO-USDT-SWAP",
-    "SHELL-USDT-SWAP",
-    "APP-USDT-SWAP",
-    "CGNX-USDT-SWAP",
-    "TER-USDT-SWAP",
-    "F-USDT-SWAP",
-    "BSB-USDT-SWAP",
-    "MASK-USDT-SWAP",
-    "HYUNDAI-USDT-SWAP",
-    "URNM-USDT-SWAP",
-    "CIEN-USDT-SWAP",
-    "AEVO-USDT-SWAP",
-    "AI-USDT-SWAP",
-    "SAHARA-USDT-SWAP",
-    "LAYER-USDT-SWAP",
-    "API3-USDT-SWAP",
-    "RAVE-USDT-SWAP",
-    "TSEM-USDT-SWAP",
-    "SAND-USDT-SWAP",
-    "TRUTH-USDT-SWAP",
-    "IRYS-USDT-SWAP",
-    "FOGO-USDT-SWAP",
-    "ZETA-USDT-SWAP",
-    "MOONSHOT-USDT-SWAP",
-    "ZKP-USDT-SWAP",
-    "SMH-USDT-SWAP",
-    "DKNG-USDT-SWAP",
-    "ARM-USDT-SWAP",
-    "ORDER-USDT-SWAP",
-    "WCT-USDT-SWAP",
-    "DELL-USDT-SWAP",
-    "PIPPIN-USDT-SWAP",
-    "AGLD-USDT-SWAP",
-    "SHAZ-USDT-SWAP",
-    "ENJ-USDT-SWAP",
-    "JUP-USDT-SWAP",
-    "WET-USDT-SWAP",
-    "CRWV-USDT-SWAP",
-    "NMR-USDT-SWAP",
-    "0G-USDT-SWAP",
-    "MAGIC-USDT-SWAP",
-    "BILL-USDT-SWAP",
-    "ALAB-USDT-SWAP",
-    "IOTA-USDT-SWAP",
-    "COHR-USDT-SWAP",
-    "LINEA-USDT-SWAP",
-    "SMCI-USDT-SWAP",
-    "GMT-USDT-SWAP",
-    "AZTEC-USDT-SWAP",
-    "PENG-USDT-SWAP",
-    "SOON-USDT-SWAP",
-    "ZHIPU-USDT-SWAP",
-    "ANIME-USDT-SWAP",
-    "CRDO-USDT-SWAP",
-    "ZBT-USDT-SWAP",
-    "RIOT-USDT-SWAP",
-    "2Z-USDT-SWAP",
-    "MMT-USDT-SWAP",
-    "UB-USDT-SWAP",
-    "SOPH-USDT-SWAP",
-    "KITE-USDT-SWAP",
-    "MU-USDT-SWAP",
-    "AXS-USDT-SWAP",
-    "MANA-USDT-SWAP",
-    "BERA-USDT-SWAP",
-    "WEN-USDT-SWAP",
-    "NBIS-USDT-SWAP",
-    "YGG-USDT-SWAP",
-    "ATOM-USDT-SWAP",
-    "NVDL-USDT-SWAP",
-    "A-USDT-SWAP",
-    "UNI-USDT-SWAP",
-    "LUNA-USDT-SWAP",
-    "OPN-USDT-SWAP",
-    "TSLA-USDT-SWAP",
-    "SHOP-USDT-SWAP",
-    "ICX-USDT-SWAP",
-    "BARD-USDT-SWAP"
+  "coins": [
+    {
+      "symbol": "NVDA-USDT-SWAP"
+    },
+    {
+      "symbol": "TMF-USDT-SWAP"
+    },
+    {
+      "symbol": "OPENAI-USDT-SWAP"
+    },
+    {
+      "symbol": "ROK-USDT-SWAP"
+    },
+    {
+      "symbol": "LYTE-USDT-SWAP"
+    },
+    {
+      "symbol": "USO-USDT-SWAP"
+    },
+    {
+      "symbol": "HPE-USDT-SWAP"
+    },
+    {
+      "symbol": "JELLYJELLY-USDT-SWAP"
+    },
+    {
+      "symbol": "1INCH-USDT-SWAP"
+    },
+    {
+      "symbol": "OPG-USDT-SWAP"
+    },
+    {
+      "symbol": "GLW-USDT-SWAP"
+    },
+    {
+      "symbol": "VRT-USDT-SWAP"
+    },
+    {
+      "symbol": "UNH-USDT-SWAP"
+    },
+    {
+      "symbol": "ASML-USDT-SWAP"
+    },
+    {
+      "symbol": "INTC-USDT-SWAP"
+    },
+    {
+      "symbol": "KAT-USDT-SWAP"
+    },
+    {
+      "symbol": "RECALL-USDT-SWAP"
+    },
+    {
+      "symbol": "PROVE-USDT-SWAP"
+    },
+    {
+      "symbol": "INIT-USDT-SWAP"
+    },
+    {
+      "symbol": "KLAC-USDT-SWAP"
+    },
+    {
+      "symbol": "TRUST-USDT-SWAP"
+    },
+    {
+      "symbol": "ON-USDT-SWAP"
+    },
+    {
+      "symbol": "NOK-USDT-SWAP"
+    },
+    {
+      "symbol": "CXMT-USDT-SWAP"
+    },
+    {
+      "symbol": "ONT-USDT-SWAP"
+    },
+    {
+      "symbol": "SIGN-USDT-SWAP"
+    },
+    {
+      "symbol": "WAL-USDT-SWAP"
+    },
+    {
+      "symbol": "SAPIEN-USDT-SWAP"
+    },
+    {
+      "symbol": "SIMO-USDT-SWAP"
+    },
+    {
+      "symbol": "PLTR-USDT-SWAP"
+    },
+    {
+      "symbol": "XTZ-USDT-SWAP"
+    },
+    {
+      "symbol": "CRM-USDT-SWAP"
+    },
+    {
+      "symbol": "SNOW-USDT-SWAP"
+    },
+    {
+      "symbol": "LRCX-USDT-SWAP"
+    },
+    {
+      "symbol": "EGLD-USDT-SWAP"
+    },
+    {
+      "symbol": "GEV-USDT-SWAP"
+    },
+    {
+      "symbol": "BE-USDT-SWAP"
+    },
+    {
+      "symbol": "OFC-USDT-SWAP"
+    },
+    {
+      "symbol": "AMAT-USDT-SWAP"
+    },
+    {
+      "symbol": "ANTHROPIC-USDT-SWAP"
+    },
+    {
+      "symbol": "LITE-USDT-SWAP"
+    },
+    {
+      "symbol": "QNT-USDT-SWAP"
+    },
+    {
+      "symbol": "RESOLV-USDT-SWAP"
+    },
+    {
+      "symbol": "AVGO-USDT-SWAP"
+    },
+    {
+      "symbol": "SHELL-USDT-SWAP"
+    },
+    {
+      "symbol": "APP-USDT-SWAP"
+    },
+    {
+      "symbol": "CGNX-USDT-SWAP"
+    },
+    {
+      "symbol": "TER-USDT-SWAP"
+    },
+    {
+      "symbol": "F-USDT-SWAP"
+    },
+    {
+      "symbol": "BSB-USDT-SWAP"
+    },
+    {
+      "symbol": "MASK-USDT-SWAP"
+    },
+    {
+      "symbol": "HYUNDAI-USDT-SWAP"
+    },
+    {
+      "symbol": "URNM-USDT-SWAP"
+    },
+    {
+      "symbol": "CIEN-USDT-SWAP"
+    },
+    {
+      "symbol": "AEVO-USDT-SWAP"
+    },
+    {
+      "symbol": "AI-USDT-SWAP"
+    },
+    {
+      "symbol": "SAHARA-USDT-SWAP"
+    },
+    {
+      "symbol": "LAYER-USDT-SWAP"
+    },
+    {
+      "symbol": "API3-USDT-SWAP"
+    },
+    {
+      "symbol": "RAVE-USDT-SWAP"
+    },
+    {
+      "symbol": "TSEM-USDT-SWAP"
+    },
+    {
+      "symbol": "SAND-USDT-SWAP"
+    },
+    {
+      "symbol": "TRUTH-USDT-SWAP"
+    },
+    {
+      "symbol": "IRYS-USDT-SWAP"
+    },
+    {
+      "symbol": "FOGO-USDT-SWAP"
+    },
+    {
+      "symbol": "ZETA-USDT-SWAP"
+    },
+    {
+      "symbol": "MOONSHOT-USDT-SWAP"
+    },
+    {
+      "symbol": "ZKP-USDT-SWAP"
+    },
+    {
+      "symbol": "SMH-USDT-SWAP"
+    },
+    {
+      "symbol": "DKNG-USDT-SWAP"
+    },
+    {
+      "symbol": "ARM-USDT-SWAP"
+    },
+    {
+      "symbol": "ORDER-USDT-SWAP"
+    },
+    {
+      "symbol": "WCT-USDT-SWAP"
+    },
+    {
+      "symbol": "DELL-USDT-SWAP"
+    },
+    {
+      "symbol": "PIPPIN-USDT-SWAP"
+    },
+    {
+      "symbol": "AGLD-USDT-SWAP"
+    },
+    {
+      "symbol": "SHAZ-USDT-SWAP"
+    },
+    {
+      "symbol": "ENJ-USDT-SWAP"
+    },
+    {
+      "symbol": "JUP-USDT-SWAP"
+    },
+    {
+      "symbol": "WET-USDT-SWAP"
+    },
+    {
+      "symbol": "CRWV-USDT-SWAP"
+    },
+    {
+      "symbol": "NMR-USDT-SWAP"
+    },
+    {
+      "symbol": "0G-USDT-SWAP"
+    },
+    {
+      "symbol": "MAGIC-USDT-SWAP"
+    },
+    {
+      "symbol": "BILL-USDT-SWAP"
+    },
+    {
+      "symbol": "ALAB-USDT-SWAP"
+    },
+    {
+      "symbol": "IOTA-USDT-SWAP"
+    },
+    {
+      "symbol": "COHR-USDT-SWAP"
+    },
+    {
+      "symbol": "LINEA-USDT-SWAP"
+    },
+    {
+      "symbol": "SMCI-USDT-SWAP"
+    },
+    {
+      "symbol": "GMT-USDT-SWAP"
+    },
+    {
+      "symbol": "AZTEC-USDT-SWAP"
+    },
+    {
+      "symbol": "PENG-USDT-SWAP"
+    },
+    {
+      "symbol": "SOON-USDT-SWAP"
+    },
+    {
+      "symbol": "ZHIPU-USDT-SWAP"
+    },
+    {
+      "symbol": "ANIME-USDT-SWAP"
+    },
+    {
+      "symbol": "CRDO-USDT-SWAP"
+    },
+    {
+      "symbol": "ZBT-USDT-SWAP"
+    },
+    {
+      "symbol": "RIOT-USDT-SWAP"
+    },
+    {
+      "symbol": "2Z-USDT-SWAP"
+    },
+    {
+      "symbol": "MMT-USDT-SWAP"
+    },
+    {
+      "symbol": "UB-USDT-SWAP"
+    },
+    {
+      "symbol": "SOPH-USDT-SWAP"
+    },
+    {
+      "symbol": "KITE-USDT-SWAP"
+    },
+    {
+      "symbol": "MU-USDT-SWAP"
+    },
+    {
+      "symbol": "AXS-USDT-SWAP"
+    },
+    {
+      "symbol": "MANA-USDT-SWAP"
+    },
+    {
+      "symbol": "BERA-USDT-SWAP"
+    },
+    {
+      "symbol": "WEN-USDT-SWAP"
+    },
+    {
+      "symbol": "NBIS-USDT-SWAP"
+    },
+    {
+      "symbol": "YGG-USDT-SWAP"
+    },
+    {
+      "symbol": "ATOM-USDT-SWAP"
+    },
+    {
+      "symbol": "NVDL-USDT-SWAP"
+    },
+    {
+      "symbol": "A-USDT-SWAP"
+    },
+    {
+      "symbol": "UNI-USDT-SWAP"
+    },
+    {
+      "symbol": "LUNA-USDT-SWAP"
+    },
+    {
+      "symbol": "OPN-USDT-SWAP"
+    },
+    {
+      "symbol": "TSLA-USDT-SWAP"
+    },
+    {
+      "symbol": "SHOP-USDT-SWAP"
+    },
+    {
+      "symbol": "ICX-USDT-SWAP"
+    },
+    {
+      "symbol": "BARD-USDT-SWAP"
+    }
   ],
-  "stable": []
+  "categories": {
+    "pf14": {
+      "coins": [
+        {
+          "symbol": "NVDA-USDT-SWAP"
+        },
+        {
+          "symbol": "TMF-USDT-SWAP"
+        },
+        {
+          "symbol": "OPENAI-USDT-SWAP"
+        },
+        {
+          "symbol": "ROK-USDT-SWAP"
+        },
+        {
+          "symbol": "LYTE-USDT-SWAP"
+        },
+        {
+          "symbol": "USO-USDT-SWAP"
+        },
+        {
+          "symbol": "HPE-USDT-SWAP"
+        },
+        {
+          "symbol": "JELLYJELLY-USDT-SWAP"
+        },
+        {
+          "symbol": "1INCH-USDT-SWAP"
+        },
+        {
+          "symbol": "OPG-USDT-SWAP"
+        },
+        {
+          "symbol": "GLW-USDT-SWAP"
+        },
+        {
+          "symbol": "VRT-USDT-SWAP"
+        },
+        {
+          "symbol": "UNH-USDT-SWAP"
+        },
+        {
+          "symbol": "ASML-USDT-SWAP"
+        },
+        {
+          "symbol": "INTC-USDT-SWAP"
+        },
+        {
+          "symbol": "KAT-USDT-SWAP"
+        },
+        {
+          "symbol": "RECALL-USDT-SWAP"
+        },
+        {
+          "symbol": "PROVE-USDT-SWAP"
+        },
+        {
+          "symbol": "INIT-USDT-SWAP"
+        },
+        {
+          "symbol": "KLAC-USDT-SWAP"
+        },
+        {
+          "symbol": "TRUST-USDT-SWAP"
+        },
+        {
+          "symbol": "ON-USDT-SWAP"
+        },
+        {
+          "symbol": "NOK-USDT-SWAP"
+        },
+        {
+          "symbol": "CXMT-USDT-SWAP"
+        },
+        {
+          "symbol": "ONT-USDT-SWAP"
+        },
+        {
+          "symbol": "SIGN-USDT-SWAP"
+        },
+        {
+          "symbol": "WAL-USDT-SWAP"
+        },
+        {
+          "symbol": "SAPIEN-USDT-SWAP"
+        },
+        {
+          "symbol": "SIMO-USDT-SWAP"
+        },
+        {
+          "symbol": "PLTR-USDT-SWAP"
+        },
+        {
+          "symbol": "XTZ-USDT-SWAP"
+        },
+        {
+          "symbol": "CRM-USDT-SWAP"
+        },
+        {
+          "symbol": "SNOW-USDT-SWAP"
+        },
+        {
+          "symbol": "LRCX-USDT-SWAP"
+        },
+        {
+          "symbol": "EGLD-USDT-SWAP"
+        },
+        {
+          "symbol": "GEV-USDT-SWAP"
+        },
+        {
+          "symbol": "BE-USDT-SWAP"
+        },
+        {
+          "symbol": "OFC-USDT-SWAP"
+        },
+        {
+          "symbol": "AMAT-USDT-SWAP"
+        },
+        {
+          "symbol": "ANTHROPIC-USDT-SWAP"
+        },
+        {
+          "symbol": "LITE-USDT-SWAP"
+        },
+        {
+          "symbol": "QNT-USDT-SWAP"
+        },
+        {
+          "symbol": "RESOLV-USDT-SWAP"
+        },
+        {
+          "symbol": "AVGO-USDT-SWAP"
+        },
+        {
+          "symbol": "SHELL-USDT-SWAP"
+        },
+        {
+          "symbol": "APP-USDT-SWAP"
+        },
+        {
+          "symbol": "CGNX-USDT-SWAP"
+        },
+        {
+          "symbol": "TER-USDT-SWAP"
+        },
+        {
+          "symbol": "F-USDT-SWAP"
+        },
+        {
+          "symbol": "BSB-USDT-SWAP"
+        },
+        {
+          "symbol": "MASK-USDT-SWAP"
+        },
+        {
+          "symbol": "HYUNDAI-USDT-SWAP"
+        },
+        {
+          "symbol": "URNM-USDT-SWAP"
+        },
+        {
+          "symbol": "CIEN-USDT-SWAP"
+        },
+        {
+          "symbol": "AEVO-USDT-SWAP"
+        },
+        {
+          "symbol": "AI-USDT-SWAP"
+        },
+        {
+          "symbol": "SAHARA-USDT-SWAP"
+        },
+        {
+          "symbol": "LAYER-USDT-SWAP"
+        },
+        {
+          "symbol": "API3-USDT-SWAP"
+        },
+        {
+          "symbol": "RAVE-USDT-SWAP"
+        },
+        {
+          "symbol": "TSEM-USDT-SWAP"
+        },
+        {
+          "symbol": "SAND-USDT-SWAP"
+        },
+        {
+          "symbol": "TRUTH-USDT-SWAP"
+        },
+        {
+          "symbol": "IRYS-USDT-SWAP"
+        },
+        {
+          "symbol": "FOGO-USDT-SWAP"
+        },
+        {
+          "symbol": "ZETA-USDT-SWAP"
+        },
+        {
+          "symbol": "MOONSHOT-USDT-SWAP"
+        },
+        {
+          "symbol": "ZKP-USDT-SWAP"
+        },
+        {
+          "symbol": "SMH-USDT-SWAP"
+        },
+        {
+          "symbol": "DKNG-USDT-SWAP"
+        },
+        {
+          "symbol": "ARM-USDT-SWAP"
+        },
+        {
+          "symbol": "ORDER-USDT-SWAP"
+        },
+        {
+          "symbol": "WCT-USDT-SWAP"
+        },
+        {
+          "symbol": "DELL-USDT-SWAP"
+        },
+        {
+          "symbol": "PIPPIN-USDT-SWAP"
+        },
+        {
+          "symbol": "AGLD-USDT-SWAP"
+        },
+        {
+          "symbol": "SHAZ-USDT-SWAP"
+        },
+        {
+          "symbol": "ENJ-USDT-SWAP"
+        },
+        {
+          "symbol": "JUP-USDT-SWAP"
+        },
+        {
+          "symbol": "WET-USDT-SWAP"
+        },
+        {
+          "symbol": "CRWV-USDT-SWAP"
+        },
+        {
+          "symbol": "NMR-USDT-SWAP"
+        },
+        {
+          "symbol": "0G-USDT-SWAP"
+        },
+        {
+          "symbol": "MAGIC-USDT-SWAP"
+        },
+        {
+          "symbol": "BILL-USDT-SWAP"
+        },
+        {
+          "symbol": "ALAB-USDT-SWAP"
+        },
+        {
+          "symbol": "IOTA-USDT-SWAP"
+        },
+        {
+          "symbol": "COHR-USDT-SWAP"
+        },
+        {
+          "symbol": "LINEA-USDT-SWAP"
+        },
+        {
+          "symbol": "SMCI-USDT-SWAP"
+        },
+        {
+          "symbol": "GMT-USDT-SWAP"
+        },
+        {
+          "symbol": "AZTEC-USDT-SWAP"
+        },
+        {
+          "symbol": "PENG-USDT-SWAP"
+        },
+        {
+          "symbol": "SOON-USDT-SWAP"
+        },
+        {
+          "symbol": "ZHIPU-USDT-SWAP"
+        },
+        {
+          "symbol": "ANIME-USDT-SWAP"
+        },
+        {
+          "symbol": "CRDO-USDT-SWAP"
+        },
+        {
+          "symbol": "ZBT-USDT-SWAP"
+        },
+        {
+          "symbol": "RIOT-USDT-SWAP"
+        },
+        {
+          "symbol": "2Z-USDT-SWAP"
+        },
+        {
+          "symbol": "MMT-USDT-SWAP"
+        },
+        {
+          "symbol": "UB-USDT-SWAP"
+        },
+        {
+          "symbol": "SOPH-USDT-SWAP"
+        },
+        {
+          "symbol": "KITE-USDT-SWAP"
+        },
+        {
+          "symbol": "MU-USDT-SWAP"
+        },
+        {
+          "symbol": "AXS-USDT-SWAP"
+        },
+        {
+          "symbol": "MANA-USDT-SWAP"
+        },
+        {
+          "symbol": "BERA-USDT-SWAP"
+        },
+        {
+          "symbol": "WEN-USDT-SWAP"
+        },
+        {
+          "symbol": "NBIS-USDT-SWAP"
+        },
+        {
+          "symbol": "YGG-USDT-SWAP"
+        },
+        {
+          "symbol": "ATOM-USDT-SWAP"
+        },
+        {
+          "symbol": "NVDL-USDT-SWAP"
+        },
+        {
+          "symbol": "A-USDT-SWAP"
+        },
+        {
+          "symbol": "UNI-USDT-SWAP"
+        },
+        {
+          "symbol": "LUNA-USDT-SWAP"
+        },
+        {
+          "symbol": "OPN-USDT-SWAP"
+        },
+        {
+          "symbol": "TSLA-USDT-SWAP"
+        },
+        {
+          "symbol": "SHOP-USDT-SWAP"
+        },
+        {
+          "symbol": "ICX-USDT-SWAP"
+        },
+        {
+          "symbol": "BARD-USDT-SWAP"
+        }
+      ]
+    }
+  },
+  "generated_at": "2026-09-01",
+  "data_window": "60days_5m",
+  "criteria": "PF>=1.4"
 }

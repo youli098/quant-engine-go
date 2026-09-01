@@ -119,7 +119,7 @@ type Engine struct {
 }
 
 const (
-	minMarginPerPos = 0.50 // 单仓最低保证金（低于此值不开仓）
+	minMarginPerPos = 0.10 // 单仓最低保证金（低于此值不开仓）
 	minNotional     = 5.0  // 单仓最低名义价值（低于此值不够覆盖手续费）
 )
 
