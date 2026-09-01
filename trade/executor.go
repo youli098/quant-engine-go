@@ -61,6 +61,7 @@ type Position struct {
 	AlgoID                 string // OCO单ID
 	EntryTime              time.Time
 	HoldMaxMin             int       // 最大持仓分钟
+	EntryATR               float64   // 入场时ATR%（动态持仓用）
 	HighestPnl             float64   // 最高盈利%
 	PinProtectedCount      int       // 插针保护暂停计数（>0时暂停止损）
 	PinProtectedTotal      int       // 插针保护累计使用次数（防止连续急变造成永久豁免）
@@ -479,6 +480,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		TakeProfit:  tp,
 		EntryTime:   time.Now(),
 		HoldMaxMin:  e.maxHoldMinLong, // 做多硬超时上限(config mr_max_hold_min_long=120分钟); 持仓达此值即触发超时平仓(评分器路径L2178或兜底路径L1903, 均无×2); 平时由评分器timeTerm动态决定提前平
+		EntryATR:    sig.AtrPct,       // 入场时ATR%（动态持仓用）
 		LotSz:       lotSz,
 		Leverage:    leverage,              // 实际动态杠杆，不是写死的10
 		CtVal:       e.ctValOf(sig.Symbol), // 合约面值: 记账/VaR/保证金需用张数×价格×CtVal; 查不到=0(下方GetTotalMarginUsed会再兜底)
@@ -1999,8 +2001,21 @@ func (e *Executor) CheckPositions() {
 		// 此处仅保留极端兜底: 持仓超 HoldMaxMin 仍不平(评分器永久不触发/管线挂了)→强制平, 防裸奔到强平。
 		holdMin := now.Sub(pos.EntryTime).Minutes()
 		if pos.Closing { continue } // [P0-1 Fix] 跳过已处于Close流程的持仓, 防重复强平
-		if holdMin >= float64(pos.HoldMaxMin) {
-			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: pos.HoldMaxMin})
+		// 动态持仓：高ATR短持仓（快进快出），低ATR长持仓（让利润奔跑）
+		holdMaxMin := pos.HoldMaxMin
+		if pos.EntryATR > 0 {
+			if pos.EntryATR > 3.0 {
+				holdMaxMin = 30
+			} else if pos.EntryATR > 2.0 {
+				holdMaxMin = 50
+			} else if pos.EntryATR > 1.0 {
+				holdMaxMin = 90
+			} else {
+				holdMaxMin = 150
+			}
+		}
+		if holdMin >= float64(holdMaxMin) {
+			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: holdMaxMin})
 		}
 	}
 	e.mu.Unlock()
@@ -2261,13 +2276,21 @@ func (e *Executor) CheckProfitProtection(pos *Position, currentPrice float64) (b
 	if (pos.Side == "buy" && pos.RealtimeOBI < obiTh) || (pos.Side == "sell" && pos.RealtimeOBI > -obiTh) {
 		obiTerm = wObi
 	}
+	// 动态持仓：高ATR短持仓，低ATR长持仓
 	hold := pos.HoldMaxMin
+	if pos.EntryATR > 0 {
+		if pos.EntryATR > 3.0 {
+			hold = 30
+		} else if pos.EntryATR > 2.0 {
+			hold = 50
+		} else if pos.EntryATR > 1.0 {
+			hold = 90
+		} else {
+			hold = 150
+		}
+	}
 	heldMin = time.Since(pos.EntryTime).Minutes()
-	// [2026-08-23 修复] 之前硬编码 envFloat("MAX_HOLD_MIN", 60.0) 不读config,
-	// 导致实盘跑60min而config写的是30min。回测证30min明显更优:
-	// 418币全类别+regime过滤: 30min PF=1.056/夏普7.78 vs 60min PF=1.010/夏普1.38
-	// 现改为按方向读config(mr_max_hold_min_long/short), env仍可覆盖用于回测扫描。
-	maxHoldMin := float64(e.maxHoldMinLong)
+	maxHoldMin := float64(hold)
 	if pos.Side == "sell" {
 		maxHoldMin = float64(e.maxHoldMinShort)
 	}
