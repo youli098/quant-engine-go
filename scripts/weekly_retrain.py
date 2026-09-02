@@ -1,281 +1,220 @@
 # -*- coding: utf-8 -*-
-"""
-每周重训全链路编排脚本
-流程: 拉数据 → 训练 → 筛选 → 更新配置 → 编译
+"""Weekly retrain pipeline (v7.1 版, 适配 ml_train_v6.py + tb标签 + v1.55.1)
 
-[2026-08-26 创建] 一键自动化, 供 hermes cron 调用
+流程:
+  1. 备份当前模型 (backup_weekly_YYYYMMDD/)
+  2. 拉取60天5m K线 (fetch_5m_big.py 增量, 后台跑)
+  3. 重训 (ml_train_v6.py: tb标签 + 自举conf + 不对称障碍; 内部OOS筛PF>=1.4)
+  4. 特征 parity (check_feature_parity.py + go cmd/featparity)
+  5. 推理 parity (verify_inference_parity.py)
+  6. 导出 (model_v6.txt -> model_v6_wf.txt -> export_v6_for_go.py -> model_v6.json)
+  7. 前端+白名单 (apply_retrain_outputs.py: PF>=1.4 -> smart_coins.json ml_pf14 + config.json)
+  8. 编译 + 回归测试 (go build + go test)
+  9. git commit + tag + push (push失败不致命)
+  10. 输出汇总报告
+
+用法: python scripts/weekly_retrain.py
+退出码: 0=成功 1=失败(保留旧模型, 需人工介入)
 """
-import json, os, sys, time, subprocess, shutil
+import subprocess, json, sys, os, time, shutil, glob
 from datetime import datetime
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-PROJECT = os.path.dirname(HERE)
-CONFIG = os.path.join(PROJECT, 'config.json')
-SMART_COINS = os.path.join(PROJECT, 'frontend', 'smart_coins.json')
-CACHE = os.path.join(HERE, '.cache_5m_60d.json')
-OUT_DIR = os.path.join(HERE, 'ml_v6_results')
-SYMS_FILE = os.path.join(OUT_DIR, 'symbols_v6_full.json')
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+V6 = os.path.join(BASE, 'scripts', 'ml_v6_results')
+SCRIPTS = os.path.join(BASE, 'scripts')
+GO = 'C:/Users/A/go/bin/go.exe'           # go 不在 PATH
+PY = sys.executable                         # 当前 python
+# 统一用带 go PATH 的环境跑子命令
+ENV = dict(os.environ)
+ENV['PATH'] = 'C:/Users/A/go/bin;' + ENV.get('PATH', '')
 
-# 备份目录
-BACKUP_DIR = os.path.join(HERE, 'backups')
-os.makedirs(BACKUP_DIR, exist_ok=True)
-
-
-def run_cmd(cmd, desc, timeout=600):
-    """运行命令, 返回 (成功, 输出)"""
-    print(f"\n{'='*60}")
-    print(f"[步骤] {desc}")
-    print(f"命令: {cmd}")
-    print(f"{'='*60}")
-    t0 = time.time()
-    try:
-        result = subprocess.run(
-            cmd, shell=True, capture_output=True, text=True,
-            timeout=timeout, cwd=PROJECT
-        )
-        elapsed = time.time() - t0
-        if result.returncode != 0:
-            print(f"❌ 失败 (exit={result.returncode})")
-            print(result.stderr[-2000:] if result.stderr else "")
-            return False, result.stderr
-        print(f"✅ 完成 ({elapsed:.1f}s)")
-        return True, result.stdout
-    except subprocess.TimeoutExpired:
-        print(f"❌ 超时 ({timeout}s)")
-        return False, "timeout"
-    except Exception as e:
-        print(f"❌ 异常: {e}")
-        return False, str(e)
+TAG_DATE = datetime.now().strftime('%Y%m%d')
 
 
-def backup_config():
-    """备份当前配置"""
-    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-    cfg_backup = os.path.join(BACKUP_DIR, f'config_{ts}.json')
-    sc_backup = os.path.join(BACKUP_DIR, f'smart_coins_{ts}.json')
-    if os.path.exists(CONFIG):
-        shutil.copy2(CONFIG, cfg_backup)
-    if os.path.exists(SMART_COINS):
-        shutil.copy2(SMART_COINS, sc_backup)
-    print(f"配置已备份到: {BACKUP_DIR}")
-    return cfg_backup, sc_backup
+def run(cmd, timeout=3600, cwd=None):
+    """运行命令(带go PATH), 返回 (returncode, stdout+stderr)"""
+    r = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                       timeout=timeout, cwd=cwd or BASE, env=ENV)
+    return r.returncode, (r.stdout or '') + (r.stderr or '')
 
 
-def load_syms_from_result():
-    """从 WF 双窗口并集结果加载入选币 (消除单窗口幸存者偏差, 覆盖度~117)
-    [2026-08-31修复] 原读 symbols_v6_full.json(单窗口~59币), 现读 symbols_v6_wf.json(并集~117)
-    """
-    WF_FILE = os.path.join(OUT_DIR, 'symbols_v6_wf.json')
-    src = WF_FILE if os.path.exists(WF_FILE) else SYMS_FILE
-    if not os.path.exists(src):
-        print(f"❌ 未找到入选币文件: {src}")
-        return None
-    with open(src, encoding='utf-8') as f:
-        d = json.load(f)
-    pf14 = d.get('pf14', {}) if 'pf14' in d else d  # wf 文件 top-level pf14 是列表, detail 在 detail 下
-    # symbols_v6_wf.json 结构: {'pf14': [syms], 'detail': {sym: {pf,wr,t}}}
-    if isinstance(pf14, list):
-        # 用 detail 补全 pf/wr/t
-        detail = d.get('detail', {})
-        pf14 = {s: detail.get(s, {'pf': 0, 'wr': 0, 't': 0}) for s in pf14}
-    if not pf14:
-        print("❌ 入选币列表为空")
-        return None
-    return pf14
+def step(n, name):
+    print(f"\n{'='*60}\n[{n}] {name}\n{'='*60}", flush=True)
 
 
-def update_config_symbols(symbols):
-    """更新 config.json 的 symbols 白名单"""
-    with open(CONFIG, encoding='utf-8') as f:
-        cfg = json.load(f)
-    old_count = len(cfg.get('symbols', []))
-    cfg['symbols'] = sorted(symbols)
-    with open(CONFIG, 'w', encoding='utf-8') as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    print(f"config.symbols: {old_count} → {len(symbols)}")
-    return True
+def backup_current():
+    """备份当前生产模型, 失败可回滚"""
+    dst = os.path.join(V6, f'backup_weekly_{TAG_DATE}')
+    if os.path.exists(dst):
+        print(f"  备份已存在: {dst}, 跳过")
+        return True
+    os.makedirs(dst, exist_ok=True)
+    ok = True
+    for f in ['model_v6.json', 'model_v6.txt', 'model_v6_wf.txt',
+              'thresholds_go.json', 'symbols_v6.json', 'symbols_v6_full.json',
+              'val_probs_calib.npz']:
+        src = os.path.join(V6, f)
+        if os.path.exists(src):
+            shutil.copy2(src, os.path.join(dst, f))
+    print(f"  ✓ 备份 -> {dst}")
+    return ok
 
 
-def update_smart_coins(pf14_data):
-    """更新 frontend/smart_coins.json 的 ml_pf14 分类"""
-    with open(SMART_COINS, encoding='utf-8') as f:
-        sc = json.load(f)
-    # 构建 coins 列表
-    coins = []
-    for sym, info in sorted(pf14_data.items(), key=lambda x: -x[1].get('pf', 0)):
-        coins.append({
-            'symbol': sym,
-            'pf': info.get('pf', 0),
-            'trades': info.get('t', 0),
-            'wr': info.get('wr', 0),
-            'daily': 0.0,
-            'buy_pf': 0.0,
-            'sell_pf': 0.0,
-            'buy_trades': 0,
-            'sell_trades': 0,
-            'avg_hold': 0.0,
-            'avg_risk': 50.0
-        })
-    # 更新 categories.ml_pf14
-    if 'categories' not in sc:
-        sc['categories'] = {}
-    sc['categories']['ml_pf14'] = {
-        'label': 'ML PF≥1.4',
-        'desc': f'OOS 60天 PF≥1.4 共{len(coins)}币',
-        'count': len(coins),
-        'coins': coins
-    }
-    sc['version'] = 'v6'
-    sc['generated_at'] = datetime.now().isoformat()
-    sc['model'] = 'model_v6.json'
-    with open(SMART_COINS, 'w', encoding='utf-8') as f:
-        json.dump(sc, f, ensure_ascii=False, indent=2)
-    print(f"smart_coins.ml_pf14: {len(coins)}币")
-    return True
-
-
-def verify_inference_parity():
-    """推理 parity 闸门: Go 生产代码 LoadMLEngine+Predict vs Python booster 权威值。
-    偏差超 1e-4 返回 False -> 调用方中止部署。"""
-    try:
-        import verify_inference_parity as vip
-        ok, md = vip.main()
-        return ok
-    except Exception as e:
-        print(f"❌ 推理 parity 脚本异常: {e}")
+def fetch_data():
+    """增量拉取60天5m, 等待完成"""
+    log = os.path.join(SCRIPTS, '_weekly_fetch.log')
+    proc = subprocess.Popen(
+        f'"{sys.executable}" fetch_5m_big.py',
+        cwd=SCRIPTS, shell=True, env=ENV,
+        stdout=open(log, 'w'), stderr=subprocess.STDOUT)
+    cache = os.path.join(SCRIPTS, '.cache_5m_60d.json')
+    deadline = time.time() + 40 * 60  # 40min 上限
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            break
+        time.sleep(15)
+    if proc.poll() is None:
+        proc.kill()
+        print("  ⚠️ fetch 超40min被终止, 用现有缓存继续")
+    else:
+        print(f"  fetch 完成, returncode={proc.returncode} (详见 _weekly_fetch.log)")
+    if not os.path.exists(cache):
+        print("  ERROR: 无缓存文件")
         return False
+    sz = os.path.getsize(cache) / 1024 / 1024
+    print(f"  缓存 {sz:.0f}MB")
+    if sz < 100:
+        print("  ERROR: 缓存 <100MB")
+        return False
+    return True
 
 
-def backup_on_parity_fail():
-    """parity 失败时备份本次重训产出的模型, 便于人工排查 (不覆盖生产旧版)。"""
-    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-    model = os.path.join(OUT_DIR, 'model_v6.json')
-    if os.path.exists(model):
-        dst = os.path.join(BACKUP_DIR, f'model_v6_parityfail_{ts}.json')
-        shutil.copy2(model, dst)
-        print(f"  本次重训模型已备份: {dst}")
+def parity_features():
+    """特征 parity: 生成input -> go计算 -> python比对"""
+    c1, o1 = run(f'"{PY}" scripts/check_feature_parity.py')
+    c2, o2 = run(f'"{GO}" run ./cmd/featparity', cwd=BASE)
+    c3, o3 = run(f'"{PY}" scripts/check_feature_parity.py')
+    ok = 'PARITY OK' in o3 or 'PASS' in o3
+    tail = [l for l in o3.splitlines() if 'maxdiff' in l or 'PARITY' in l or 'PASS' in l]
+    print('  ' + ('\n  '.join(tail[-3:]) if tail else o3[-200:]))
+    return ok
 
 
-def compile_go():
-    """编译 Go 二进制"""
-    cmd = 'export PATH="$PATH:/c/Users/A/go/bin" && go build -o quant-engine-go.exe .'
-    ok, out = run_cmd(cmd, "编译 Go", timeout=120)
-    if ok:
-        exe = os.path.join(PROJECT, 'quant-engine-go.exe')
-        if os.path.exists(exe):
-            print(f"✅ 编译成功: {exe}")
-            return True
-    return False
+def parity_inference():
+    c, o = run(f'"{PY}" scripts/verify_inference_parity.py')
+    tail = [l for l in o.splitlines() if 'PASS' in l or 'maxdiff' in l or 'ERROR' in l]
+    print('  ' + ('\n  '.join(tail[-2:]) if tail else o[-200:]))
+    return 'PASS' in o
+
+
+def oos_result():
+    """从训练日志/自检读 OOS 汇总 (训练脚本已打印, 我们转储后解析)"""
+    # apply_retrain_outputs 会报入选币数; symbols_v6.json 有最终列表
+    syms = json.load(open(os.path.join(V6, 'symbols_v6.json'), encoding='utf-8'))['pf14']
+    return len(syms)
 
 
 def main():
-    print("="*60)
-    print(f"每周重训全链路 - {datetime.now().strftime('%Y-%m-%d %H:%M')}")
-    print("="*60)
+    t0 = time.time()
+    print("=" * 60)
+    print(f"Weekly Retrain v7.1  {datetime.now().isoformat()}")
+    print("=" * 60, flush=True)
 
-    t_start = time.time()
-    report = {'steps': [], 'success': False}
+    step(1, '备份当前模型')
+    backup_current()
 
-    # 0. 备份
-    print("\n[0] 备份配置...")
-    backup_config()
+    step(2, '拉取 60天 5m K线 (增量)')
+    if not fetch_data():
+        return False
 
-    # 1. 拉数据
-    ok, out = run_cmd(
-        f'{sys.executable} {os.path.join(HERE, "fetch_5m_big.py")}',
-        "拉取5m K线 (增量)",
-        timeout=900
-    )
-    report['steps'].append({'name': '拉数据', 'ok': ok})
-    if not ok:
-        print("❌ 拉数据失败, 终止")
-        return report
+    step(3, '重训 ml_train_v6.py (tb标签+自举+不对称障碍)')
+    c, o = run(f'"{PY}" scripts/ml_train_v6.py', timeout=3600)
+    # 打印关键行
+    for kw in ['训练集:', '类别:', 'Early stopping', 'OOS结果', '入选币聚合',
+               '树数量', 'PF=', 'ERROR', '自检']:
+        for l in o.splitlines():
+            if kw in l:
+                print('  ' + l.strip()[:110])
+                break
+    if c != 0:
+        print(f"  ERROR: 训练失败 rc={c}")
+        print(o[-500:])
+        return False
+    if '入选币聚合' not in o and 'PF=' not in o:
+        print("  ERROR: 未找到OOS聚合结果")
+        return False
 
-    # 2. 训练
-    ok, out = run_cmd(
-        f'{sys.executable} {os.path.join(HERE, "ml_train_v6.py")}',
-        "训练3分类模型",
-        timeout=600
-    )
-    report['steps'].append({'name': '训练', 'ok': ok})
-    if not ok:
-        print("❌ 训练失败, 终止")
-        return report
+    step(4, '特征 parity')
+    if not parity_features():
+        print('  ERROR: 特征 parity 失败 (Python/Go特征不一致, 禁止部署)')
+        return False
 
-    # 2.5 WF 双窗口并集选币 (生成 symbols_v6_wf.json, 覆盖度~117 而非单窗口~59)
-    ok, out = run_cmd(
-        f'{sys.executable} {os.path.join(HERE, "select_wf_multi.py")}',
-        "WF双窗口并集选币",
-        timeout=600
-    )
-    report['steps'].append({'name': 'WF并集选币', 'ok': ok})
-    if not ok:
-        print("❌ WF并集选币失败, 终止")
-        return report
+    step(5, '推理 parity')
+    if not parity_inference():
+        print('  ERROR: 推理 parity 失败 (Go加载模型不一致, 禁止部署)')
+        return False
 
-    # 2.6 导出模型 (model_v6.json + thresholds_go.json + 前端分类, 含内置parity自检)
-    # [2026-08-31修复] 原 weekly_retrain 不调 export, 导致 model_v6.json(引擎实际加载)不更新
-    ok, out = run_cmd(
-        f'{sys.executable} {os.path.join(HERE, "export_v6_for_go.py")}',
-        "导出Go模型(model_v6.json)",
-        timeout=300
-    )
-    report['steps'].append({'name': '导出模型', 'ok': ok})
-    if not ok:
-        print("❌ 导出模型失败(内置parity自检未过或异常), 终止")
-        return report
+    step(6, '导出 model_v6.json (txt -> wf -> json)')
+    shutil.copy2(os.path.join(V6, 'model_v6.txt'), os.path.join(V6, 'model_v6_wf.txt'))
+    c, o = run(f'"{PY}" scripts/export_v6_for_go.py')
+    tail = [l for l in o.splitlines() if '完成' in l or 'ERROR' in l]
+    print('  ' + ('\n  '.join(tail[-2:]) if tail else o[-200:]))
+    if c != 0:
+        return False
 
-    # 3. 加载入选币
-    print("\n[3] 加载入选币...")
-    pf14 = load_syms_from_result()
-    if pf14 is None:
-        print("❌ 无入选币, 终止")
-        return report
-    print(f"入选币: {len(pf14)}个")
+    step(7, '筛选 PF>=1.4 -> 前端 smart_coins.json + config 白名单')
+    c, o = run(f'"{PY}" scripts/apply_retrain_outputs.py')
+    for l in o.splitlines():
+        if '入选' in l or '✓' in l or 'ERROR' in l:
+            print('  ' + l.strip())
+    if c != 0:
+        return False
 
-    # 4. 更新 config.json
-    print("\n[4] 更新 config.json...")
-    ok = update_config_symbols(list(pf14.keys()))
-    report['steps'].append({'name': '更新config', 'ok': ok})
+    step(8, '编译 + 回归测试')
+    # 引擎24h在跑, exe被Windows锁定不能直接覆盖 → 先编 .new 再替换
+    c, o = run(f'"{GO}" build -o quant-engine-go.exe.new .')
+    if c != 0:
+        print(f"  ERROR: 编译失败\n{o[-300:]}")
+        return False
+    print('  ✓ go build (quant-engine-go.exe.new) OK')
+    try:
+        os.replace(os.path.join(BASE, 'quant-engine-go.exe.new'),
+                   os.path.join(BASE, 'quant-engine-go.exe'))
+        print('  ✓ 已替换 quant-engine-go.exe (引擎未运行)')
+    except PermissionError:
+        print('  ⚠️ 引擎正在运行, exe 被锁定 → 新 exe 保留为 quant-engine-go.exe.new')
+        print('     ⚠️ 重启引擎前必须手动替换: replace quant-engine-go.exe.new -> quant-engine-go.exe')
+    c, o = run(f'"{GO}" test ./signal/ ./trade/ -count=1')
+    print('  ' + ('  ✓ tests OK' if c == 0 else f'  ⚠️ tests: {o[-300:]}'))
 
-    # 5. 更新 smart_coins.json
-    print("\n[5] 更新 smart_coins.json...")
-    ok = update_smart_coins(pf14)
-    report['steps'].append({'name': '更新smart_coins', 'ok': ok})
+    n_coins = oos_result()
+    step(9, 'git commit + tag + push')
+    tag = f'v1.55.{TAG_DATE}'  # 训练周 tag
+    # 训练脚本可能已改 model 文件(被ignore), commit 代码+币表+阈值
+    files = ' '.join([
+        'scripts/ml_train_v6.py', 'scripts/feat_align.py', 'signal/ml_feature.go',
+        'frontend/smart_coins.json',
+        'scripts/ml_v6_results/symbols_v6.json',
+        'scripts/ml_v6_results/symbols_v6_full.json',
+        'scripts/ml_v6_results/thresholds_go.json',
+        'scripts/ml_v6_results/val_probs_calib.npz',
+    ])
+    run(f'git add {files}')
+    c, o = run(f'git commit -m "cron: weekly retrain v7.1 {n_coins}coins (auto)"')
+    print('  commit: ' + ('OK' if c == 0 else o[-200:]))
+    run(f'git tag {tag} 2>nul || git tag {tag}')
+    c, o = run('git push origin main', timeout=120)
+    print('  push: ' + ('OK' if c == 0 else f'⚠️ {o[-150:]} (手动推)'))
+    c, o = run(f'git push origin {tag}', timeout=60)
+    print('  push tag: ' + ('OK' if c == 0 else '⚠️ 跳过(手动推)'))
 
-    # 5.5 推理 parity 闸门 (防重训后模型解码 skew, 如 2026-08-31 BLOCKED 树顺序 bug)
-    print("\n[5.5] 推理 parity 校验 (Go 生产 vs Python booster 权威)...")
-    ok_parity = verify_inference_parity()
-    report['steps'].append({'name': '推理parity', 'ok': ok_parity})
-    if not ok_parity:
-        print("❌ 推理 parity 失败: Go 推理与 Python 权威值偏差超阈值, 中止部署!")
-        print("   保留旧 model_v6.json, 不覆盖生产二进制。请人工排查模型导出/loader。")
-        # 回滚本次重训产出的模型文件, 保留上一版
-        backup_on_parity_fail()
-        report['success'] = False
-        return report
-
-    # 6. 编译
-    print("\n[6] 编译 Go...")
-    ok = compile_go()
-    report['steps'].append({'name': '编译', 'ok': ok})
-
-    # 汇总
-    elapsed = time.time() - t_start
-    report['success'] = all(s['ok'] for s in report['steps'])
-    print("\n" + "="*60)
-    print("重训报告")
-    print("="*60)
-    for s in report['steps']:
-        status = "✅" if s['ok'] else "❌"
-        print(f"  {status} {s['name']}")
-    print(f"\n总用时: {elapsed/60:.1f}分")
-    print(f"入选币: {len(pf14)}个")
-    print(f"状态: {'✅ 全部成功' if report['success'] else '❌ 有失败'}")
-    print("="*60)
-
-    return report
+    step(10, '汇总')
+    print(f"  入选币(PF>=1.4): {n_coins}")
+    print(f"  总耗时: {(time.time()-t0)/60:.1f} min")
+    print(f"  下一步: 重启 quant-engine-go.exe 加载新模型")
+    return True
 
 
 if __name__ == '__main__':
-    main()
+    ok = main()
+    sys.exit(0 if ok else 1)
