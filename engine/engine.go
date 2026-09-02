@@ -263,6 +263,7 @@ func (e *Engine) Start() error {
 
 	// [2026-08-17 修复] 主循环立即启动，所有清理/预热异步执行
 	// 原逻辑：同步遍历431币撤单+撤OCO（OKX限流下需几分钟），主循环被阻塞
+	posSynced := make(chan struct{})
 	e.addLog("[启动] 即将启动主循环 goroutine")
 	go func() {
 		defer func() {
@@ -272,7 +273,8 @@ func (e *Engine) Start() error {
 				log.Printf("[主循环PANIC] %v\n%s", r, buf[:n])
 			}
 		}()
-		e.addLog("[启动] 主循环 goroutine 已启动")
+		<-posSynced
+		e.addLog("[启动] 持仓同步完成，主循环 goroutine 已启动")
 		e.mainLoop()
 	}()
 
@@ -337,6 +339,7 @@ func (e *Engine) Start() error {
 		}
 
 		e.executor.SyncFromOKX()
+		close(posSynced) // 通知主循环可以启动了
 
 		// [2026-08-20 P1修复] 启动对账：扫描本地 Filled&&AlgoID=="" 的仓位，
 		// 先查交易所是否已有保护单(有则回填AlgoID)，没有则启动goroutine补挂OCO。
@@ -441,12 +444,11 @@ func (e *Engine) Start() error {
 			e.addLog(fmt.Sprintf("[预热] 完成: %d/%d个币种", len(validSymbols), len(warmSyms)))
 		}
 		_ = warmed
-		e.ClassifyAll()
 	}()
 
-	// 异步：5m/1H缓存刷新（ML路径用5m信号，1H用于regime趋势分类）
+	// 异步：5m缓存刷新（ML路径只用5m信号，趋势过滤已去掉，1H不再需要）
 	go e.refreshCacheGeneric("5m", e.cache5m, &e._cache5mMu, &e._cache5mTs)
-	go e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
+	_ = e.cache1H // 保留字段但不再主动拉取（避免nil panic）
 	e.addLog("[缓存] 5m/1H/15m K线预热完成（异步后台刷新）")
 
 	// 启动WS
