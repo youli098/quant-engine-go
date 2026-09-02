@@ -119,34 +119,45 @@ def feat35(c):
     return f[:n, :35]
 
 
-def make_labels(bars, atr_arr=None):
+def make_labels(bars, atr_arr=None, conf_arr=None):
     """3分类标签: 0=LONG, 1=SHORT, 2=HOLD
     [2026-09-03 v7] triple-barrier 标签: 先碰上障碍=LONG赢, 先碰下障碍=SHORT赢,
     90min(TB_WINDOW根)都没碰=终点收益兜底。障碍距离=atr*8 clamp[1.5,12] 对齐生产TP_MULT。
-    实验依据 scripts/exp_v7: E5(fix特征+tb标签) vs 基线 EV+41%(3seed一致), PF 1.49→1.89"""
+    实验依据 scripts/exp_v7: E5(fix特征+tb标签) vs 基线 EV+41%(3seed一致), PF 1.49→1.89
+    [2026-09-03 v7.1 方案B] 不对称障碍对齐实盘:
+      - SL 距离=atr*slMult(按conf分档 6/8/10/12), TP 距离=atr*8 (旧版上下都用8)
+      - ATR 动态窗口对齐 executor.go:2280-2290 dynHold: >3%→30min, >2%→50, >1%→90, else 150
+      - conf_arr 来自当前已部署模型自举预测 (max(long,short))"""
     n = len(bars['ts'])
-    if n < TB_WINDOW + 50: return None
+    if n < 50 + 30: return None   # 最长窗口 30 根(150min)
     c = np.array(bars['c'], dtype=np.float64)
     labels = np.full(n, -1, dtype=np.int32)
-    for i in range(50, n - TB_WINDOW, SAMPLE_STRIDE):
+    for i in range(50, n - 30, SAMPLE_STRIDE):
         a = atr_arr[i] if (atr_arr is not None and i < len(atr_arr) and atr_arr[i] > 0) else 1.0
-        dist = max(min(a * TP_MULT, SL_CAP), SL_FLOOR)
+        # 1. ATR 动态窗口 (对齐 executor.go dynHold)
+        window = 6 if a > 3.0 else 10 if a > 2.0 else 18 if a > 1.0 else 30
+        # 2. 不对称障碍: SL 按 conf 分档, TP 固定 8x
+        conf = conf_arr[i] if (conf_arr is not None and i < len(conf_arr)) else 0.5
+        sl_mult = 12.0 if conf > 0.7 else 10.0 if conf > 0.55 else 8.0 if conf > 0.4 else 6.0
+        sl_dist = max(min(a * sl_mult, SL_CAP), SL_FLOOR)
+        tp_dist = max(min(a * TP_MULT, SL_CAP), 2.0)
+        # 3. 路径模拟 (上=TP, 下=SL, 不对称)
         entry = c[i]
-        up_px = entry * (1 + dist / 100)
-        dn_px = entry * (1 - dist / 100)
+        up_px = entry * (1 + tp_dist / 100)
+        dn_px = entry * (1 - sl_dist / 100)
         exit_ret = 0.0
         hit = 0
-        for j in range(i + 1, min(i + TB_WINDOW + 1, n)):
+        for j in range(i + 1, min(i + window + 1, n)):
             if c[j] >= up_px:
                 hit = 1
-                exit_ret = dist
+                exit_ret = tp_dist
                 break
             if c[j] <= dn_px:
                 hit = -1
-                exit_ret = -dist
+                exit_ret = -sl_dist
                 break
         if hit == 0:
-            exit_ret = (c[min(i + TB_WINDOW, n - 1)] / entry - 1) * 100
+            exit_ret = (c[min(i + window, n - 1)] / entry - 1) * 100
         net_long = exit_ret - FEE_PCT
         net_short = -exit_ret - FEE_PCT
         if net_long > MIN_EDGE and net_long > net_short:
@@ -239,15 +250,15 @@ def main():
     print(f"  Train: {datetime.fromtimestamp(g_start/1000).strftime('%Y-%m-%d')} -> {datetime.fromtimestamp(train_end/1000).strftime('%Y-%m-%d')}")
     print(f"  Val:   {datetime.fromtimestamp(train_end/1000).strftime('%Y-%m-%d')} -> {datetime.fromtimestamp(val_end/1000).strftime('%Y-%m-%d')}")
 
-    # [2] 训练集 (多进程并行)
+    # [2] 训练集 (多进程并行) [v7.1 方案B] 先提取特征, 标签延后(需自举conf)
     print("\n[2/7] 提取训练样本...")
     def extract_train(sym):
         bars = candles5m[sym]
         ts = np.array(bars['ts'])
         n = len(ts)
-        if n < 200: return None, None
+        if n < 200: return None
         mask = ts < train_end
-        if mask.sum() < 100: return None, None
+        if mask.sum() < 100: return None
         period_bars = {}
         for k, v in bars.items():
             arr = np.asarray(v)
@@ -255,25 +266,42 @@ def main():
                 continue
             period_bars[k] = arr[mask].tolist()
         X_feat = feat35(period_bars)
-        if X_feat is None: return None, None
+        if X_feat is None: return None
         atr_arr = X_feat[:, 6]
-        if np.median(atr_arr[-100:]) < MIN_ATR: return None, None
-        labels = make_labels(period_bars, atr_arr)  # [v7] tb标签需要ATR定障碍距离
-        if labels is None: return None, None
-        return X_feat, labels
-    X_train_list, y_train_list = [], []
+        if np.median(atr_arr[-100:]) < MIN_ATR: return None
+        return X_feat, period_bars, atr_arr  # [v7.1] 不再这里调 make_labels
+    train_data = []   # [(X_feat, period_bars, atr_arr), ...]
     with ThreadPoolExecutor(max_workers=32) as ex:
         futs = {ex.submit(extract_train, sym): sym for sym in sorted(candles5m.keys())}
         done = 0
         for fut in as_completed(futs):
             done += 1
-            X_feat, labels = fut.result()
-            if X_feat is not None:
-                X_train_list.append(X_feat)
-                y_train_list.append(labels)
+            r = fut.result()
+            if r is not None:
+                train_data.append(r)
             if done % 50 == 0:
                 print(f"  [{done}/{len(candles5m)}] ...", flush=True)
                 gc.collect()
+
+    # [v7.1 方案B] 自举: 用当前已部署模型 v1.55.0 预测 train+val 拿置信度
+    print("\n[2.5/7] 自举预测: 加载当前 model_v6.txt 拿置信度...")
+    import lightgbm as lgb
+    self_booster = lgb.Booster(model_file=os.path.join(OUT_DIR, 'model_v6.txt'))
+    print(f"  自举模型: {OUT_DIR}/model_v6.txt (当前部署版, 用于定 slMult)")
+    def get_conf(X_feat):
+        probs = self_booster.predict(X_feat)
+        return np.maximum(probs[:, 0], probs[:, 1])  # max(long, short) = 置信度
+
+    # [v7.1] 用自举 conf 生成不对称障碍标签
+    print("  生成不对称障碍标签 (SL按conf分档, TP=8x, ATR动态窗口)...")
+    X_train_list, y_train_list = [], []
+    for X_feat, period_bars, atr_arr in train_data:
+        conf_arr = get_conf(X_feat)
+        labels = make_labels(period_bars, atr_arr, conf_arr)
+        if labels is not None:
+            X_train_list.append(X_feat)
+            y_train_list.append(labels)
+    del train_data
 
     X_train = np.vstack(X_train_list)
     y_train = np.concatenate(y_train_list)
@@ -292,15 +320,15 @@ def main():
     names = {0:'LONG', 1:'SHORT', 2:'HOLD'}
     print(f"  类别: {dict(zip([names[i] for i in unique], counts))}")
 
-    # [3] 验证集 (多进程并行)
+    # [3] 验证集 (多进程并行) [v7.1] 同样延后标签
     print("\n[3/7] 提取验证样本...")
     def extract_val(sym):
         bars = candles5m[sym]
         ts = np.array(bars['ts'])
         n = len(ts)
-        if n < 200: return None, None
+        if n < 200: return None
         mask = (ts >= train_end) & (ts < val_end)
-        if mask.sum() < 50: return None, None
+        if mask.sum() < 50: return None
         period_bars = {}
         for k, v in bars.items():
             arr = np.asarray(v)
@@ -308,23 +336,30 @@ def main():
                 continue
             period_bars[k] = arr[mask].tolist()
         X_feat = feat35(period_bars)
-        if X_feat is None: return None, None
-        labels = make_labels(period_bars, X_feat[:, 6])  # [v7] tb标签需要ATR定障碍距离
-        if labels is None: return None, None
-        return X_feat, labels
-    X_val_list, y_val_list = [], []
+        if X_feat is None: return None
+        return X_feat, period_bars, X_feat[:, 6]
+    val_data = []
     with ThreadPoolExecutor(max_workers=32) as ex:
         futs = {ex.submit(extract_val, sym): sym for sym in sorted(candles5m.keys())}
         done = 0
         for fut in as_completed(futs):
             done += 1
-            X_feat, labels = fut.result()
-            if X_feat is not None:
-                X_val_list.append(X_feat)
-                y_val_list.append(labels)
+            r = fut.result()
+            if r is not None:
+                val_data.append(r)
             if done % 50 == 0:
                 print(f"  [{done}/{len(candles5m)}] ...", flush=True)
                 gc.collect()
+
+    # [v7.1] val 集同样用自举 conf 生成不对称标签
+    X_val_list, y_val_list = [], []
+    for X_feat, period_bars, atr_arr in val_data:
+        conf_arr = get_conf(X_feat)
+        labels = make_labels(period_bars, atr_arr, conf_arr)
+        if labels is not None:
+            X_val_list.append(X_feat)
+            y_val_list.append(labels)
+    del val_data
 
     X_val = np.vstack(X_val_list)
     y_val = np.concatenate(y_val_list)
