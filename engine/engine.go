@@ -444,11 +444,9 @@ func (e *Engine) Start() error {
 		e.ClassifyAll()
 	}()
 
-	// 异步：5m 缓存刷新（ML路径只用5m，1H/15m旧策略不用）
+	// 异步：5m/1H缓存刷新（ML路径用5m信号，1H用于regime趋势分类）
 	go e.refreshCacheGeneric("5m", e.cache5m, &e._cache5mMu, &e._cache5mTs)
-	// 1H/15m预热关闭：ML路径不用，减轻API限流压力
-	// go e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
-	// go e.refreshCacheGeneric("15m", e.cache15m, &e._cache15mMu, &e._cache15mTs)
+	go e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
 	e.addLog("[缓存] 5m/1H/15m K线预热完成（异步后台刷新）")
 
 	// 启动WS
@@ -1003,11 +1001,11 @@ func (e *Engine) scanCycle() {
 			dynamicMargin = maxPerPosCap
 		}
 
-		// 总杠杆刹车: 所有仓保证金之和 ≤ 总权益×0.98（2026-08-10 从0.95放宽:
-		// 0.95时4仓理论满仓$22.40>上限$22.38差$0.02开不满; 0.98留$0.71余量让4仓能开满）
-		// 注: 若前3仓实际占用偏高(如本例$17.60), 0.98仍可能差一点, 届时需提到1.0
+		// 总杠杆刹车: 所有仓保证金之和 ≤ 总权益×1.0（2026-09-02 从0.98放宽到1.0:
+		// 0.98时3仓已用$9.09+本次$2.18=$11.27 > $11.08×0.98=$10.86, 差$0.41开不了仓;
+		// 1.0留$0余量让仓位能开满, 但仍有单笔5%风险检查兜底）
 		usedMargin := e.executor.GetTotalMarginUsed() + allocatedThisCycle
-		if usedMargin+dynamicMargin > totalEquity*0.98 {
+		if usedMargin+dynamicMargin > totalEquity*1.0 {
 			// 信号冷却：该币本轮因刹车未开仓，冷却15分钟避免每轮重复EvaluateMTF刷屏
 			e.signalCooldownMu.Lock()
 			e.signalCooldown[c.symbol] = time.Now().Unix() + 900

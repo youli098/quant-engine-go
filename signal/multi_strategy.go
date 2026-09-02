@@ -59,7 +59,7 @@ func (r *StrategyRouter) Evaluate(
 
 	// === ML路径 ===
 	if r.mlEngine != nil {
-		return r.evaluateML(symbol, currentPrice, extra[0])
+		return r.evaluateML(regime, symbol, currentPrice, extra[0])
 	}
 
 	// === 兜底: 旧MR路径(ML未加载时) ===
@@ -67,7 +67,7 @@ func (r *StrategyRouter) Evaluate(
 }
 
 // evaluateML ML决策路径
-func (r *StrategyRouter) evaluateML(symbol string, currentPrice float64, candles []okx.Candle) *Signal {
+func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64, candles []okx.Candle) *Signal {
 	n := len(candles)
 	if n < 80 {
 		return nil
@@ -111,6 +111,17 @@ func (r *StrategyRouter) evaluateML(symbol string, currentPrice float64, candles
 			direction = "sell"
 		}
 		confidence = absPred / 100 // 归一化置信度
+	}
+
+	// === 趋势过滤: 根据regime状态过滤逆势信号 ===
+	// bear市禁止做多(下跌趋势逆势做多=接飞刀)
+	// bull市禁止做空(上涨趋势逆势做空=被继续涨止损)
+	// range市允许双向(震荡区间MR高胜率)
+	if regime == "bear" && direction == "buy" {
+		return nil
+	}
+	if regime == "bull" && direction == "sell" {
+		return nil
 	}
 
 	// 3. 构造信号

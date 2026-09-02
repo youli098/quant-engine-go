@@ -2207,7 +2207,7 @@ func (e *Executor) CheckProfitProtection(pos *Position, currentPrice float64) (b
 	}
 	e.mu.Unlock()
 
-	gate := envFloat("X_LIQ_GATE", 40.0)
+	gate := envFloat("X_LIQ_GATE", 30.0) // 2026-09-02 40→30: 回测PF 2.78→2.91, 胜率64%→70%
 	if gate <= 0 {
 		return e.legacyProfitProtect(pos, currentPrice, pnlPct, latestHighest)
 	}
@@ -2242,7 +2242,7 @@ func (e *Executor) CheckProfitProtection(pos *Position, currentPrice float64) (b
 
 	// [2026-08-15 统一实盘/回测评分器] 权重改为 envFloat 读取, 与 cmd/backtest/main.go 对齐(之前实盘硬编码const, 回测扫的参数进不去)
 	wPnl := envFloat("W_PNL", 25.0)
-	wDd := envFloat("W_DD", 25.0)
+	wDd := envFloat("W_DD", 40.0) // 2026-09-02 25→40: 回测PF 2.78→2.91, 胜率64%→70%
 	wWick := envFloat("W_WICK", 20.0)
 	wMom := envFloat("W_MOM", 0.0)
 	wObi := envFloat("W_OBI", 15.0)
