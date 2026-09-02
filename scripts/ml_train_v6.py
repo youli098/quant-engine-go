@@ -204,18 +204,24 @@ def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym):
         else: sl_mult = 6.0
         sl_pct = min(max(atr_v * sl_mult, SL_FLOOR), SL_CAP)
         tp_pct = min(max(atr_v * TP_MULT, 2.0), SL_CAP)
+        # [2026-09-03 v7.1] 持仓上限改 ATR 动态, 对齐 executor.go:2280-2290 dynHold
+        # 旧版固定 MAX_HOLD=18(90min) → 高波动币评估过宽(实盘30min), 低波动币评估过窄(实盘150min)
+        if atr_v > 3.0: max_hold = 6    # 30min
+        elif atr_v > 2.0: max_hold = 10  # 50min
+        elif atr_v > 1.0: max_hold = 18  # 90min
+        else: max_hold = 30              # 150min
         if direction == 'buy':
             slp = cl[i] * (1 - sl_pct/100); tpp = cl[i] * (1 + tp_pct/100)
-            j_end = min(i + MAX_HOLD + 1, len(cl))
+            j_end = min(i + max_hold + 1, len(cl))
             hit_sl = np.argmax(l[i+1:j_end] <= slp) if j_end > i+1 else 0
             hit_tp = np.argmax(h[i+1:j_end] >= tpp) if j_end > i+1 else 0
         else:
             slp = cl[i] * (1 + sl_pct/100); tpp = cl[i] * (1 - tp_pct/100)
-            j_end = min(i + MAX_HOLD + 1, len(cl))
+            j_end = min(i + max_hold + 1, len(cl))
             hit_sl = np.argmax(h[i+1:j_end] >= slp) if j_end > i+1 else 0
             hit_tp = np.argmax(l[i+1:j_end] <= tpp) if j_end > i+1 else 0
         if hit_sl == 0 and hit_tp == 0:
-            exit_price = cl[min(i + MAX_HOLD, len(cl)-1)]
+            exit_price = cl[min(i + max_hold, len(cl)-1)]
         elif hit_sl > 0 and (hit_tp == 0 or hit_sl < hit_tp):
             exit_price = slp
         else:
