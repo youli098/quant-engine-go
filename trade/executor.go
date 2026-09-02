@@ -2207,7 +2207,7 @@ func (e *Executor) CheckProfitProtection(pos *Position, currentPrice float64) (b
 	}
 	e.mu.Unlock()
 
-	gate := envFloat("X_LIQ_GATE", 30.0) // 2026-09-02 40→30: 回测PF 2.78→2.91, 胜率64%→70%
+	gate := envFloat("X_LIQ_GATE", 40.0) // 2026-09-03 30→40: 补偿W_OBI/W_WICK削减的白送分。实盘加权白送分25.5(obi81.5%+wick66.7%), 旧有效阈值30-25.5=4.5→浮盈刚过1%必触发平仓(赚小亏大根因)。新有效阈值≈36, 对齐概率回测峰值区32-38, 3seed EV +12~21%
 	if gate <= 0 {
 		return e.legacyProfitProtect(pos, currentPrice, pnlPct, latestHighest)
 	}
@@ -2243,9 +2243,12 @@ func (e *Executor) CheckProfitProtection(pos *Position, currentPrice float64) (b
 	// [2026-08-15 统一实盘/回测评分器] 权重改为 envFloat 读取, 与 cmd/backtest/main.go 对齐(之前实盘硬编码const, 回测扫的参数进不去)
 	wPnl := envFloat("W_PNL", 25.0)
 	wDd := envFloat("W_DD", 40.0) // 2026-09-02 25→40: 回测PF 2.78→2.91, 胜率64%→70%
-	wWick := envFloat("W_WICK", 20.0)
+	// [2026-09-03] W_WICK 20→0 / W_OBI 15→5: 两项是全有全无阶跃(0.59→0分,0.61→满分), 无渐变信息, 实为给gate打折。
+	// 实盘27笔评分器平仓实测: wick触发66.7%/obi触发81.5%, 加权白送25.5分→止盈过早(均盈0.88% vs 均亏1.71%, 盈亏比0.52)。
+	// 概率回测(3seed): wick0+obi5+gate40 → 有效阈值35.9, EV+18.2%, 盈亏比0.91→1.38~1.51
+	wWick := envFloat("W_WICK", 0.0)
 	wMom := envFloat("W_MOM", 0.0)
-	wObi := envFloat("W_OBI", 15.0)
+	wObi := envFloat("W_OBI", 5.0)
 	wTime := envFloat("W_TIME", 15.0)
 	// [2026-08-16 删除] 水下因子(W_UNDER)死代码移除: 用户要求去掉, 默认0从未生效, 逻辑全删
 	pnlTerm := math.Min(pnlPct, 3.0) / 3.0 * wPnl
