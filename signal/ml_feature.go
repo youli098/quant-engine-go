@@ -129,10 +129,13 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *
 	f[5] = rsi[i]
 	// 6: ATR%
 	f[6] = atrPct[i]
-	// 7-9: MACD
-	f[7] = macdDif[i]
-	f[8] = macdDea[i]
-	f[9] = 2 * (macdDif[i] - macdDea[i])
+	// 7-9: MACD [2026-09-03 v7修复] 绝对价格差→百分比: 0.004美元与100美元的币MACD差4个数量级,
+	// 树分裂阈值全局共享, 旧版实为"价格水平代理"(占10.2%分裂). 除以价格后跨币可比, 对齐feat_align.py
+	if c[i] > 0 {
+		f[7] = macdDif[i] / c[i] * 100
+		f[8] = macdDea[i] / c[i] * 100
+		f[9] = 2 * (macdDif[i] - macdDea[i]) / c[i] * 100
+	}
 	// 10-11: BB
 	f[10] = bbWidth[i]
 	f[11] = bbPos[i]
@@ -188,9 +191,9 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *
 			f[28] = (curVol/volMean - 1) * 100
 		}
 	}
-	// 29: price acceleration (二阶差分)
-	if n >= 3 && i >= 2 {
-		f[29] = ((c[i] - c[i-1]) - (c[i-1] - c[i-2])) * 100
+	// 29: price acceleration (二阶差分) [2026-09-03 v7修复] 绝对价差→百分比, 对齐feat_align.py
+	if n >= 3 && i >= 2 && c[i] > 0 {
+		f[29] = ((c[i] - c[i-1]) - (c[i-1] - c[i-2])) / c[i] * 100
 	}
 	// 30: RSI变化
 	if i >= 5 {

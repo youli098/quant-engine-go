@@ -100,9 +100,10 @@ def extract_ml_features_aligned(ts, o, h, l, c, v, funding_rate=0.0, obi=0.0):
         f[:,4] = np.where(ema80>0, (ema50-ema80)/ema80*100, 0)
     f[:,5] = rsi
     f[:,6] = atr_pct
-    f[:,7] = macd_dif
-    f[:,8] = macd_dea
-    f[:,9] = 2*(macd_dif-macd_dea)
+    # [2026-09-03 v7修复] MACD 绝对价格差→百分比(对齐Go ml_feature.go): 跨币可比, 消除价格水平代理
+    f[:,7] = np.where(c>0, macd_dif/c*100, 0)
+    f[:,8] = np.where(c>0, macd_dea/c*100, 0)
+    f[:,9] = np.where(c>0, 2*(macd_dif-macd_dea)/c*100, 0)
     f[:,10] = bb_width
     f[:,11] = bb_pos
     for pi, p in enumerate([1,3,6,12,24,48]):
@@ -132,10 +133,10 @@ def extract_ml_features_aligned(ts, o, h, l, c, v, funding_rate=0.0, obi=0.0):
             vol_mean20[j] = csum[j] / (j + 1)
         f[:,28] = np.where(vol_mean20>0, (v/vol_mean20-1)*100, 0)
     f[:,29] = np.zeros(n)
-    # 价格加速度: (c[i]-c[i-1]) - (c[i-1]-c[i-2])
+    # 价格加速度: (c[i]-c[i-1]) - (c[i-1]-c[i-2]) [2026-09-03 v7修复] 绝对→百分比
     d1 = c[1:]-c[:-1]
     accel = d1[1:] - d1[:-1]
-    f[2:,29] = accel*100
+    f[2:,29] = np.where(c[2:]>0, accel/c[2:]*100, 0)
     f[:,30] = np.zeros(n)
     if n > 5:
         f[5:,30] = rsi[5:] - rsi[:-5]

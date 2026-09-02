@@ -40,6 +40,7 @@ OUTPUT_THRESH = os.path.join(OUT_DIR, 'thresholds_go.json')
 TRAIN_DAYS = 40  # [2026-08-31修复] 改3段不重叠: TRAIN=[0,40d) VAL=[40d,50d) OOS=[50d,60d) (原50d/10d与OOS重叠)
 VAL_DAYS = 10
 FUTURE_BARS = 12
+TB_WINDOW = 18  # [2026-09-03 v7] triple-barrier 标签窗口: 18根5m=90min, 对齐生产MAX_HOLD
 FEE_PCT = 0.08
 MIN_EDGE = float(os.environ.get('MIN_EDGE', '0.3'))  # [2026-09-01] 0.4->0.3: 上次扫描最优，86币 vs 0.4的71币
 MIN_ATR = 0.08
@@ -118,18 +119,39 @@ def feat35(c):
     return f[:n, :35]
 
 
-def make_labels(bars):
-    """3分类标签: 0=LONG, 1=SHORT, 2=HOLD"""
+def make_labels(bars, atr_arr=None):
+    """3分类标签: 0=LONG, 1=SHORT, 2=HOLD
+    [2026-09-03 v7] triple-barrier 标签: 先碰上障碍=LONG赢, 先碰下障碍=SHORT赢,
+    90min(TB_WINDOW根)都没碰=终点收益兜底。障碍距离=atr*8 clamp[1.5,12] 对齐生产TP_MULT。
+    实验依据 scripts/exp_v7: E5(fix特征+tb标签) vs 基线 EV+41%(3seed一致), PF 1.49→1.89"""
     n = len(bars['ts'])
-    if n < FUTURE_BARS + 50: return None
+    if n < TB_WINDOW + 50: return None
     c = np.array(bars['c'], dtype=np.float64)
     labels = np.full(n, -1, dtype=np.int32)
-    for i in range(50, n - FUTURE_BARS, SAMPLE_STRIDE):
-        future_long = (c[i + FUTURE_BARS] / c[i] - 1) * 100 - FEE_PCT
-        future_short = (1 - c[i + FUTURE_BARS] / c[i]) * 100 - FEE_PCT
-        if future_long > MIN_EDGE and future_long > future_short:
+    for i in range(50, n - TB_WINDOW, SAMPLE_STRIDE):
+        a = atr_arr[i] if (atr_arr is not None and i < len(atr_arr) and atr_arr[i] > 0) else 1.0
+        dist = max(min(a * TP_MULT, SL_CAP), SL_FLOOR)
+        entry = c[i]
+        up_px = entry * (1 + dist / 100)
+        dn_px = entry * (1 - dist / 100)
+        exit_ret = 0.0
+        hit = 0
+        for j in range(i + 1, min(i + TB_WINDOW + 1, n)):
+            if c[j] >= up_px:
+                hit = 1
+                exit_ret = dist
+                break
+            if c[j] <= dn_px:
+                hit = -1
+                exit_ret = -dist
+                break
+        if hit == 0:
+            exit_ret = (c[min(i + TB_WINDOW, n - 1)] / entry - 1) * 100
+        net_long = exit_ret - FEE_PCT
+        net_short = -exit_ret - FEE_PCT
+        if net_long > MIN_EDGE and net_long > net_short:
             labels[i] = 0  # LONG
-        elif future_short > MIN_EDGE and future_short > future_long:
+        elif net_short > MIN_EDGE and net_short > net_long:
             labels[i] = 1  # SHORT
         else:
             labels[i] = 2  # HOLD
@@ -236,7 +258,7 @@ def main():
         if X_feat is None: return None, None
         atr_arr = X_feat[:, 6]
         if np.median(atr_arr[-100:]) < MIN_ATR: return None, None
-        labels = make_labels(period_bars)
+        labels = make_labels(period_bars, atr_arr)  # [v7] tb标签需要ATR定障碍距离
         if labels is None: return None, None
         return X_feat, labels
     X_train_list, y_train_list = [], []
@@ -287,7 +309,7 @@ def main():
             period_bars[k] = arr[mask].tolist()
         X_feat = feat35(period_bars)
         if X_feat is None: return None, None
-        labels = make_labels(period_bars)
+        labels = make_labels(period_bars, X_feat[:, 6])  # [v7] tb标签需要ATR定障碍距离
         if labels is None: return None, None
         return X_feat, labels
     X_val_list, y_val_list = [], []
