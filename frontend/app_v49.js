@@ -1705,10 +1705,22 @@ const app = createApp({
             }
         }
 
-        // 全选币种
-        function selectAllSymbols() {
-            autoTrade.symbols = [...symbols.value];
-            autoTrade.scanAll = true;  // [2026-09-03] 全选=扫描全部模型合格币
+        // 全选币种 = OKX全部可交易SWAP合约(实盘~453), 不受pf14白名单限制
+        async function selectAllSymbols() {
+            let all = [...symbols.value];
+            try {
+                const res = await fetch(`${API_BASE}/api/symbols/all`);
+                const data = await res.json();
+                if (data.symbols && data.symbols.length > 0) {
+                    all = autoTrade.tradeType === 'contract'
+                        ? data.symbols
+                        : data.symbols.map(s => s.replace('-USDT-SWAP', '-USDT'));
+                }
+            } catch (e) {
+                console.warn('全选拉全量币失败, 回退symbols.value', e);
+            }
+            autoTrade.symbols = all;
+            autoTrade.scanAll = true;  // [2026-09-03] 全选=扫描全部可交易币(后端不过pf14白名单)
             localStorage.setItem('autoTradeSymbols', JSON.stringify(autoTrade.symbols));
             onAutoTradeSymbolsChange(autoTrade.symbols);
         }

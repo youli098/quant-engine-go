@@ -40,6 +40,7 @@ type Engine struct {
 	strategyRouter      *signal.StrategyRouter // 策略路由器(根据市场状态选策略)
 	executor            *trade.Executor
 	symbols             []string
+	allSymbols          []string // OKX全量可交易SWAP合约(实盘~453), 前端"全选"扫描全部币用
 	maxPos              int
 	leverage            int
 	fee                 float64
@@ -213,6 +214,18 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		}),
 		Version: "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db
 	}
+	// [2026-09-03] 拉一次OKX全量可交易SWAP合约(实盘~453), 供前端"全选"扫描全部币
+	// 不受pf14白名单限制; demo模式下 tradable过滤会砍回模拟盘(~172)
+	if insts, ierr := client.GetTradableSymbolsLive("SWAP"); ierr == nil && len(insts) > 0 {
+		all := make([]string, 0, len(insts))
+		for s := range insts {
+			all = append(all, s)
+		}
+		e.allSymbols = all
+	} else {
+		e.allSymbols = symbols // 兜底: 拉取失败用config币种
+	}
+
 	// 平仓后自动同步余额
 	e.executor.SetOnCloseSync(func() { e.SyncBalance() })
 	e.executor.SetOnCloseLog(func(msg string) { e.addLog(msg) })
@@ -1974,39 +1987,49 @@ func (e *Engine) GetSymbols() []string {
 	return out
 }
 
-func (e *Engine) UpdateSymbols(symbols []string) {
-	// [2026-08-31 修复] 白名单改为模型筛选的PF>=1.4币种(348), 不再用e.symbols(config 200币)
-	// Reference: sweep_sltp_aligned.py 验证 PF=2.19 (阈值0.5/TP×8/持仓60m)
-	// 旧逻辑: whitelist=e.symbols(config 200币), 前端传模型348币被砍到151(交集)
-	// 新逻辑: whitelist=模型symbols_v6.json的348币, 前端传348全过, 传多也不超348
-	whitelist := make(map[string]bool)
-	modelSyms := loadModelPf14SymbolsFromEngine()
-	for _, s := range modelSyms {
-		whitelist[s] = true
-	}
-	if len(whitelist) == 0 {
-		// 兜底: 模型币表读取失败, 退回e.symbols
-		e.mu.RLock()
-		for _, s := range e.symbols {
+// GetAllSymbols 返回OKX全量可交易SWAP合约(实盘~453), 供前端"全选"扫描全部币
+func (e *Engine) GetAllSymbols() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]string, len(e.allSymbols))
+	copy(out, e.allSymbols)
+	return out
+}
+
+func (e *Engine) UpdateSymbols(symbols []string, keepAll bool) {
+	// keepAll=true(前端"全选"): 扫描OKX全部可交易SWAP合约, 不受pf14白名单限制, 模型逐币自行判定
+	// keepAll=false(分类/默认): 白名单=模型PF>=1.4合格币, 仅保留名单内币
+	if !keepAll {
+		// [2026-08-31 修复] 白名单改为模型筛选的PF>=1.4币种, 不再用e.symbols(config币)
+		whitelist := make(map[string]bool)
+		modelSyms := loadModelPf14SymbolsFromEngine()
+		for _, s := range modelSyms {
 			whitelist[s] = true
 		}
-		e.mu.RUnlock()
-	}
-
-	filtered := make([]string, 0, len(symbols))
-	for _, s := range symbols {
-		if whitelist[s] {
-			filtered = append(filtered, s)
+		if len(whitelist) == 0 {
+			// 兜底: 模型币表读取失败, 退回e.symbols
+			e.mu.RLock()
+			for _, s := range e.symbols {
+				whitelist[s] = true
+			}
+			e.mu.RUnlock()
 		}
+
+		filtered := make([]string, 0, len(symbols))
+		for _, s := range symbols {
+			if whitelist[s] {
+				filtered = append(filtered, s)
+			}
+		}
+		if len(filtered) != len(symbols) {
+			e.addLog(fmt.Sprintf("[UpdateSymbols] 过滤非白名单币种: %d→%d币", len(symbols), len(filtered)))
+		}
+		if len(filtered) == 0 {
+			e.addLog("[UpdateSymbols] 前端传入币种全非白名单，保留原白名单")
+			return
+		}
+		symbols = filtered
 	}
-	if len(filtered) != len(symbols) {
-		e.addLog(fmt.Sprintf("[UpdateSymbols] 过滤非白名单币种: %d→%d币", len(symbols), len(filtered)))
-	}
-	if len(filtered) == 0 {
-		e.addLog("[UpdateSymbols] 前端传入币种全非白名单，保留原白名单")
-		return
-	}
-	symbols = filtered
 	// 按当前模式过滤掉本市场没上线的合约，否则前端一更新币种就会把
 	// 400+ 实盘合约灌进模拟盘扫描池，重新刷 51001。
 	//

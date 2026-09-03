@@ -225,6 +225,7 @@ func main() {
 	mux.HandleFunc("/api/monitor/stats", handleMonitorStats)
 	mux.HandleFunc("/api/ml/stats", handleMLStats)
 	mux.HandleFunc("/api/model/symbols", handleModelSymbols) // [2026-09-03] 暴露模型PF>=1.4权威名单(=symbols_v6.json pf14, 200币), 前端分类取top200用
+	mux.HandleFunc("/api/symbols/all", handleSymbolsAll)      // [2026-09-03] OKX全量可交易SWAP合约(~453), 前端"全选"扫描全部币
 	mux.HandleFunc("/api/alerts", handleAlerts)
 	mux.HandleFunc("/api/trades", handleTradeHistory)
 	mux.HandleFunc("/api/trades/stats", handleTradeStats)
@@ -294,21 +295,29 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	{
-		// [2026-09-03] 扫描池解析: 默认用模型PF>=1.4列表的"前200"(scanTopN=200);
-		// 前端显式传 symbols(如选 pf14 分类或点"全选")则用之, 其中"全选"(scanAll=true)置 scanTopN=0 扫全部。
+		// [2026-09-03] 扫描池解析:
+		// - 默认(无symbols无scanAll): 模型PF>=1.4列表前200(scanTopN=200)
+		// - 分类(pf14等): 前端传symbols子集, 白名单过滤(本就在名单内)
+		// - 全选(scanAll=true): OKX全部可交易SWAP合约(实盘~453), 不过pf14白名单, scanTopN=0 扫全部
 		modelSyms := loadModelPf14Symbols()
 		scanTopN := 200
 		pool := modelSyms
 		if len(pool) == 0 {
 			pool = cfg.Symbols
 		}
-		if len(body.Symbols) > 0 {
-			pool = body.Symbols
-			if body.ScanAll {
-				scanTopN = 0 // 全选: 扫描全部(模型合格币)
+		keepAll := false
+		if body.ScanAll {
+			if all := eng.GetAllSymbols(); len(all) > 0 {
+				pool = all
+			} else if len(body.Symbols) > 0 {
+				pool = body.Symbols
 			}
+			scanTopN = 0
+			keepAll = true
+		} else if len(body.Symbols) > 0 {
+			pool = body.Symbols
 		}
-		eng.UpdateSymbols(pool)
+		eng.UpdateSymbols(pool, keepAll)
 		eng.SetScanTopN(scanTopN)
 		log.Printf("[启动] 扫描池=%d币 scanTopN=%d (scanAll=%v)", len(pool), scanTopN, body.ScanAll)
 		// 更新杠杆
@@ -328,9 +337,9 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			eng.SyncBalance()
 			// 切换实盘key后重新过滤币种（实盘live合约远多于模拟盘，之前用模拟盘client过滤会误杀）
 			if ms := loadModelPf14Symbols(); len(ms) > 0 {
-				eng.UpdateSymbols(ms)
+				eng.UpdateSymbols(ms, false)
 			} else {
-				eng.UpdateSymbols(cfg.Symbols)
+				eng.UpdateSymbols(cfg.Symbols, false)
 			}
 			eng.SetScanTopN(scanTopN) // 应用相同扫描上限(全选=0扫全部)
 			log.Printf("[启动] 切换到实盘Key")
@@ -379,9 +388,10 @@ func handleSignals(w http.ResponseWriter, r *http.Request) {
 func handleUpdateSymbols(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Symbols []string `json:"symbols"`
+		ScanAll bool     `json:"scanAll"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err == nil && len(body.Symbols) > 0 {
-		eng.UpdateSymbols(body.Symbols)
+		eng.UpdateSymbols(body.Symbols, body.ScanAll)
 	}
 	writeJSON(w, map[string]interface{}{"status": "ok", "count": len(body.Symbols)})
 }
@@ -555,6 +565,12 @@ func handleSymbolsContract(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]interface{}{"symbols": syms})
+}
+
+// handleSymbolsAll 返回OKX全量可交易SWAP合约(实盘~453), 前端"全选"扫描全部币用
+// 注意: 与 /api/symbols/contract(返回引擎扫描池)不同, 这里不经pf14白名单, 是OKX全量live合约
+func handleSymbolsAll(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]interface{}{"symbols": eng.GetAllSymbols()})
 }
 
 func handleTickers(w http.ResponseWriter, r *http.Request) {
