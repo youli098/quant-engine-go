@@ -138,6 +138,16 @@ def main():
     if not fetch_data():
         return False
 
+    # [2026-09-03] 41维: 刷新 1H/4H 缓存 (多周期特征 f[35..40] 依赖)。
+    # ml_train_v6.py 有硬校验: 1H/4H 缺失或过期>72h 会中止重训(拒绝假41维模型)。
+    step(2.5, '刷新 1H/4H 缓存 (fetch_1h_4h.py)')
+    c, o = run(f'"{sys.executable}" scripts/fetch_1h_4h.py', timeout=1800)
+    if c != 0:
+        print(f"  ⚠️ 1H/4H 缓存刷新失败 rc={c}; 若现有缓存已过期>72h, 训练步骤将中止(硬校验)")
+    for l in o.splitlines():
+        if '最新bar距今' in l or '警告' in l:
+            print('  ' + l.strip()[:110])
+
     step(3, '重训 ml_train_v6.py (tb标签+自举+不对称障碍)')
     c, o = run(f'"{PY}" scripts/ml_train_v6.py', timeout=3600)
     # 打印关键行

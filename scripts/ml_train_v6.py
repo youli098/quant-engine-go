@@ -13,7 +13,7 @@ ML训练流水线 v6 - 三分类版 (LONG/SHORT/HOLD)
   scripts/ml_v6_results/symbols_v6_full.json (PF>=1.4入选币)
   scripts/ml_v6_results/thresholds_go.json (per-coin阈值)
 """
-import json, os, gc
+import json, os, gc, sys
 import numpy as np
 import lightgbm as lgb
 from feat_align import extract_ml_features_aligned
@@ -325,6 +325,21 @@ def main():
     candles1H = json.load(open(CACHE_1H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_1H) else {}
     candles4H = json.load(open(CACHE_4H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_4H) else {}
     print(f"  1H: {len(candles1H)}币  4H: {len(candles4H)}币")
+
+    # [2026-09-03 硬校验] 41维的多周期维(f[35..40])依赖1H/4H缓存。
+    # 旧行为"缺失则传空dict"会静默产出多周期维全0的假41维模型(维度数自检不拦), 已禁止。
+    import time as _time
+    for _name, _path, _candles in (('1H', CACHE_1H, candles1H), ('4H', CACHE_4H, candles4H)):
+        if not _candles:
+            print(f"[致命] 41维重训要求 {_name} 缓存存在且非空: {_path}")
+            print(f"       先运行: python scripts/fetch_1h_4h.py  (拒绝训出多周期维全0的假41维模型)")
+            sys.exit(2)
+        _mx = max(max(int(x['ts']) for x in v) for v in _candles.values())
+        _age_h = (_time.time() * 1000 - _mx) / 3600000
+        print(f"  {_name} 缓存新鲜度: 最新bar距今 {_age_h:.1f}h")
+        if _age_h > 72:
+            print(f"[致命] {_name} 缓存过期(>72h, 距今{_age_h:.1f}h)。先运行: python scripts/fetch_1h_4h.py")
+            sys.exit(2)
 
     all_ts = []
     for sym in candles5m:
