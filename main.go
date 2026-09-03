@@ -224,6 +224,7 @@ func main() {
 	mux.HandleFunc("/api/portfolio", handlePortfolio)
 	mux.HandleFunc("/api/monitor/stats", handleMonitorStats)
 	mux.HandleFunc("/api/ml/stats", handleMLStats)
+	mux.HandleFunc("/api/model/symbols", handleModelSymbols) // [2026-09-03] 暴露模型PF>=1.4权威名单(=symbols_v6.json pf14, 200币), 前端分类取top200用
 	mux.HandleFunc("/api/alerts", handleAlerts)
 	mux.HandleFunc("/api/trades", handleTradeHistory)
 	mux.HandleFunc("/api/trades/stats", handleTradeStats)
@@ -1040,4 +1041,14 @@ func loadModelPf14Symbols() []string {
 		return nil
 	}
 	return parsed.Pf14
+}
+
+// handleModelSymbols 暴露模型筛选的 PF>=1.4 权威币种列表(=symbols_v6.json pf14, 当前200币)。
+// [2026-09-03] 前端"pf14/ML分类"从此拉取, 保证与后端扫描池一致(单一数据源), 不再读旧的 smart_coins.json(117币)。
+func handleModelSymbols(w http.ResponseWriter, r *http.Request) {
+	syms := loadModelPf14Symbols()
+	if syms == nil {
+		syms = []string{}
+	}
+	writeJSON(w, map[string]interface{}{"symbols": syms, "count": len(syms), "source": "symbols_v6.json"})
 }

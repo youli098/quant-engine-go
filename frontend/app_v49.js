@@ -1779,7 +1779,7 @@ const app = createApp({
         }
 
         // 根据选中的分类合并币种列表
-        function updateSymbolsByCategories() {
+        async function updateSymbolsByCategories() {
             if (autoTrade.selectedCategories.length === 0) {
                 autoTrade.symbols = [];
                 onAutoTradeSymbolsChange(autoTrade.symbols);
@@ -1788,7 +1788,7 @@ const app = createApp({
             const allSymbols = new Set();
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
-                if (cat === 'pf14' || cat === 'ml_pf14') syms = getPf14Symbols();
+                if (cat === 'pf14' || cat === 'ml_pf14') syms = await getPf14Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];
@@ -1881,13 +1881,28 @@ const app = createApp({
             return smartCoins.value.map(c => c.symbol).filter(s => symbols.value.includes(s));
         }
 
-        // PF≥1.4 币 (ML多分类v6模型筛选) —— 动态读取 smart_coins.json 全量147币
-        // 不再硬编码, 与后端 config.json / frontend/smart_coins.json 保持同步 (当前147币)
-        function getPf14Symbols() {
+        // PF≥1.4 币 (ML多分类v6模型筛选) —— [2026-09-03 修复] 从后端 /api/model/symbols 拉权威名单
+        // (= symbols_v6.json pf14, 当前200币), 与后端扫描池完全一致; 后端不可达才回退 smart_coins.json。
+        async function getPf14Symbols() {
+            try {
+                const r = await fetch(`${API_BASE}/api/model/symbols`, { cache: 'no-store' });
+                if (r.ok) {
+                    const d = await r.json();
+                    if (Array.isArray(d.symbols) && d.symbols.length > 0) {
+                        const sourceList = d.symbols;
+                        return autoTrade.tradeType === 'contract'
+                            ? sourceList
+                            : sourceList.map(s => s.replace('-USDT-SWAP', '-USDT'));
+                    }
+                }
+                console.warn('getPf14Symbols: /api/model/symbols 无数据, 回退 smart_coins.json');
+            } catch (e) {
+                console.warn('getPf14Symbols: 后端拉取失败, 回退 smart_coins.json', e);
+            }
+            // 回退: 旧 smart_coins.json
             try {
                 const meta = smartCoinsMeta.value;
                 if (!meta || !meta.categories) return [];
-                // 按优先级查找: all_pf14 > ml_pf14 > pf14
                 const keyOrder = ['all_pf14', 'ml_pf14', 'pf14'];
                 for (const key of keyOrder) {
                     const cat = meta.categories[key];
@@ -1898,7 +1913,6 @@ const app = createApp({
                             : sourceList.map(s => s.replace('-USDT-SWAP', '-USDT'));
                     }
                 }
-                // 回退到顶层 coins
                 if (smartCoins.value && smartCoins.value.length > 0) {
                     const sourceList = smartCoins.value.map(c => c.symbol);
                     return autoTrade.tradeType === 'contract'
@@ -1906,7 +1920,7 @@ const app = createApp({
                         : sourceList.map(s => s.replace('-USDT-SWAP', '-USDT'));
                 }
             } catch (e) {
-                console.warn('getPf14Symbols: 动态读取失败, 回退', e);
+                console.warn('getPf14Symbols: 回退也失败', e);
             }
             return [];
         }
