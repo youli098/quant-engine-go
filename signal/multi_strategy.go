@@ -113,17 +113,6 @@ func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64,
 		confidence = absPred / 100 // 归一化置信度
 	}
 
-	// === 趋势过滤: 根据regime状态过滤逆势信号 ===
-	// bear市禁止做多(下跌趋势逆势做多=接飞刀)
-	// bull市禁止做空(上涨趋势逆势做空=被继续涨止损)
-	// range市允许双向(震荡区间MR高胜率)
-	if regime == "bear" && direction == "buy" {
-		return nil
-	}
-	if regime == "bull" && direction == "sell" {
-		return nil
-	}
-
 	// 3. 构造信号
 	sl, tp := dynamicParams(confidence, feat[6], direction)
 
@@ -172,9 +161,23 @@ func dynamicParams(confidence, atrPct float64, direction string) (sl, tp float64
 		sl = 12.0
 	}
 
-	// === 止盈: ATR×8 (v6sweep验证: TP5→PF1.0, TP8→PF2.19, 必须改8才能PF>1.4) ===
-	// [2026-08-31 修改] 原TP=ATR×5导致盈亏比不足, PF仅1.0; 改ATR×8后PF=2.19 (阈值0.5/持仓60m)
-	tp = atrPct * 8.0
+	// === 止盈: 与SL联动, 盈亏比固定1.5 (对齐回测口径) ===
+	// [2026-09-03 修复] 原 tp = atrPct*8.0 为固定值, 而 SL = atrPct*slMult 随置信度放大,
+	//   导致 TP/SL = 8/slMult 反而随置信度升高而恶化:
+	//     conf>0.7  → 8/12 = 0.67   (打平需胜率 59.9%)
+	//     conf>0.55 → 8/10 = 0.80   (打平需胜率 55.6%)   ← 绝大多数单落在这档
+	//     conf 0.4~0.55 → 8/8 = 1.00
+	//     conf<0.4  → 8/6  = 1.33
+	//   与本函数上方注释"盈亏比始终 >= 1.5"完全相反, 高置信度单拿到最差盈亏比。
+	//
+	//   更关键: 回测脚本 bt_engine_strict.py:47 用的是 `tp = sl*1.5`,
+	//   而实盘是 `tp = atrPct*8.0` —— 口径不一致。所有参数(入场阈值/评分器gate/特征)
+	//   都是在回测口径下调出来的, 实盘用另一套TP = 调参依据失效, 这是回测/实盘落差来源之一。
+	//
+	//   改为 tp = sl*1.5, 与回测完全一致, 同时使"盈亏比始终>=1.5"的注释成立。
+	//   注意 sl 已在上方完成 [1.5,12.0] 边界裁剪, 与回测 `sl=max(1.5,min(sl,12));tp=sl*1.5` 顺序一致。
+	//   实测 RECALL(conf0.6115, atr0.515%): 修复前 SL5.15%/TP4.12%=0.80 → 修复后 TP7.73%=1.5
+	tp = sl * 1.5
 	if tp < 2.0 {
 		tp = 2.0
 	}
