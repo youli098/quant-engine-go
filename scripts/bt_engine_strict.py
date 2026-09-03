@@ -39,7 +39,7 @@ for sym in sorted(candles.keys()):
 print(f'precompute: {len(cd)} 币')
 
 booster=lgb.Booster(model_file='ml_v6_results/model_v6.txt')
-LT,ST,HOLD=0.5,0.5,0.9   # 磁盘上 thresholds_go.json 真实值
+LT,ST,HOLD=0.525,0.525,0.9   # [2026-09-03] 同步磁盘 thresholds_go.json 真实值(原0.5→0.525)
 MAX_HOLD=120; FEE=0.08; PER_ROUND=3  # 引擎每轮最多3仓
 
 def dyn_sl_tp(atr,conf):

@@ -151,7 +151,8 @@ def main():
     checks = [
         ("model_v6.json", lambda d: d.get('feature_count')==35 and d.get('num_class')==3),
         ("symbols_v6.json", lambda d: len(d.get('pf14',[]))>0),
-        ("thresholds_go.json", lambda d: d.get('global',{}).get('long')==0.5),
+        # [2026-09-03] 原为 ==0.5 硬编码, 阈值一调就误报失败; 改为区间合理性检查
+        ("thresholds_go.json", lambda d: 0.3 <= d.get('global',{}).get('long',0) <= 0.8),
         ("smart_coins.json", lambda d: d['categories']['ml_pf14']['count']>0),
     ]
     for fname, check in checks:
