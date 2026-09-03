@@ -2149,7 +2149,7 @@ func (e *Engine) refreshWarmupCache() {
 			log.Printf("[缓存刷新PANIC] %v", r)
 		}
 	}()
-	e.addLog("[缓存刷新] 开始更新K线缓存...")
+	e.addLog("[4H缓存刷新] 开始更新K线缓存...")
 	count := 0
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -2182,7 +2182,7 @@ func (e *Engine) refreshWarmupCache() {
 	e._warmupCacheMu.Unlock()
 
 	e._warmupCacheTs = time.Now().Unix()
-	e.addLog(fmt.Sprintf("[缓存刷新] 完成: %d/%d个币种", count, len(e.symbols)))
+	e.addLog(fmt.Sprintf("[4H缓存刷新] 完成: %d/%d个币种", count, len(e.symbols)))
 
 	// 刷新后更新所有币种的市场状态分类
 	e.ClassifyAll()
