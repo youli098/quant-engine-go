@@ -7,9 +7,9 @@ import (
 	"quant-engine/okx"
 )
 
-// TestMLFeatureDim35 验证 Go 提取特征维度 == 35, 且类型长度 == 模型期望。
-func TestMLFeatureDim35(t *testing.T) {
-	// 构造 100 根合成 K 线 (线性上涨 + 正弦波动)
+// TestMLFeatureDim41 验证 Go 提取特征维度 == 41, 且类型长度 == 模型期望。
+func TestMLFeatureDim41(t *testing.T) {
+	// 构造 100 根合成 5m K 线 (线性上涨 + 正弦波动)
 	n := 100
 	candles := make([]okx.Candle, n)
 	price := 100.0
@@ -18,29 +18,48 @@ func TestMLFeatureDim35(t *testing.T) {
 		hi := price + 1.0
 		lo := price - 1.0
 		candles[i] = okx.Candle{
-			Ts:    int64(i) * 300000,
-			Open:  price - 0.2,
-			High:  hi,
-			Low:   lo,
-			Close: price,
+			Ts:     int64(i) * 300000,
+			Open:   price - 0.2,
+			High:   hi,
+			Low:    lo,
+			Close:  price,
 			Volume: 1000 + float64(i%5)*100,
 		}
 	}
+	last5mTs := candles[n-1].Ts
 
-	f := ExtractMLFeatures(candles, 0, 0)
+	// 构造 60 根 1H / 4H K 线 (线性上涨), ts 升序且末根 <= last5mTs,
+	// 使前向填充命中 index>=50 (ema20/ema50 已有效)。
+	mk := func(intervalMs int64) []okx.Candle {
+		m := 60
+		out := make([]okx.Candle, m)
+		p := 200.0
+		for i := 0; i < m; i++ {
+			p += 1.0
+			hi := p + 1.0
+			lo := p - 1.0
+			// 末根(index 59) ts = last5mTs - intervalMs, 越往前越早, 保证升序且 <= last5mTs
+			ts := last5mTs - int64(m-1-i)*intervalMs
+			out[i] = okx.Candle{Ts: ts, Open: p - 0.2, High: hi, Low: lo, Close: p, Volume: 1000}
+		}
+		return out
+	}
+	c1h := mk(3600_000)
+	c4h := mk(14400_000)
+
+	f := ExtractMLFeatures(candles, 0, 0, c1h, c4h)
 	if f == nil {
 		t.Fatal("ExtractMLFeatures 返回 nil")
 	}
-	// 关键断言: 类型长度为 35 (编译期保证, 这里运行时再确认)
-	if len(f[:]) != 35 {
-		t.Errorf("提取特征维度=%d, 期望 35", len(f[:]))
+	// 关键断言: 类型长度为 41 (编译期保证, 这里运行时再确认)
+	if len(f[:]) != 41 {
+		t.Errorf("提取特征维度=%d, 期望 41", len(f[:]))
 	}
-	// ToSlice 长度也必须 35
-	if len(f.ToSlice()) != 35 {
-		t.Errorf("ToSlice 长度=%d, 期望 35", len(f.ToSlice()))
+	if len(f.ToSlice()) != 41 {
+		t.Errorf("ToSlice 长度=%d, 期望 41", len(f.ToSlice()))
 	}
 
-	// 关键维度合理性检查 (对齐训练端 feat35 逻辑):
+	// 5m 基底维度仍有效 (对齐训练端 feat35 逻辑):
 	// f[0] = (close - ema20)/ema20 * 100, 线性上涨应 > 0
 	if f[0] <= 0 {
 		t.Errorf("f[0] (dev_ema20) = %.4f, 线性上涨应为正", f[0])
@@ -53,13 +72,73 @@ func TestMLFeatureDim35(t *testing.T) {
 	if math.Abs(f[26]) > 1.0001 || math.Abs(f[27]) > 1.0001 {
 		t.Errorf("f[26]/f[27] 时间编码越界: %.4f/%.4f", f[26], f[27])
 	}
-	// f[26]^2 + f[27]^2 ≈ 1 (单位圆)
 	if math.Abs(f[26]*f[26]+f[27]*f[27]-1.0) > 1e-6 {
 		t.Errorf("f[26]^2+f[27]^2 = %.6f, 期望 ≈ 1", f[26]*f[26]+f[27]*f[27])
 	}
+
+	// === 多周期 6 维 (f[35..40]) 合理性检查 ===
+	// 关键: 6 维必须非 0 (证明 1H/4H 行情确实被消费, 而非静默置 0)
+	if f[35] == 0 {
+		t.Errorf("f[35] (h1_dev_ema20) = 0, 1H 行情未被消费")
+	}
+	if f[39] == 0 {
+		t.Errorf("f[39] (h4_dev_ema20) = 0, 4H 行情未被消费")
+	}
+	// f[36] h1_rsi14 应在 [0,100]
+	if f[36] < 0 || f[36] > 100 {
+		t.Errorf("f[36] (h1_rsi14) = %.4f, 应在[0,100]", f[36])
+	}
+	// f[37] h1_atr_pct 应 > 0
+	if f[37] <= 0 {
+		t.Errorf("f[37] (h1_atr_pct) = %.4f, 应 > 0", f[37])
+	}
+	// f[38] h1_trend = (ema20-ema50)/ema50*100, 线性上涨 ema20>ema50 -> 正
+	if f[38] <= 0 {
+		t.Errorf("f[38] (h1_trend) = %.4f, 上涨应为正", f[38])
+	}
+	// f[40] h4_rsi14 应在 [0,100]
+	if f[40] < 0 || f[40] > 100 {
+		t.Errorf("f[40] (h4_rsi14) = %.4f, 应在[0,100]", f[40])
+	}
+	// 全部有限, 无 NaN/Inf
+	for i := 0; i < 41; i++ {
+		if math.IsNaN(f[i]) || math.IsInf(f[i], 0) {
+			t.Errorf("f[%d] 非有限值: %v", i, f[i])
+		}
+	}
 }
 
-// TestMLFeatureNoFundingOBI 验证 funding/OBI 不再写入特征 (维度 35 内无此噪声)。
+// TestMLFeatureDim41EmptyMultiPeriod 验证 1H/4H 缺失时多周期维度静默置 0 (不 panic, 维度仍 41)
+func TestMLFeatureDim41EmptyMultiPeriod(t *testing.T) {
+	n := 100
+	candles := make([]okx.Candle, n)
+	price := 100.0
+	for i := 0; i < n; i++ {
+		price += 0.5
+		candles[i] = okx.Candle{
+			Ts:     int64(i) * 300000,
+			Open:   price - 0.2,
+			High:   price + 1.0,
+			Low:    price - 1.0,
+			Close:  price,
+			Volume: 1000,
+		}
+	}
+	f := ExtractMLFeatures(candles, 0, 0, nil, nil)
+	if f == nil {
+		t.Fatal("ExtractMLFeatures 返回 nil")
+	}
+	if len(f[:]) != 41 {
+		t.Errorf("维度=%d, 期望 41", len(f[:]))
+	}
+	for i := 35; i < 41; i++ {
+		if f[i] != 0 {
+			t.Errorf("f[%d] (多周期维度) = %.4f, 缺失行情时应置 0", i, f[i])
+		}
+	}
+}
+
+// TestMLFeatureNoFundingOBI 验证 funding/OBI 不再写入特征 (维度 41 内无此噪声)。
 func TestMLFeatureNoFundingOBI(t *testing.T) {
 	n := 100
 	candles := make([]okx.Candle, n)
@@ -73,14 +152,12 @@ func TestMLFeatureNoFundingOBI(t *testing.T) {
 			Volume: 1000,
 		}
 	}
-	// 传入非零 funding/obi, 验证不影响特征 (维度 35 内不应含这两个因子)
-	f := ExtractMLFeatures(candles, 0.005, -0.8)
+	// 传入非零 funding/obi, 验证不影响特征 (维度 41 内不应含这两个因子)
+	f := ExtractMLFeatures(candles, 0.005, -0.8, nil, nil)
 	if f == nil {
 		t.Fatal("ExtractMLFeatures 返回 nil")
 	}
-	if len(f[:]) != 35 {
-		t.Errorf("维度=%d, 期望 35", len(f[:]))
+	if len(f[:]) != 41 {
+		t.Errorf("维度=%d, 期望 41", len(f[:]))
 	}
-	// 若 funding/OBI 被错误写入, 会污染某维度; 此处仅验证长度稳定 + 无 panic
-	// (训练端 feat35 不含这两个因子, Go 侧也不应含)
 }

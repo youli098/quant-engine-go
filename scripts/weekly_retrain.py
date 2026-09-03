@@ -61,21 +61,21 @@ def backup_current():
 
 
 def fetch_data():
-    """增量拉取60天5m, 等待完成"""
+    """增量拉取60天5m, 等待完成; 校验缓存新鲜度(最后K线<2h前)"""
     log = os.path.join(SCRIPTS, '_weekly_fetch.log')
     proc = subprocess.Popen(
         f'"{sys.executable}" fetch_5m_big.py',
         cwd=SCRIPTS, shell=True, env=ENV,
         stdout=open(log, 'w'), stderr=subprocess.STDOUT)
     cache = os.path.join(SCRIPTS, '.cache_5m_60d.json')
-    deadline = time.time() + 40 * 60  # 40min 上限
+    deadline = time.time() + 60 * 60  # 60min: 增量~10min, 首次全量~50min
     while time.time() < deadline:
         if proc.poll() is not None:
             break
         time.sleep(15)
     if proc.poll() is None:
         proc.kill()
-        print("  ⚠️ fetch 超40min被终止, 用现有缓存继续")
+        print("  ⚠️ fetch 超60min被终止, 用现有缓存继续")
     else:
         print(f"  fetch 完成, returncode={proc.returncode} (详见 _weekly_fetch.log)")
     if not os.path.exists(cache):
@@ -86,6 +86,17 @@ def fetch_data():
     if sz < 100:
         print("  ERROR: 缓存 <100MB")
         return False
+    # 新鲜度校验: BTC 最后 K 线应 < 2h 前 (5m K线, 最多滞后1根)
+    try:
+        import time as _t
+        d = json.load(open(cache, encoding='utf-8'))
+        btc_ts = d['candles']['BTC-USDT-SWAP']['ts'][-1]
+        lag_h = (_t.time() - btc_ts / 1000) / 3600
+        print(f"  缓存新鲜度: BTC 最后K线滞后 {lag_h:.1f}h")
+        if lag_h > 6:
+            print("  ⚠️ 缓存滞后>6h (可能fetch没追上或OKX限流), 继续但结果可能偏旧")
+    except Exception as ex:
+        print(f"  ⚠️ 新鲜度校验失败: {ex}")
     return True
 
 

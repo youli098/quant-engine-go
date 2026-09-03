@@ -88,6 +88,7 @@ type Engine struct {
 	_refreshing15m   int32                 // 原子标志：15m缓存刷新是否正在运行
 	_scanOffset      int                   // 分批扫描偏移量
 	_scanBatchSize   int                   // 每批扫描币种数
+	scanTopN         int                   // [2026-09-03] 扫描池上限: 默认200(取模型列表PF前200), 0=扫描全部(前端全选按钮)
 	signalCooldown   map[string]int64      // 信号冷却: 币种→下次允许重新生成信号的时间戳(Unix秒)。因杠杆刹车等未开仓的币短期不再重复EvaluateMTF(防刷屏+省算力)
 	signalCooldownMu sync.RWMutex          // 保护signalCooldown并发读写(Phase1并行goroutine读 + 开仓循环写)
 	lastOpenTime     time.Time             // 上次持仓同步时间
@@ -103,16 +104,16 @@ type Engine struct {
 	apiSem15m        chan struct{}         // [P1-3 Fix] 15m缓存独立信号量(6槽)
 	// WS价格冻结检测(方案D): Timestamp在走但Price不更新(假活跃/冻结)
 	// 正常币Price每秒微小波动, lastPrice会持续更新; 冻结币Price卡死, lastChange停滞
-	wsFreezeMu        sync.Mutex
-	wsPriceLastValue  map[string]float64 // symbol → 上次见到的WS价格
-	wsPriceLastChange map[string]int64   // symbol → 最后价格变化unix时间戳
-	openedSinceStart  map[string]bool    // 主循环启动后开过仓的币种集合（防启动goroutine误杀）
-	openedSinceStartMu sync.Mutex        // 保护openedSinceStart并发读写
-	recentCloses      map[string]int64   // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
-	recentClosesMu    sync.Mutex         // 保护recentCloses
+	wsFreezeMu         sync.Mutex
+	wsPriceLastValue   map[string]float64 // symbol → 上次见到的WS价格
+	wsPriceLastChange  map[string]int64   // symbol → 最后价格变化unix时间戳
+	openedSinceStart   map[string]bool    // 主循环启动后开过仓的币种集合（防启动goroutine误杀）
+	openedSinceStartMu sync.Mutex         // 保护openedSinceStart并发读写
+	recentCloses       map[string]int64   // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
+	recentClosesMu     sync.Mutex         // 保护recentCloses
 	// 实时数据缓存 (用于ML特征)
-	realtimeDataMu    sync.RWMutex
-	realtimeData      map[string]struct {
+	realtimeDataMu sync.RWMutex
+	realtimeData   map[string]struct {
 		fundingRate float64
 		obi         float64
 	}
@@ -188,6 +189,7 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		marginPerPosPct:    marginPerPosPct,
 		maxAccountLeverage: maxAccountLeverage,
 		wsCandidateLimit:   wsCandidateLimit,
+		scanTopN:           200, // [2026-09-03] 默认扫描模型列表PF前200(全选时置0扫全部)
 		maxLogs:            500,
 		warmupCache:        make(map[string][]okx.Candle),
 		cache5m:            make(map[string][]okx.Candle),
@@ -205,11 +207,11 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		signalCooldown:     make(map[string]int64),
 		openedSinceStart:   make(map[string]bool),
 		recentCloses:       make(map[string]int64),
-		realtimeData:       make(map[string]struct {
+		realtimeData: make(map[string]struct {
 			fundingRate float64
 			obi         float64
 		}),
-		Version:            "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db
+		Version: "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db
 	}
 	// 平仓后自动同步余额
 	e.executor.SetOnCloseSync(func() { e.SyncBalance() })
@@ -253,7 +255,7 @@ func (e *Engine) Start() error {
 		for _, d := range bal.Details {
 			if d.Ccy == "USDT" {
 				e.setPaperBal(d.AvailBal)
-					e.setTotalEq(d.Eq) // 用USDT权益，不用全币种总权益
+				e.setTotalEq(d.Eq) // 用USDT权益，不用全币种总权益
 			}
 		}
 	}
@@ -411,16 +413,25 @@ func (e *Engine) Start() error {
 				wg.Add(1)
 				go func(s string) {
 					defer wg.Done()
-					candles, err := e.client.GetCandles(s, "5m", 300)
-					if err == nil && len(candles) > 0 {
-						e._warmupCacheMu.Lock()
-						e.warmupCache[s] = candles
-						e._warmupCacheMu.Unlock()
-						warmMu.Lock()
-						warmed++
-						validSymbols = append(validSymbols, s)
-						warmMu.Unlock()
+					candles5m, err := e.client.GetCandles(s, "5m", 300)
+					if err != nil || len(candles5m) == 0 {
+						return // 5m 拉不到 -> 本轮不预热(后台 refresh 补齐)
 					}
+					// [2026-09-03] 41维落地: warmupCache 必须是4H(多周期特征 f[39]/f[40] 用)。
+					// 启动即拉4H写入, 避免原"误写5m + 靠10min refreshWarmupCache纠正"的~10min错周期窗口。
+					candles4H, err4 := e.client.GetCandles(s, "4H", 300)
+					e._warmupCacheMu.Lock()
+					if err4 == nil && len(candles4H) > 0 {
+						e.warmupCache[s] = candles4H
+					} else {
+						// 4H 失败兜底: 写5m, 避免 hasCache=false 导致该币整轮跳过(10min后纠正)
+						e.warmupCache[s] = candles5m
+					}
+					e._warmupCacheMu.Unlock()
+					warmMu.Lock()
+					warmed++
+					validSymbols = append(validSymbols, s)
+					warmMu.Unlock()
 				}(sym)
 			}
 			wg.Wait()
@@ -446,9 +457,11 @@ func (e *Engine) Start() error {
 		_ = warmed
 	}()
 
-	// 异步：5m缓存刷新（ML路径只用5m信号，趋势过滤已去掉，1H不再需要）
+	// 异步：5m缓存刷新（ML信号主路径用5m）。注意：1H 刷新在下一行重新激活（41维 f[35..38] 需要1H行情），不要因"ML路径只用5m"而停掉它。
 	go e.refreshCacheGeneric("5m", e.cache5m, &e._cache5mMu, &e._cache5mTs)
-	_ = e.cache1H // 保留字段但不再主动拉取（避免nil panic）
+	// [2026-09-03] 41维落地: 重新激活 1H 缓存填充(cache1H 此前因"ML路径不用"被停拉取,
+	// 但41维 f[35..38] 需要 1H 行情)。先做一次初始填充, 后续由下方定时器每轮刷新。
+	go e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
 	e.addLog("[缓存] 5m/1H/15m K线预热完成（异步后台刷新）")
 
 	// 启动WS
@@ -579,18 +592,17 @@ func (e *Engine) mainLoop() {
 				}()
 			}
 		}
-		// 1H缓存每1分钟刷新（方向判断，1H K线每60分钟收一根，1分钟刷够，对齐回测4H方向过滤）
+		// 1H缓存每轮刷新(41维 f[35..38] 需要1H行情; 1H K线60分钟收一根, 周期足够)
 		// 【P0修复】加 CAS 守卫：单轮刷新 427 币需 ~51 秒 >> 24 秒触发间隔，
 		// 无守卫时上一轮没跑完新一轮又 spawn，goroutine 净积压 ~46/秒。
-		// 1H/15m缓存刷新关闭：ML路径不用
-		// if cycle%12 == 0 {
-		// 	if atomic.CompareAndSwapInt32(&e._refreshing1H, 0, 1) {
-		// 		go func() {
-		// 			defer atomic.StoreInt32(&e._refreshing1H, 0)
-		// 			e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
-		// 		}()
-		// 	}
-		// }
+		if cycle%12 == 0 {
+			if atomic.CompareAndSwapInt32(&e._refreshing1H, 0, 1) {
+				go func() {
+					defer atomic.StoreInt32(&e._refreshing1H, 0)
+					e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
+				}()
+			}
+		}
 		// if cycle%12 == 0 {
 		// 	if atomic.CompareAndSwapInt32(&e._refreshing15m, 0, 1) {
 		// 		go func() {
@@ -719,6 +731,10 @@ func (e *Engine) scanCycle() {
 	syms := make([]string, len(e.symbols))
 	copy(syms, e.symbols)
 	e.mu.RUnlock()
+	// [2026-09-03] 扫描池上限: 默认取模型列表PF前200(scanTopN=200), 0=扫描全部(前端全选)
+	if e.scanTopN > 0 && len(syms) > e.scanTopN {
+		syms = syms[:e.scanTopN]
+	}
 	total := len(syms)
 	if total == 0 {
 		return
@@ -835,7 +851,11 @@ func (e *Engine) scanCycle() {
 			e._cache15mMu.RLock()
 			c15m := e.cache15m[symbol]
 			e._cache15mMu.RUnlock()
-			sig := e.strategyRouter.Evaluate(regime.State, symbol, md.Price, c5m, c1H, c15m)
+			// [2026-09-03] 41维落地: 取4H行情(warmupCache)作为第4个extra, f[39]/f[40] 多周期维度用
+			e._warmupCacheMu.RLock()
+			c4H := e.warmupCache[symbol]
+			e._warmupCacheMu.RUnlock()
+			sig := e.strategyRouter.Evaluate(regime.State, symbol, md.Price, c5m, c1H, c15m, c4H)
 			if sig == nil {
 				return
 			}
@@ -1934,6 +1954,14 @@ func (e *Engine) SymbolCount() int {
 	return len(e.symbols)
 }
 
+// SetScanTopN 设置扫描池上限(默认200取模型列表PF前200, 0=扫描全部)
+// [2026-09-03] 前端"全选"按钮将 scanTopN 置 0 以扫描全部模型合格币。
+func (e *Engine) SetScanTopN(n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.scanTopN = n
+}
+
 // IsDemo 返回是否模拟盘模式
 func (e *Engine) IsDemo() bool { return atomic.LoadInt32(&e.demoMode) == 1 }
 
@@ -2267,8 +2295,12 @@ func (e *Engine) FetchRealtimeData(symbol string) {
 		var obi float64
 		if err == nil && len(bids) > 0 && len(asks) > 0 {
 			bidVol, askVol := 0.0, 0.0
-			for _, b := range bids { bidVol += b }
-			for _, a := range asks { askVol += a }
+			for _, b := range bids {
+				bidVol += b
+			}
+			for _, a := range asks {
+				askVol += a
+			}
 			if bidVol+askVol > 0 {
 				obi = (bidVol - askVol) / (bidVol + askVol)
 			}

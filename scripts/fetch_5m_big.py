@@ -14,8 +14,15 @@ import json, os, sys, time, threading, requests, glob
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROXY = "http://127.0.0.1:7890"
-OUT = os.path.join(HERE, '.cache_5m_60d.json')
-PARTS_DIR = os.path.join(HERE, '.cache_parts')
+
+# [2026-09-03] 支持多周期: 命令行第1参数指定 bar (默认5m)
+#   python fetch_5m_big.py 5m  -> .cache_5m_60d.json  (周训默认)
+#   python fetch_5m_big.py 1H  -> .cache_1h_60d.json
+#   python fetch_5m_big.py 4H  -> .cache_4h_60d.json
+BAR = sys.argv[1] if len(sys.argv) > 1 else '5m'
+BARS_PER_DAY = {'5m': 288, '1H': 24, '4H': 6}
+OUT = os.path.join(HERE, f'.cache_{BAR}_60d.json')
+PARTS_DIR = os.path.join(HERE, f'.cache_parts_{BAR}')
 
 # 始终从OKX拉全量USDT-SWAP合约(400+币), 不用fixed_symbols.json
 SYMS = []
@@ -45,11 +52,11 @@ if len(SYMS) < 400:
     except Exception as e:
         print(f"[币种] OKX拉取失败: {e}, 继续使用本地{len(SYMS)}币")
 
-PAGES = 173       # 173页 × 100 = 17300根 ≈ 60天
 PER_PAGE = 100
+TARGET_DAYS = 60
+PAGES = (TARGET_DAYS * BARS_PER_DAY[BAR] + PER_PAGE - 1) // PER_PAGE  # 全量页数按bar: 5m=173/1H=15/4H=4
 THREADS = 10
 RATE_SLEEP = 0.15
-TARGET_DAYS = 60
 
 lock = threading.Lock()
 session = requests.Session()
@@ -82,8 +89,8 @@ def load_existing():
     return {}, False
 
 
-def fetch_page(sym, after_ts):
-    url = f"https://www.okx.com/api/v5/market/history-candles?instId={sym}&bar=5m&limit={PER_PAGE}"
+def fetch_page(sym, after_ts, bar=BAR):
+    url = f"https://www.okx.com/api/v5/market/history-candles?instId={sym}&bar={bar}&limit={PER_PAGE}"
     if after_ts:
         url += f"&after={after_ts}"
     try:
@@ -107,14 +114,15 @@ def fetch_page(sym, after_ts):
 
 
 def worker(sym):
-    # 增量: 如果缓存已有该币, 从最新时间戳之后拉取
+    # 增量: 如果缓存已有该币, 从缓存最新ts追拉到当前
     existing = coin_cache.get(sym, {})
     existing_ts = existing.get('ts', [])
     if existing_ts:
-        after_ts = str(existing_ts[-1])
         mode = '增量'
-        # 增量模式: 只拉 5 页 (约 500 根, 覆盖新增部分)
-        max_pages = 5
+        t_max = existing_ts[-1]      # 缓存最新ts, 固定锚点(只补比它新的)
+        after_ts = ''                # [修复] 第一页不带after=拉最新100根(降序=now附近)
+                                     # 旧逻辑 after=str(t_max) 让OKX返回更旧方向->new_rows恒空->首頁break
+        max_pages = 60               # 兜底: 7天滞后≈21页(5m)/≤1页(1H/4H), 60足够
     else:
         after_ts = ''
         mode = '全量'
@@ -137,15 +145,15 @@ def worker(sym):
             break
         backoff = 1.0
         fail_count = 0
-        # 增量模式: 只保留新时间戳
+        # 增量模式: 只保留比 t_max(缓存最新) 新的时间戳
         if mode == '增量' and existing_ts:
-            new_rows = [r for r in rows if r[0] > existing_ts[-1]]
+            new_rows = [r for r in rows if r[0] > t_max]
             if not new_rows:
-                break  # 没有新数据
+                break  # 本页已全是<=t_max的旧数据, 说明追平到缓存末端
             all_rows.extend(new_rows)
         else:
             all_rows.extend(rows)
-        after_ts = str(rows[-1][0])
+        after_ts = str(rows[-1][0])  # 翻页: after=更旧方向(往历史补)
         fetched_pages += 1
         time.sleep(RATE_SLEEP)
         if len(all_rows) >= max_pages * PER_PAGE:
@@ -220,7 +228,7 @@ def main():
             age_hours = (time.time() * 1000 - latest_ts) / 3600000
             print(f"最新K线: {datetime.fromtimestamp(latest_ts/1000).strftime('%Y-%m-%d %H:%M')} ({age_hours:.1f}小时前)")
 
-    print(f"\n开始拉取 {len(SYMS)}币 × {PAGES}页 = {PAGES*PER_PAGE}根5m (~{PAGES*PER_PAGE*5/1440:.0f}天)")
+    print(f"\n开始拉取 {BAR}: {len(SYMS)}币 × {PAGES}页 = {PAGES*PER_PAGE}根 (~{TARGET_DAYS}天)")
     t0 = time.time()
     sem = threading.Semaphore(THREADS)
     threads = []

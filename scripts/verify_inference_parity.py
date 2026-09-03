@@ -3,8 +3,11 @@
 推理 parity 校验 (Python booster 权威 vs Go 生产代码 LoadMLEngine+Predict)
 防止重训后模型格式/类别数/loader 改动导致静默 skew (如 2026-08-31 BLOCKED 树顺序 bug)。
 
+[2026-09-03 T25b] 升级到 41 维: 样本特征用 ml_train_v6.feat41 取末行 41 维,
+Go 侧 cmd/inferparity 同样 ExtractMLFeatures(41维) + Predict, 两端同源对齐。
+
 用法:
-  1. 本脚本生成固定样本 scripts/.inferparity_input.json
+  1. 本脚本生成固定样本 scripts/.inferparity_input.json (含每币 5m+1H+4H)
   2. 调用方需先 `go run ./cmd/inferparity` 产出 scripts/.inferparity_go.json
   3. 本脚本比对两者, 返回 (ok, maxdiff)
 
@@ -13,9 +16,16 @@
 import json, os, math, subprocess, sys
 import numpy as np
 import lightgbm as lgb
+import importlib.util
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# 复用训练脚本的 feat41 (41维权威特征, 与 Go 同源)
+spec = importlib.util.spec_from_file_location('mt', os.path.join(HERE, 'ml_train_v6.py'))
+mt = importlib.util.module_from_spec(spec); spec.loader.exec_module(mt)
+
 CACHE = os.path.join(HERE, '.cache_5m_60d.json')
+CACHE_1H = os.path.join(HERE, '.cache_1H_60d.json')
+CACHE_4H = os.path.join(HERE, '.cache_4H_60d.json')
 MODEL_TXT = os.path.join(HERE, 'ml_v6_results', 'model_v6_wf.txt')
 MODEL_JSON = os.path.join(HERE, 'ml_v6_results', 'model_v6.json')
 IN_JSON = os.path.join(HERE, '.inferparity_input.json')
@@ -44,18 +54,33 @@ def platt_calibrate(probs, A, B):
     return out
 
 
+def _rows(c):
+    ts = c['ts']
+    out = []
+    for i in range(len(ts)):
+        out.append({
+            'ts': int(c['ts'][i]), 'open': float(c['o'][i]), 'high': float(c['h'][i]),
+            'low': float(c['l'][i]), 'close': float(c['c'][i]), 'volume': float(c['v'][i]),
+        })
+    return out
+
+
 def build_sample():
-    d = json.load(open(CACHE, encoding='utf-8'))['candles']
+    d5 = json.load(open(CACHE, encoding='utf-8'))['candles']
+    d1 = json.load(open(CACHE_1H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_1H) else {}
+    d4 = json.load(open(CACHE_4H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_4H) else {}
     sample = {}
     for sym in SYMS:
-        if sym not in d:
+        if sym not in d5:
             continue
-        c = d[sym]
+        c = d5[sym]
         n = min(300, len(c['ts']))
-        rows = [{'ts': int(c['ts'][i]), 'open': float(c['o'][i]), 'high': float(c['h'][i]),
-                 'low': float(c['l'][i]), 'close': float(c['c'][i]), 'volume': float(c['v'][i])}
-                for i in range(n)]
-        sample[sym] = rows
+        seg = {k: c[k][-n:] for k in ('ts', 'o', 'h', 'l', 'c', 'v')}
+        sample[sym] = {
+            'c5m': _rows(seg),
+            'c1h': _rows(d1[sym]) if sym in d1 else [],
+            'c4h': _rows(d4[sym]) if sym in d4 else [],
+        }
     payload = {'model': MODEL_JSON, 'symbols': sample}
     json.dump(payload, open(IN_JSON, 'w'), ensure_ascii=False)
     return len(sample)
@@ -66,24 +91,22 @@ def python_authority():
     raw = json.load(open(MODEL_JSON, encoding='utf-8'))
     A = raw.get('platt_A', [1.0, 1.0, 1.0])
     B = raw.get('platt_B', [0.0, 0.0, 0.0])
-    # 从缓存取同样样本
-    d = json.load(open(CACHE, encoding='utf-8'))['candles']
+    d5 = json.load(open(CACHE, encoding='utf-8'))['candles']
+    d1 = json.load(open(CACHE_1H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_1H) else {}
+    d4 = json.load(open(CACHE_4H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_4H) else {}
     out = {}
     for sym in SYMS:
-        if sym not in d:
+        if sym not in d5:
             continue
-        c = d[sym]
+        c = d5[sym]
         n = min(300, len(c['ts']))
-        # 取末行特征: 用 feat_align 对齐 Go ExtractMLFeatures (只用末根)
-        from feat_align import extract_ml_features_aligned
-        ts = np.array(c['ts'][:n], int); o = np.array(c['o'][:n], float)
-        h = np.array(c['h'][:n], float); l = np.array(c['l'][:n], float)
-        cl = np.array(c['c'][:n], float); v = np.array(c['v'][:n], float)
-        f = extract_ml_features_aligned(ts, o, h, l, cl, v)
+        bars5m = {k: c[k][-n:] for k in ('ts', 'o', 'h', 'l', 'c', 'v')}
+        c1h = d1.get(sym); c4h = d4.get(sym)
+        f = mt.feat41(bars5m, c1h, c4h)
         if f is None:
             out[sym] = [0.0, 0.0, 0.0]
             continue
-        feat = f[n - 1, :35]
+        feat = f[n - 1]  # 41维末行
         raw_scores = booster.predict([feat], raw_score=True)[0]  # 未 softmax 的 raw score, 对齐 Go predictTree 累加
         probs = softmax(raw_scores)
         calibrated = platt_calibrate(probs, A, B)
@@ -100,11 +123,12 @@ def main():
         return False, 1.0
 
     n_sym = build_sample()
-    print(f'[infer-parity] 生成 {n_sym} 币固定样本 -> {IN_JSON}')
+    print(f'[infer-parity] 生成 {n_sym} 币固定样本(41维特征) -> {IN_JSON}')
 
     # 跑 Go inferparity (生产代码)
     env = dict(os.environ)
-    env['PATH'] = env.get('PATH', '') + ':/c/Users/A/go/bin'
+    # Windows 下 subprocess(shell=True) 走 cmd.exe, 必须用 Windows 风格 PATH 才能找到 go.exe
+    env['PATH'] = env.get('PATH', '') + r';C:\Users\A\go\bin' + ':/c/Users/A/go/bin'
     r = subprocess.run('go run ./cmd/inferparity',
                        shell=True, capture_output=True, text=True, errors='replace',
                        cwd=os.path.dirname(HERE), env=env)

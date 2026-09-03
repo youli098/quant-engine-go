@@ -92,7 +92,7 @@ func main() {
 	sigEngine := signal.NewEngine(cfg.MRDevThreshold, cfg.MRSLPct, cfg.MRTPPct, cfg.MRFee,
 		cfg.SlAtrMult, cfg.SlAtrMultLong, cfg.TpAtrMult, cfg.DevAtrMult, cfg.DevAtrMultShort,
 		cfg.AtrFloorLong, cfg.AtrFloorShort, cfg.SlFloorPct)
-	sigEngine.SetClient(client) // [2026-08-13 B2] 注入 OKX client 供 OBI 实时因子使用(默认 LONG_OBI_MIN=0 关闭)
+	sigEngine.SetClient(client)   // [2026-08-13 B2] 注入 OKX client 供 OBI 实时因子使用(默认 LONG_OBI_MIN=0 关闭)
 	sigEngine.SetOIClient(client) // [2026-08-13 测量期] 注入 OKX client 供 OI/多空比因子(仅打日志不拦截)
 	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
 
@@ -283,6 +283,7 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Mode       string   `json:"mode"`
 		Symbols    []string `json:"symbols"`
+		ScanAll    bool     `json:"scanAll"` // [2026-09-03] 前端"全选"按钮置true=扫描全部模型合格币(scanTopN=0)
 		Leverage   string   `json:"leverage"`
 		MarginMode string   `json:"marginMode"`
 	}
@@ -292,15 +293,23 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	{
-		// 更新symbols: 用模型筛选的PF>=1.4币种(348)作为白名单, 而非config硬编码200币
-		// [2026-08-31 修复] 原逻辑用cfg.Symbols(200)当白名单, 与模型348币交集仅151,
-		// 导致前端选ml_pf14分类(348币)被砍到151。现改用模型产出symbols_v6.json(348)
+		// [2026-09-03] 扫描池解析: 默认用模型PF>=1.4列表的"前200"(scanTopN=200);
+		// 前端显式传 symbols(如选 pf14 分类或点"全选")则用之, 其中"全选"(scanAll=true)置 scanTopN=0 扫全部。
 		modelSyms := loadModelPf14Symbols()
-		if len(modelSyms) > 0 {
-			eng.UpdateSymbols(modelSyms)
-		} else {
-			eng.UpdateSymbols(cfg.Symbols)
+		scanTopN := 200
+		pool := modelSyms
+		if len(pool) == 0 {
+			pool = cfg.Symbols
 		}
+		if len(body.Symbols) > 0 {
+			pool = body.Symbols
+			if body.ScanAll {
+				scanTopN = 0 // 全选: 扫描全部(模型合格币)
+			}
+		}
+		eng.UpdateSymbols(pool)
+		eng.SetScanTopN(scanTopN)
+		log.Printf("[启动] 扫描池=%d币 scanTopN=%d (scanAll=%v)", len(pool), scanTopN, body.ScanAll)
 		// 更新杠杆
 		if body.Leverage != "" {
 			eng.SetLeverage(body.Leverage)
@@ -322,6 +331,7 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			} else {
 				eng.UpdateSymbols(cfg.Symbols)
 			}
+			eng.SetScanTopN(scanTopN) // 应用相同扫描上限(全选=0扫全部)
 			log.Printf("[启动] 切换到实盘Key")
 		} else if body.Mode == "demo" {
 			// 模拟盘：优先用demo key，没有就用real key

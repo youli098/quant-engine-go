@@ -59,7 +59,16 @@ func (r *StrategyRouter) Evaluate(
 
 	// === ML路径 ===
 	if r.mlEngine != nil {
-		return r.evaluateML(regime, symbol, currentPrice, extra[0])
+		// extra[0]=5m, extra[1]=1H, extra[2]=15m, extra[3]=4H (引擎传入)
+		c1H := []okx.Candle{}
+		c4H := []okx.Candle{}
+		if len(extra) > 1 {
+			c1H = extra[1]
+		}
+		if len(extra) > 3 {
+			c4H = extra[3]
+		}
+		return r.evaluateML(regime, symbol, currentPrice, extra[0], c1H, c4H)
 	}
 
 	// === 兜底: 旧MR路径(ML未加载时) ===
@@ -67,7 +76,7 @@ func (r *StrategyRouter) Evaluate(
 }
 
 // evaluateML ML决策路径
-func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64, candles []okx.Candle) *Signal {
+func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64, candles, c1H, c4H []okx.Candle) *Signal {
 	n := len(candles)
 	if n < 80 {
 		return nil
@@ -82,29 +91,32 @@ func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64,
 		return nil
 	}
 
-	// 1. 提取35维特征（与训练端对齐，不使用funding/OBI）
+	// 1. 提取41维特征（5m基底35维 + 1H/4H多周期6维，对齐训练端 feat41，不使用funding/OBI）
 	// funding_rate 和 OBI 在训练时全为0，推理时非零反而引入噪声，故传0
-	feat := ExtractMLFeatures(evalCandles, 0, 0)
+	feat := ExtractMLFeatures(evalCandles, 0, 0, c1H, c4H)
 	if feat == nil {
 		return nil
 	}
 
-	// 2. ML推理 (v6: 35维特征, 使用per-coin自适应阈值)
-	// [2026-08-29 修复] 删除 featSlice[:35] 硬截断: MLFeatureVector 已为 [35]float64,
-	// Go 提取维度 == 模型训练维度 == 模型 feature_count, 编译期保证, 无需运行时截断。
+	// 2. ML推理 (v6: 41维特征, 使用per-coin自适应阈值)
+	// MLFeatureVector 已为 [41]float64, Go 提取维度 == 模型训练维度 == 模型 feature_count, 编译期保证。
 	featSlice := feat.ToSlice()
 	direction, confidence := r.mlEngine.ShouldTradeWithSymbol(symbol, featSlice, feat[6])
 	if direction == "" && !r.mlEngine.IsRegression() {
 		return nil
 	}
-	
+
 	// 回归模型特殊处理
 	if r.mlEngine.IsRegression() {
 		probs := r.mlEngine.Predict(featSlice)
 		predReturn := probs[0] // 正=做多, 负=做空
 		absPred := predReturn
-		if absPred < 0 { absPred = -absPred }
-		if absPred < 0.15 { return nil } // 阈值过滤
+		if absPred < 0 {
+			absPred = -absPred
+		}
+		if absPred < 0.15 {
+			return nil
+		} // 阈值过滤
 		if predReturn > 0 {
 			direction = "buy"
 		} else {
@@ -122,8 +134,8 @@ func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64,
 		Reason:    fmt.Sprintf("ML%s(conf=%.2f%% atr=%.2f%%)", strings.Title(direction), confidence*100, feat[6]),
 		Price:     currentPrice,
 		Symbol:    symbol,
-		Deviation: feat[0],   // dev_ema20
-		AtrPct:    feat[6],   // ATR%
+		Deviation: feat[0],    // dev_ema20
+		AtrPct:    feat[6],    // ATR%
 		Strength:  confidence, // 仓位调整系数=ML置信度
 		SLPct:     sl,
 		TPPct:     tp,

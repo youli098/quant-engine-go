@@ -9,7 +9,7 @@ ML训练流水线 v6 - 三分类版 (LONG/SHORT/HOLD)
   2 (HOLD):  其余 (噪音/观望)
 
 输出:
-  scripts/ml_v6_results/model_v6.json (3分类, 35维)
+  scripts/ml_v6_results/model_v6.json (3分类, 41维 = 35维5m基底 + 6维多周期上下文)
   scripts/ml_v6_results/symbols_v6_full.json (PF>=1.4入选币)
   scripts/ml_v6_results/thresholds_go.json (per-coin阈值)
 """
@@ -24,6 +24,8 @@ warnings.filterwarnings('ignore')
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE_5M = os.path.join(BASE, '.cache_5m_60d.json')
+CACHE_1H = os.path.join(BASE, '.cache_1H_60d.json')  # [2026-09-03 T26] 多周期1H上下文
+CACHE_4H = os.path.join(BASE, '.cache_4H_60d.json')  # [2026-09-03 T26] 多周期4H上下文
 OUT_DIR = os.path.join(BASE, 'ml_v6_results')
 OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
 OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
@@ -117,6 +119,83 @@ def feat35(c):
     if f is None:
         return None
     return f[:n, :35]
+
+
+# [2026-09-03 T26] 多周期特征 (对齐 Go signal/ml_feature.go ExtractMLFeatures 41维)
+# 6 维全部百分比/归一化, 跨币可比, 无未来泄漏:
+#   f35 h1_dev_ema20 = (ema20(1H)-close(1H))/close*100   当前1H偏离
+#   f36 h1_rsi14     = RSI(14) on 1H
+#   f37 h1_atr_pct   = ATR%(14) on 1H                      长周期波动regime
+#   f38 h1_trend     = (ema20(1H)-ema50(1H))/ema50*100     1H趋势
+#   f39 h4_dev_ema20 = (ema20(4H)-close(4H))/close*100
+#   f40 h4_rsi14     = RSI(14) on 4H
+# 对齐(无泄漏): 每根5m ts 取 <=ts 的最新1H/4H bar(前向填充), 指标只用该bar及之前数据。
+# c1h/c4h: dict {'ts':[],'c':[],'h':[],'l':[]} (或 None/空 -> 该周期6维填0)
+def ema_series(closes, period):
+    """[2026-09-03 T26] EMA 严格对齐 Go signal.go:emaSeries (SMA-seed 约定),
+    而非 ml_train_v6.ema(递归从c[0]).
+    Go emaSeries: 种子 = mean(closes[:period]) 置于 out[period-1]; 之后递归 out[i]=closes[i]*k+out[i-1]*(1-k);
+    out[0:period-2] 留 0. 这样训练端(feat41)与 Go 推理端(ExtractMLFeatures) 多周期维度完全一致,
+    避免 train/infer EMA 约定偏差. 5m基底特征(feat_align) 同样用 SMA-seed, 故全41维同源."""
+    closes = np.asarray(closes, dtype=np.float64)
+    n = len(closes)
+    out = np.zeros(n, dtype=np.float64)
+    if n < period:
+        return out
+    k = 2.0 / (period + 1)
+    seed = closes[:period].mean()
+    out[period - 1] = seed
+    ema = seed
+    for i in range(period, n):
+        ema = closes[i] * k + ema * (1 - k)
+        out[i] = ema
+    return out
+
+
+def mp_features(ts5m, c1h, c4h, leak=False):
+    n = len(ts5m)
+    out = np.zeros((n, 6), dtype=np.float64)
+    ts5m = np.asarray(ts5m, int)
+    if c1h and len(c1h.get('ts', [])) > 1:
+        t1 = np.array(c1h['ts'], int); c1 = np.array(c1h['c'], float)
+        h1 = np.array(c1h['h'], float); l1 = np.array(c1h['l'], float)
+        e20 = ema_series(c1, 20); e50 = ema_series(c1, 50); r14 = rsi(c1, 14)
+        a14 = calc_atr_pct(h1, l1, c1, 14)
+        if leak:
+            idx = np.searchsorted(t1, ts5m, side='left')   # 第一个 >= ts5m (未来泄漏对照)
+            idx = np.minimum(idx, len(t1) - 1)
+        else:
+            idx = np.searchsorted(t1, ts5m, side='right') - 1  # 最后一个 <= ts5m (无泄漏)
+        m = idx >= 0
+        jm = idx[m]
+        out[m, 0] = np.where(c1[jm] != 0, (e20[jm] - c1[jm]) / c1[jm] * 100, 0.0)
+        out[m, 1] = r14[jm]
+        out[m, 2] = a14[jm]
+        out[m, 3] = np.where(e50[jm] != 0, (e20[jm] - e50[jm]) / e50[jm] * 100, 0.0)
+    if c4h and len(c4h.get('ts', [])) > 1:
+        t4 = np.array(c4h['ts'], int); c4 = np.array(c4h['c'], float)
+        e20b = ema_series(c4, 20); r14b = rsi(c4, 14)
+        if leak:
+            idx = np.searchsorted(t4, ts5m, side='left')
+            idx = np.minimum(idx, len(t4) - 1)
+        else:
+            idx = np.searchsorted(t4, ts5m, side='right') - 1
+        m = idx >= 0
+        jm = idx[m]
+        out[m, 4] = np.where(c4[jm] != 0, (e20b[jm] - c4[jm]) / c4[jm] * 100, 0.0)
+        out[m, 5] = r14b[jm]
+    return out
+
+
+def feat41(bars5m, c1h, c4h, leak=False):
+    n = len(bars5m['ts'])
+    if n < 80:
+        return None
+    f5 = feat35(bars5m)
+    if f5 is None:
+        return None
+    mp = mp_features(bars5m['ts'], c1h, c4h, leak)
+    return np.concatenate([f5, mp[:n]], axis=1)
 
 
 def make_labels(bars, atr_arr=None, conf_arr=None):
@@ -243,6 +322,9 @@ def main():
         raw5m = json.load(f)
     candles5m = raw5m['candles']
     print(f"  5m: {len(candles5m)}币")
+    candles1H = json.load(open(CACHE_1H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_1H) else {}
+    candles4H = json.load(open(CACHE_4H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_4H) else {}
+    print(f"  1H: {len(candles1H)}币  4H: {len(candles4H)}币")
 
     all_ts = []
     for sym in candles5m:
@@ -271,7 +353,7 @@ def main():
             if arr.ndim == 0:
                 continue
             period_bars[k] = arr[mask].tolist()
-        X_feat = feat35(period_bars)
+        X_feat = feat41(period_bars, candles1H.get(sym), candles4H.get(sym))
         if X_feat is None: return None
         atr_arr = X_feat[:, 6]
         if np.median(atr_arr[-100:]) < MIN_ATR: return None
@@ -295,7 +377,9 @@ def main():
     self_booster = lgb.Booster(model_file=os.path.join(OUT_DIR, 'model_v6.txt'))
     print(f"  自举模型: {OUT_DIR}/model_v6.txt (当前部署版, 用于定 slMult)")
     def get_conf(X_feat):
-        probs = self_booster.predict(X_feat)
+        # 自举模型可能是 35维(旧)或 41维(新), 按模型实际特征宽切片, 兼容两者
+        k = min(X_feat.shape[1], self_booster.num_feature())
+        probs = self_booster.predict(X_feat[:, :k])
         return np.maximum(probs[:, 0], probs[:, 1])  # max(long, short) = 置信度
 
     # [v7.1] 用自举 conf 生成不对称障碍标签
@@ -341,7 +425,7 @@ def main():
             if arr.ndim == 0:
                 continue
             period_bars[k] = arr[mask].tolist()
-        X_feat = feat35(period_bars)
+        X_feat = feat41(period_bars, candles1H.get(sym), candles4H.get(sym))
         if X_feat is None: return None
         return X_feat, period_bars, X_feat[:, 6]
     val_data = []
@@ -485,7 +569,7 @@ def main():
             seg[k] = arr[vi[0]:vi[-1]+1].tolist()
         cl = np.array(seg['c'], float); h = np.array(seg['h'], float); l = np.array(seg['l'], float)
         ap = calc_atr_pct(h, l, cl, 14)
-        feat = feat35(seg)
+        feat = feat41(seg, candles1H.get(sym), candles4H.get(sym))
         if feat is None or len(feat) == 0: return sym, []
         return sym, backtest_oos(cl, h, l, feat, ap, model.predict_proba, 0, len(feat), sym)
 
@@ -538,9 +622,11 @@ def main():
     print(f"  [导出] {len(passed)}币 -> {OUTPUT_SYMS} + {OUTPUT_SYMS_JSON}")
 
     # 导出阈值
+    # [2026-09-03] 保持生产决策阈值 0.525 不变(来自 thresholds_go.json, 实际参与开仓决策),
+    # 不随重训改变全局阈值, per_coin 留空(对齐生产: 所有币用全局阈值)
     thresh = {
-        'global': {'long': 0.50, 'short': 0.50, 'hold': 0.9},
-        'per_coin': {s: {'long': 0.50, 'short': 0.50} for s in passed}
+        'global': {'long': 0.525, 'short': 0.525, 'hold': 0.9},
+        'per_coin': {}
     }
     with open(OUTPUT_THRESH, 'w', encoding='utf-8') as f:
         json.dump(thresh, f, ensure_ascii=False, indent=2)
@@ -548,12 +634,12 @@ def main():
 
     # 自检
     print("\n自检:")
-    assert feature_count == 35, f"特征维度异常: {feature_count} (必须为35)"
+    assert feature_count == 41, f"特征维度异常: {feature_count} (必须为41)"
     assert OOS_START >= val_end, f"OOS与VAL重叠: OOS_START={OOS_START} val_end={val_end}"
     assert not np.any(np.isnan(X_train[:, 28:])), "vol特征(idx28-34)含NaN"
     val_acc = (model.predict(X_val) == y_val).mean()
     print(f"  val_acc={val_acc:.4f}")
-    print(f"  ✓ 特征维度: {feature_count} (满35维, 无阉割)")
+    print(f"  ✓ 特征维度: {feature_count} (满41维, 含6维多周期上下文, 无阉割)")
     print(f"  ✓ 3分类模型 (probs=[long, short, hold])")
     print(f"  ✓ 入选币: {len(passed)}个 (PF>=1.4)")
     print(f"  ✓ 实盘SLTP对齐: TP=8xATR clamp[2,12] | SL分档[>0.7→12,>0.55→10,>0.4→8,else→6] clamp[1.5,12] | MAX_HOLD=18根(90min) | 阈值0.50/0.50/0.90(atr>1.5各+0.05)")

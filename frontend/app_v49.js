@@ -170,6 +170,7 @@ const app = createApp({
             balance: 0,  // 自动同步OKX余额
             totalEquity: 0,  // 引擎总资产（含持仓浮动盈亏）
             symbols: JSON.parse(localStorage.getItem('autoTradeSymbols') || '[]'),  // 从localStorage恢复，避免刷新丢失全选
+            scanAll: false,  // [2026-09-03] 全选按钮置true=扫描全部模型合格币(否则默认取PF前200)
             selectedCategories: [],  // 选中的分类: ['hot', 'meme'] 可多选
             maxPositions: 5,
             riskPerTrade: 5,
@@ -1554,6 +1555,7 @@ const app = createApp({
                             mode: autoTrade.mode,
                             realtime: autoTrade.realtime,
                             symbols: autoTrade.symbols,
+                            scanAll: autoTrade.scanAll, // [2026-09-03] 全选=true扫全部, 否则默认PF前200
                             tradeType: autoTrade.tradeType,
                             leverage: autoTrade.leverage,
                             marginMode: autoTrade.marginMode,
@@ -1706,6 +1708,7 @@ const app = createApp({
         // 全选币种
         function selectAllSymbols() {
             autoTrade.symbols = [...symbols.value];
+            autoTrade.scanAll = true;  // [2026-09-03] 全选=扫描全部模型合格币
             localStorage.setItem('autoTradeSymbols', JSON.stringify(autoTrade.symbols));
             onAutoTradeSymbolsChange(autoTrade.symbols);
         }
@@ -1713,6 +1716,7 @@ const app = createApp({
         // 清空币种
         function clearAllSymbols() {
             autoTrade.symbols = [];
+            autoTrade.scanAll = false;
             localStorage.setItem('autoTradeSymbols', '[]');
         }
 
@@ -1788,6 +1792,7 @@ const app = createApp({
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];
+            autoTrade.scanAll = false;  // [2026-09-03] 选分类=默认取PF前200(非全选)
             onAutoTradeSymbolsChange(autoTrade.symbols);
             addLog('info', `已选择 ${autoTrade.symbols.length} 个币种（${autoTrade.selectedCategories.length}个分类）`);
         }

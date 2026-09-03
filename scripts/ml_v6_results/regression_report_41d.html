@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>41维模型落地 · 全链路回归报告</title>
+<style>
+  body{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#0f1115;color:#e6e9ef;margin:0;padding:32px;}
+  h1{font-size:22px;margin:0 0 4px;color:#fff;}
+  .sub{color:#8b93a7;font-size:13px;margin-bottom:24px;}
+  .card{background:#1a1d24;border:1px solid #2a2f3a;border-radius:10px;padding:18px 20px;margin-bottom:16px;}
+  .card h2{font-size:15px;margin:0 0 12px;color:#cdd3e0;letter-spacing:.3px;}
+  table{width:100%;border-collapse:collapse;font-size:13px;}
+  td,th{padding:7px 10px;border-bottom:1px solid #262b35;text-align:left;}
+  th{color:#8b93a7;font-weight:600;}
+  .ok{color:#3fb950;font-weight:700;}
+  .warn{color:#d29922;font-weight:700;}
+  .big{font-size:30px;font-weight:800;color:#3fb950;}
+  .kv{font-family:"SF Mono",Consolas,monospace;font-size:12.5px;color:#aeb6c7;}
+  .note{font-size:12px;color:#8b93a7;line-height:1.6;margin-top:8px;}
+  code{background:#11141a;padding:1px 6px;border-radius:4px;color:#7fd1ff;}
+  .tag{display:inline-block;background:#11331f;color:#3fb950;border:1px solid #1f5c33;border-radius:5px;padding:2px 9px;font-size:12px;margin-right:6px;}
+</style>
+</head>
+<body>
+<h1>41 维模型落地 · 全链路回归报告</h1>
+<div class="sub">quant-engine-go · 2026-09-03 20:41 · 数据驱动自检, 无权威说教</div>
+
+<div class="card">
+  <h2>原始问题答案</h2>
+  <div class="big">200 币</div>
+  <div class="note">41 维模型在 OOS 窗口 (50d→60d) 回测, 实盘币 440 个有交易, 其中 <b>PF ≥ 1.4 入选 200 个</b> (聚合 PF=9.00 / 胜率 83.4% / 25.0 万笔)。这就是「41 维筛 PF1.4 以上多少币」的答案。</div>
+</div>
+
+<div class="card">
+  <h2>回归闸门 (全绿)</h2>
+  <table>
+    <tr><th>步骤</th><th>内容</th><th>指标</th><th>阈值</th><th>结果</th></tr>
+    <tr><td>T25a 特征 parity</td><td>Go ExtractMLFeatures vs Python feat41 (41维, 末300根窗口)</td><td>maxdiff = 4.42e-12</td><td>&lt; 1e-6</td><td class="ok">PASS</td></tr>
+    <tr><td>T25b 推理 parity</td><td>Python booster.predict(raw_score)→softmax→Platt vs Go LoadMLEngine+Predict (BTC/ETH/SOL/DOGE/PEPE)</td><td>maxdiff = 2.78e-17</td><td>&lt; 1e-4</td><td class="ok">PASS</td></tr>
+    <tr><td>T26 重训自检</td><td>41维 / 3类 / 2697树 / 80万样本 / val_acc=0.6545</td><td>feat=41, 3-class, 200币</td><td>断言全过</td><td class="ok">PASS</td></tr>
+    <tr><td>Go build</td><td>go build ./...</td><td>RC=0</td><td>0</td><td class="ok">PASS</td></tr>
+    <tr><td>Go test</td><td>signal / engine / trade / okx</td><td>全部 ok</td><td>ok</td><td class="ok">PASS</td></tr>
+  </table>
+</div>
+
+<div class="card">
+  <h2>已上线产物 (scripts/ml_v6_results/)</h2>
+  <table>
+    <tr><th>文件</th><th>状态</th><th>关键值</th></tr>
+    <tr><td><code>model_v6.json</code></td><td class="ok">已覆盖(41维)</td><td class="kv">feature_count=41 · num_class=3 · tree_count=2697</td></tr>
+    <tr><td><code>thresholds_go.json</code></td><td class="ok">保留生产阈值</td><td class="kv">global long/short=0.525 · hold=0.9</td></tr>
+    <tr><td><code>symbols_v6.json</code></td><td class="ok">已更新</td><td class="kv">pf14 = 200 币 · stable = 0</td></tr>
+    <tr><td><code>model_v6.txt / model_v6_wf.txt</code></td><td class="ok">已导出</td><td class="kv">LightGBM dump (训练/校准用)</td></tr>
+  </table>
+  <div class="note"><span class="tag">回滚可用</span>35 维原模型完整备份于 <code>scripts/ml_v6_results/backup_v6_35dim_20260903/</code> (model_v6.json/txt/wf.txt + symbols_v6*.json + thresholds_go.json)。如需回退: 拷回这 6 文件 + git revert 41 维代码 + 重编译。</div>
+</div>
+
+<div class="card">
+  <h2>关键修复 (本次落地的根因)</h2>
+  <div class="note">
+    <b>EMA 约定偏差 (致命, 已修):</b> Go <code>signal.go:emaSeries</code> 用 <b>SMA-seed</b> (seed=mean(closes[:period]) 置于 out[period-1], out[0:period-2]=0); Python 旧 <code>mp_features</code> 用递归 EMA (从 c[0])。导致多周期维 35–40 训练/推理 skew —— 特征 parity 一度 FAIL (maxdiff=1.02e+02, Go f[39] h4_dev=-100 因早期对齐 bar 的 ema=0)。<br><br>
+    <b>修复:</b> <code>ml_train_v6.py</code> 新增 <code>ema_series</code> 严格对齐 Go SMA-seed; <code>mp_features</code>/<code>feat41</code>/<code>exp_mp.py</code> 全切到它。对齐用 <code>searchsorted(side='right')-1</code> = Go <code>lastIndexLE</code> (无未来函数)。修后 parity 4.42e-12。
+  </div>
+</div>
+
+<div class="card">
+  <h2>前端/扫描 (前序会话已完成, 本次未改动)</h2>
+  <div class="note">
+    • 分类扫描取 <code>symbols_v6.json</code> 的 top 200 (pf14)。<br>
+    • 全选按钮 → <code>scanAll</code> 扫全部币。<br>
+    • 引擎 <code>scanTopN</code> 上限 200; 1H 缓存重新激活 + 4H warmup 已接好。代码已 build + test 通过。
+  </div>
+</div>
+</body>
+</html>

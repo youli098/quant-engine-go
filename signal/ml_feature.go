@@ -5,17 +5,24 @@ import (
 	"quant-engine/okx"
 )
 
-// MLFeatureVector 35维ML特征向量 (对齐训练端 ml_train_v6.py:feat35, 不含funding/OBI)
-// [2026-08-29 修复] 旧类型 [38]float64 包含 f[35]/f[36]/f[37] 三维度(funding/obi/占位),
-// 训练端 feat35() 实际只输出 35 维(0..34) 且不含 funding/OBI 因子。
-// 推理时 multi_strategy.go 硬截断 featSlice[:35] 凑巧对齐模型 feature_count=35,
-// 但这是"38提取→砍3→凑35"的巧合链, 维度语义混乱且未来升级真38维模型会静默丢特征。
-// 改为 [35]float64 后类型即真相, 编译期保证 Go 提取维度 == 模型训练维度。
-type MLFeatureVector [35]float64
+// MLFeatureVector 41维ML特征向量 (对齐训练端 ml_train_v6.py:feat41 = feat35 + 1H/4H 多周期6维)
+// [2026-09-03 升级] 原 [35]float64 仅含5m基底特征(0..34)。现扩展至41维:
+//
+//	f[35] h1_dev_ema20 = (ema20(1H)-close(1H))/close*100
+//	f[36] h1_rsi14     = RSI(14) on 1H
+//	f[37] h1_atr_pct   = ATR%(14) on 1H
+//	f[38] h1_trend     = (ema20(1H)-ema50(1H))/ema50*100
+//	f[39] h4_dev_ema20 = (ema20(4H)-close(4H))/close*100
+//	f[40] h4_rsi14     = RSI(14) on 4H
+//
+// 多周期对齐严格无未来函数: 对每根5m ts 取 <=ts 的最新1H/4H bar(前向填充), 指标只用该bar及之前数据。
+// 类型即真相, 编译期保证 Go 提取维度 == 模型 feature_count(41)。
+type MLFeatureVector [41]float64
 
-// ExtractMLFeatures 从K线提取35维ML特征 (对齐训练端 feat35(), 不含funding/OBI)
+// ExtractMLFeatures 从K线提取41维ML特征 (对齐训练端 feat41() = feat35 + 1H/4H 多周期6维, 不含funding/OBI)
 // fundingRate/obi 参数保留仅为兼容签名, 内部已不再写入特征向量(训练端无此因子)。
-func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *MLFeatureVector {
+// c1H/c4H 为对齐到同一交易对的1小时/4小时K线(用于多周期上下文维度 f[35..40]), 缺失时对应维度置0。
+func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64, c1H []okx.Candle, c4H []okx.Candle) *MLFeatureVector {
 	n := len(candles)
 	if n < 80 {
 		return nil
@@ -240,12 +247,48 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64) *
 		}
 		vol40 /= 40.0
 		if vol40 > 0 {
-			f[34] = (float64(candles[i].Volume) / vol40 - 1) * 100
+			f[34] = (float64(candles[i].Volume)/vol40 - 1) * 100
 		}
 	}
-	// [2026-08-29 修复] 删除原 f[35]/f[36]/f[37] 三维度(funding_rate/funding_change/obi)。
-	// 训练端 feat35() 不含 funding/OBI 因子(推理时传0等于噪声), 且模型 feature_count=35。
-	// Go 提取维度现与训练端严格一致: 35 维, 索引 0..34。
+
+	// === [2026-09-03 升级] 多周期维度 f[35..40] (对齐训练端 feat41 / mp_features) ===
+	// 严格无未来函数: 对最后一根5m bar 的 ts, 取 <=ts 的最新1H/4H bar(前向填充),
+	// 指标(ema/rsi/atr)在完整多周期序列上计算后按该索引取值, 只用 <=ts 的数据。
+	lastTs := candles[i].Ts
+	if len(c1H) > 1 {
+		c1 := candleCloses(c1H)
+		h1 := candleHighs(c1H)
+		l1 := candleLows(c1H)
+		t1 := candleTs(c1H)
+		e20_1 := emaSeries(c1, 20)
+		e50_1 := emaSeries(c1, 50)
+		r14_1 := rsiSeries(c1, 14)
+		a14_1 := atrPctSeries(h1, l1, c1, 14)
+		j := lastIndexLE(t1, lastTs)
+		if j >= 0 {
+			if c1[j] > 0 {
+				f[35] = (e20_1[j] - c1[j]) / c1[j] * 100 // h1_dev_ema20
+			}
+			f[36] = r14_1[j] // h1_rsi14
+			f[37] = a14_1[j] // h1_atr_pct
+			if e50_1[j] > 0 {
+				f[38] = (e20_1[j] - e50_1[j]) / e50_1[j] * 100 // h1_trend
+			}
+		}
+	}
+	if len(c4H) > 1 {
+		c4 := candleCloses(c4H)
+		t4 := candleTs(c4H)
+		e20_4 := emaSeries(c4, 20)
+		r14_4 := rsiSeries(c4, 14)
+		j := lastIndexLE(t4, lastTs)
+		if j >= 0 {
+			if c4[j] > 0 {
+				f[39] = (e20_4[j] - c4[j]) / c4[j] * 100 // h4_dev_ema20
+			}
+			f[40] = r14_4[j] // h4_rsi14
+		}
+	}
 
 	return &f
 }
@@ -312,4 +355,79 @@ func stdDev(vals []float64) float64 {
 // ToSlice 返回float64切片
 func (f *MLFeatureVector) ToSlice() []float64 {
 	return f[:]
+}
+
+// === [2026-09-03 升级] 多周期维度辅助函数 (供 f[35..40] 计算, 严格对齐训练端 ema/rsi/calc_atr_pct) ===
+
+// atrPctSeries 返回完整 ATR% 序列 (对齐 ml_feature.go 内联的5m ATR% 逻辑: Wilder平滑, period=14)
+// 与训练端 calc_atr_pct(h,l,c,14) 完全一致: tr=max(h-l,|h-c_prev|,|l-c_prev|);
+// 种子=前period根tr均值, 之后 (atr*(period-1)+tr[i])/period。
+func atrPctSeries(h, l, c []float64, period int) []float64 {
+	n := len(c)
+	out := make([]float64, n)
+	if n > period+1 { // period=14 -> 需要 >=16 根才有完整种子
+		tr := make([]float64, n)
+		for i := 1; i < n; i++ {
+			tr[i] = math.Max(h[i]-l[i], math.Max(math.Abs(h[i]-c[i-1]), math.Abs(l[i]-c[i-1])))
+		}
+		atr := 0.0
+		for i := 1; i <= period; i++ {
+			atr += tr[i]
+		}
+		atr /= float64(period)
+		out[period] = atr / c[period] * 100
+		for i := period + 1; i < n; i++ {
+			atr = (atr*float64(period-1) + tr[i]) / float64(period)
+			if c[i] > 0 {
+				out[i] = atr / c[i] * 100
+			}
+		}
+	}
+	return out
+}
+
+// candleCloses/Highs/Lows/Ts 将 []okx.Candle 拆为各字段切片
+func candleCloses(cs []okx.Candle) []float64 {
+	out := make([]float64, len(cs))
+	for i, c := range cs {
+		out[i] = c.Close
+	}
+	return out
+}
+func candleHighs(cs []okx.Candle) []float64 {
+	out := make([]float64, len(cs))
+	for i, c := range cs {
+		out[i] = c.High
+	}
+	return out
+}
+func candleLows(cs []okx.Candle) []float64 {
+	out := make([]float64, len(cs))
+	for i, c := range cs {
+		out[i] = c.Low
+	}
+	return out
+}
+func candleTs(cs []okx.Candle) []int64 {
+	out := make([]int64, len(cs))
+	for i, c := range cs {
+		out[i] = c.Ts
+	}
+	return out
+}
+
+// lastIndexLE 返回 ts 中 <= target 的最大索引 (前向填充: 对齐 Python searchsorted(side='right')-1)
+// ts 必须升序。无满足条件的元素返回 -1。
+func lastIndexLE(ts []int64, target int64) int {
+	lo, hi, ans := 0, len(ts)-1, -1
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		if ts[mid] <= target {
+			ans = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return ans
 }
