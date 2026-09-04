@@ -202,7 +202,9 @@ def mp_features(ts5m, c1h, c4h, leak=False):
         f[46] h4_range_pos   4H区间位置: (c - 近30根最低)/(近30根最高-最低)*100, 0=区间底/100=区间顶
         f[47] h4_atr_pct     4H ATR%(14): 4H 挤压/扩张状态 (1H有f37, 4H原来没有)
         f[48] h4_vol_ratio   4H量比: 本根vol/近20根均值-1 (*100), 放量突破 vs 缩量冲高的确认
-    全部仅用 <= 对齐K线(jm) 的历史值, 无未来泄漏. MOM_DIMS/STRUCT_DIMS=0 时逐级退回."""
+    [2026-09-05 泄漏修复] 对齐只用"已收盘"的1H/4H bar(开盘t <= 信号ts-周期), 不再命中形成中的bar
+    (旧口径searchsorted(right)-1会取形成中bar的最终收盘 = 偷看0~周期小时的未来, 实盘分布因此偏移)。
+    leak=True 为旧泄漏口径, 仅作对照实验用. MOM_DIMS/STRUCT_DIMS=0 时逐级退回."""
     n = len(ts5m)
     out = np.zeros((n, 6 + MOM_DIMS + STRUCT_DIMS), dtype=np.float64)
     ts5m = np.asarray(ts5m, int)
@@ -215,7 +217,10 @@ def mp_features(ts5m, c1h, c4h, leak=False):
             idx = np.searchsorted(t1, ts5m, side='left')   # 第一个 >= ts5m (未来泄漏对照)
             idx = np.minimum(idx, len(t1) - 1)
         else:
-            idx = np.searchsorted(t1, ts5m, side='right') - 1  # 最后一个 <= ts5m (无泄漏)
+            # [2026-09-05 泄漏修复] 旧口径 searchsorted(right)-1 命中"正在形成中的bar",
+            # 缓存里该bar的c/h/l/v是最终值 => 训练特征偷看0~1h未来。改为只用已收盘bar:
+            # 已收盘 <=> 开盘t满足 t+1h <= ts <=> t <= ts-1h。
+            idx = np.searchsorted(t1, ts5m - 3600000, side='right') - 1
         m = idx >= 0
         if m.any():
             jm = idx[m]; rows = np.flatnonzero(m)
@@ -245,7 +250,8 @@ def mp_features(ts5m, c1h, c4h, leak=False):
             idx = np.searchsorted(t4, ts5m, side='left')
             idx = np.minimum(idx, len(t4) - 1)
         else:
-            idx = np.searchsorted(t4, ts5m, side='right') - 1
+            # [2026-09-05 泄漏修复] 同1H: 只用已收盘4H bar (t <= ts-4h), 消除0~4h未来泄漏
+            idx = np.searchsorted(t4, ts5m - 14400000, side='right') - 1
         m = idx >= 0
         if m.any():
             jm = idx[m]; rows = np.flatnonzero(m)

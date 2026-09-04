@@ -48,6 +48,7 @@ func main() {
 	}
 
 	out := make(map[string][3]float64)
+	featsOut := make(map[string][46]float64)
 	for sym, rows := range in.Symbols {
 		c5m := toCandles(rows.C5m)
 		c1h := toCandles(rows.C1h)
@@ -57,12 +58,17 @@ func main() {
 			out[sym] = [3]float64{0, 0, 0}
 			continue
 		}
+		featsOut[sym] = *f
 		feats := make([]float64, 41)
 		for i := 0; i < 41; i++ {
 			feats[i] = f[i]
 		}
 		p := engine.Predict(feats)
 		out[sym] = p
+	}
+	if os.Getenv("FEATS_DUMP") != "" {
+		b2, _ := json.MarshalIndent(featsOut, "", " ")
+		os.WriteFile("scripts/.inferparity_go_feats.json", b2, 0644)
 	}
 
 	b, _ := json.MarshalIndent(out, "", "  ")

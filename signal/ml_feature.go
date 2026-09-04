@@ -271,7 +271,7 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64, c
 		e50_1 := emaSeries(c1, 50)
 		r14_1 := rsiSeries(c1, 14)
 		a14_1 := atrPctSeries(h1, l1, c1, 14)
-		j := lastIndexLE(t1, lastTs)
+		j := lastIndexLE(t1, lastTs-3600000) // [2026-09-05 泄漏修复] 只用已收盘1H bar(开盘t+1h<=信号ts), 对齐训练端修复
 		if j >= 0 {
 			if c1[j] > 0 {
 				f[35] = (e20_1[j] - c1[j]) / c1[j] * 100 // h1_dev_ema20
@@ -300,7 +300,7 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64, c
 		t4 := candleTs(c4H)
 		e20_4 := emaSeries(c4, 20)
 		r14_4 := rsiSeries(c4, 14)
-		j := lastIndexLE(t4, lastTs)
+		j := lastIndexLE(t4, lastTs-14400000) // [2026-09-05 泄漏修复] 只用已收盘4H bar(开盘t+4h<=信号ts), 对齐训练端修复
 		if j >= 0 {
 			if c4[j] > 0 {
 				f[39] = (e20_4[j] - c4[j]) / c4[j] * 100 // h4_dev_ema20

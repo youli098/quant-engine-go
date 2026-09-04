@@ -54,6 +54,12 @@ def platt_calibrate(probs, A, B):
     return out
 
 
+def _cols2rows(cols):
+    n = len(cols.get('ts', []))
+    return [{'ts': cols['ts'][i], 'open': cols['c'][i], 'high': cols['h'][i],
+             'low': cols['l'][i], 'close': cols['c'][i], 'volume': cols['v'][i]} for i in range(n)]
+
+
 def _rows(c):
     ts = c['ts']
     out = []
@@ -78,8 +84,8 @@ def build_sample():
         seg = {k: c[k][-n:] for k in ('ts', 'o', 'h', 'l', 'c', 'v')}
         sample[sym] = {
             'c5m': _rows(seg),
-            'c1h': _rows(d1[sym]) if sym in d1 else [],
-            'c4h': _rows(d4[sym]) if sym in d4 else [],
+            'c1h': _cols2rows(mt.bars_to_cols(d1[sym])) if sym in d1 else [],
+            'c4h': _cols2rows(mt.bars_to_cols(d4[sym])) if sym in d4 else [],
         }
     payload = {'model': MODEL_JSON, 'symbols': sample}
     json.dump(payload, open(IN_JSON, 'w'), ensure_ascii=False)
