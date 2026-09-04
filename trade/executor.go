@@ -2070,8 +2070,17 @@ func (e *Executor) CheckPositions() {
 			pnlPct = (1 - px/c.entry) * 100
 		}
 		if pnlPct < 0 {
-			// [2026-08-22] 修改：浮亏仓不再等SL，直接平仓释放保证金给新信号
-			log.Printf("[超时平仓] %s %s 持仓%.0f分钟 浮亏%.2f%% → 直接平", c.sym, c.side, c.holdMin, pnlPct)
+			// [2026-09-05 亏损不超时(4x有界延长)] 回测 exit_exp4(628580笔OOS 08-18~08-28):
+			// 超时在均值回归周期的随机点实现亏损; 亏损仓延长持有后(期间SL/TP/盈利回撤/防裸奔全部照常):
+			// PF 7.814→13.271, EV 0.929→1.000(+7.7%), 总盈亏 +7.6%, WR 85.2→90.1, 均亏 -0.92→-0.82。
+			// 规则: 浮亏仓延长至 4x dynHold; 延长期内恢复盈利→按超时落袋; 到 4x 仍亏损→强制平(防裸奔兜底)。
+			if c.holdMin < float64(c.holdMaxMin)*4 {
+				log.Printf("[超时延长] %s %s 持仓%.0f分钟 浮亏%.2f%% → 亏损不超时, 延长至%d分钟(SL兜底)",
+					c.sym, c.side, c.holdMin, pnlPct, c.holdMaxMin*4)
+				continue
+			}
+			log.Printf("[超时平仓] %s %s 持仓%.0f分钟(已过4x延长上限) 浮亏%.2f%% → 强制平(防裸奔)",
+				c.sym, c.side, c.holdMin, pnlPct)
 			go e.ClosePositionLimit(c.sym, "超时平仓")
 			continue
 		}
