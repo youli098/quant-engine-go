@@ -62,21 +62,37 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 			return nil, err
 		}
 	}
+	// [2026-09-04 account标记] 老库补列: 区分模拟盘/实盘成交。当日引擎在两盘间漂移导致混记,
+	// 实盘真实亏损 -3.79 被 db 混记成 -2.67(含模拟盘与漏记)。历史行默认 'unknown',
+	// 新写入由 Executor 按下单客户端当前账户(demo/live)实时标记。
+	var acctCount int
+	err = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('trades') WHERE name='account'`).Scan(&acctCount)
+	if err != nil {
+		return nil, err
+	}
+	if acctCount == 0 {
+		if _, err := db.Exec(`ALTER TABLE trades ADD COLUMN account TEXT DEFAULT 'unknown'`); err != nil {
+			return nil, err
+		}
+	}
 	return &TradeDB{db: db}, nil
 }
 
-// InsertTrade 插入交易记录
-func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, pnl, pnlPct float64, closeReason string, leverage int, fee float64, entryTime time.Time, version string) error {
+// InsertTrade 插入交易记录 (account: "demo"=模拟盘 / "live"=实盘, 空串按 unknown 落库)
+func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, pnl, pnlPct float64, closeReason string, leverage int, fee float64, entryTime time.Time, version string, account string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if version == "" {
 		version = "unknown"
 	}
+	if account == "" {
+		account = "unknown"
+	}
 	_, err := t.db.Exec(`
-		INSERT INTO trades (symbol, side, entry_price, exit_price, size, pnl, pnl_pct, close_reason, entry_time, exit_time, leverage, fee, version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO trades (symbol, side, entry_price, exit_price, size, pnl, pnl_pct, close_reason, entry_time, exit_time, leverage, fee, version, account)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, symbol, side, entryPrice, exitPrice, size, pnl, pnlPct, closeReason,
-		entryTime, time.Now(), leverage, fee, version)
+		entryTime, time.Now(), leverage, fee, version, account)
 	if err != nil {
 		log.Printf("[DB] 插入交易记录失败: %v", err)
 	}

@@ -265,12 +265,17 @@ func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason str
 	if ctVal <= 0 {
 		ctVal = e.ctValOf(pos.Symbol) // 重启恢复的老仓位没带 CtVal，补查一次
 	}
+	// [2026-09-04 account标记] 按下单客户端当前账户(demo/live)实时标记, 防两盘漂移混记账本
+	account := "live"
+	if e.client != nil && e.client.IsDemo() {
+		account = "demo"
+	}
 	usd, ok := realizedUSD(pnl, pos.EntryPrice, pos.Size, ctVal)
 	if !ok {
 		log.Printf("[记账] %s ctVal未知，美元金额记0（百分比%.2f%%仍准确）", pos.Symbol, pnl*100)
 	}
 	e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, exitPrice, pos.Size,
-		usd, pnl*100, reason, pos.Leverage, e.fee, pos.EntryTime, e.Version)
+		usd, pnl*100, reason, pos.Leverage, e.fee, pos.EntryTime, e.Version, account)
 }
 
 // OpenOutcome 一次开仓的真实执行参数。
@@ -1614,8 +1619,12 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 		// [2026-08-29 F-05 Fix] 拿不到真实成交价时不放弃记账，写 PENDING_RECONCILE 临时记录
 		// 避免 trades.db 大面积缺失平仓记录导致盈亏统计失真；SyncFromOKX/看门狗后续用真实成交价补全
 		if e.db != nil {
+			acct := "live"
+			if e.client != nil && e.client.IsDemo() {
+				acct = "demo"
+			}
 			_ = e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
-				"PENDING_RECONCILE", pos.Leverage, e.fee, pos.EntryTime, e.Version)
+				"PENDING_RECONCILE", pos.Leverage, e.fee, pos.EntryTime, e.Version, acct)
 		}
 		e.mu.Lock()
 		e.cooldowns[symbol] = time.Now().Add(5 * time.Minute)

@@ -1229,7 +1229,9 @@ func (e *Engine) scanCycle() {
 			// 59102 降档同比缩小张数、按 lotSz 重新对齐、夹取止损。
 			// 旧代码打意图值，导致「日志 5.43 张 vs 实际 1.93 张」的 2.8 倍误导。
 			notional := outcome.Size * c.price * e.ctValOf(c.symbol)
-			e.addLog(fmt.Sprintf("[开仓成功] %s %s 价格=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f",
+			// [2026-09-04 措辞修正] 此处是「限价单已提交」而非「已成交」——SPK 当日因此误导排查。
+			// 成交确认看后续 [OCO] 成交价= 行。
+			e.addLog(fmt.Sprintf("[下单成功] %s %s 信号价=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f (限价单, 成交与否见OCO确认)",
 				c.sig.Symbol, c.sig.Direction, c.sig.Price, outcome.Size,
 				outcome.Leverage, outcome.SLPct, notional,
 				notional/math.Max(float64(outcome.Leverage), 1)))
