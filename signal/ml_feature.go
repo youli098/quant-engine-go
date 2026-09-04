@@ -5,19 +5,26 @@ import (
 	"quant-engine/okx"
 )
 
-// MLFeatureVector 41维ML特征向量 (对齐训练端 ml_train_v6.py:feat41 = feat35 + 1H/4H 多周期6维)
-// [2026-09-03 升级] 原 [35]float64 仅含5m基底特征(0..34)。现扩展至41维:
+// MLFeatureVector 46维ML特征向量 (对齐训练端 ml_train_v6.py:feat41 = feat35 + 1H/4H 多周期6维 + 动量5维)
+// [2026-09-03 升级] 原 [35]float64 仅含5m基底特征(0..34)。扩展至41维(多周期6维 f[35..40])。
+// [2026-09-04 升级] 扩展至46维: 追加动量5维 f[41..45] (治EMA滞后逆势开空, 严格对齐 mp_features MOM_DIMS=5):
 //
-//	f[35] h1_dev_ema20 = (ema20(1H)-close(1H))/close*100
-//	f[36] h1_rsi14     = RSI(14) on 1H
-//	f[37] h1_atr_pct   = ATR%(14) on 1H
-//	f[38] h1_trend     = (ema20(1H)-ema50(1H))/ema50*100
-//	f[39] h4_dev_ema20 = (ema20(4H)-close(4H))/close*100
-//	f[40] h4_rsi14     = RSI(14) on 4H
+//	f[35] h1_dev_ema20  = (ema20(1H)-close(1H))/close*100
+//	f[36] h1_rsi14      = RSI(14) on 1H
+//	f[37] h1_atr_pct    = ATR%(14) on 1H
+//	f[38] h1_trend      = (ema20(1H)-ema50(1H))/ema50*100
+//	f[39] h4_dev_ema20  = (ema20(4H)-close(4H))/close*100
+//	f[40] h4_rsi14      = RSI(14) on 4H
+//	f[41] h1_mom3        = (close(1H)[j]/close(1H)[j-3]-1)*100   近3根1H累计涨跌%(j=对齐索引,无泄漏)
+//	f[42] h1_ema20_slope = (ema20(1H)[j]/ema20(1H)[j-2]-1)*100  趋势一阶导(比h1_trend更快)
+//	f[43] h1_rsi_delta   = rsi14(1H)[j]-rsi14(1H)[j-3]           区分超买钝化vs超买回落
+//	f[44] h4_mom1        = (close(4H)[j]/close(4H)[j-1]-1)*100   最近1根4H涨跌%
+//	f[45] h4_ema20_slope = (ema20(4H)[j]/ema20(4H)[j-1]-1)*100  4H趋势一阶导
 //
 // 多周期对齐严格无未来函数: 对每根5m ts 取 <=ts 的最新1H/4H bar(前向填充), 指标只用该bar及之前数据。
-// 类型即真相, 编译期保证 Go 提取维度 == 模型 feature_count(41)。
-type MLFeatureVector [41]float64
+// 类型即真相, 编译期保证 Go 提取维度 == 模型 feature_count(训练端 FEAT_DIM)。
+// 46维模型未上线前, 调用处按模型 featLen 截断尾部(41维), 动量维 f[41..45] 被忽略, 生产照常运行。
+type MLFeatureVector [46]float64
 
 // ExtractMLFeatures 从K线提取41维ML特征 (对齐训练端 feat41() = feat35 + 1H/4H 多周期6维, 不含funding/OBI)
 // fundingRate/obi 参数保留仅为兼容签名, 内部已不再写入特征向量(训练端无此因子)。
@@ -274,6 +281,18 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64, c
 			if e50_1[j] > 0 {
 				f[38] = (e20_1[j] - e50_1[j]) / e50_1[j] * 100 // h1_trend
 			}
+			// [2026-09-04 动量维] 严格对齐训练端 mp_features (MOM_DIMS>=1..3)
+			// 仅用对齐索引 j 及其历史值, 无未来泄漏; j 不足时静默置0 (同 Python np.zeros 初值)。
+			// 分母保护 + 非有限值置0, 对齐 Python nan_to_num。
+			if j >= 3 && c1[j-3] > 0 {
+				f[41] = (c1[j]/c1[j-3] - 1) * 100 // h1_mom3 近3根1H累计涨跌%
+			}
+			if j >= 2 && e20_1[j-2] != 0 {
+				f[42] = (e20_1[j]/e20_1[j-2] - 1) * 100 // h1_ema20_slope 趋势一阶导
+			}
+			if j >= 3 {
+				f[43] = r14_1[j] - r14_1[j-3] // h1_rsi_delta
+			}
 		}
 	}
 	if len(c4H) > 1 {
@@ -286,9 +305,17 @@ func ExtractMLFeatures(candles []okx.Candle, fundingRate float64, obi float64, c
 			if c4[j] > 0 {
 				f[39] = (e20_4[j] - c4[j]) / c4[j] * 100 // h4_dev_ema20
 			}
-			f[40] = r14_4[j] // h4_rsi14
+		f[40] = r14_4[j] // h4_rsi14
+		// [2026-09-04 动量维] 对齐训练端 mp_features (MOM_DIMS>=4..5)
+		// 仅用对齐索引 j 及其历史值, 无未来泄漏; j 不足时静默置0。分母保护 + 非有限值置0。
+		if j >= 1 && c4[j-1] > 0 {
+			f[44] = (c4[j]/c4[j-1] - 1) * 100 // h4_mom1 最近1根4H涨跌%
+		}
+		if j >= 1 && e20_4[j-1] != 0 {
+			f[45] = (e20_4[j]/e20_4[j-1] - 1) * 100 // h4_ema20_slope
 		}
 	}
+}
 
 	return &f
 }

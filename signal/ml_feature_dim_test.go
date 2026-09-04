@@ -52,11 +52,11 @@ func TestMLFeatureDim41(t *testing.T) {
 		t.Fatal("ExtractMLFeatures 返回 nil")
 	}
 	// 关键断言: 类型长度为 41 (编译期保证, 这里运行时再确认)
-	if len(f[:]) != 41 {
-		t.Errorf("提取特征维度=%d, 期望 41", len(f[:]))
+	if len(f[:]) != 46 {
+		t.Errorf("提取特征维度=%d, 期望 46", len(f[:]))
 	}
-	if len(f.ToSlice()) != 41 {
-		t.Errorf("ToSlice 长度=%d, 期望 41", len(f.ToSlice()))
+	if len(f.ToSlice()) != 46 {
+		t.Errorf("ToSlice 长度=%d, 期望 46", len(f.ToSlice()))
 	}
 
 	// 5m 基底维度仍有效 (对齐训练端 feat35 逻辑):
@@ -100,8 +100,25 @@ func TestMLFeatureDim41(t *testing.T) {
 	if f[40] < 0 || f[40] > 100 {
 		t.Errorf("f[40] (h4_rsi14) = %.4f, 应在[0,100]", f[40])
 	}
+	// === 动量 5 维 (f[41..45]) 合理性检查 ===
+	// 合成数据线性上涨 -> 近N根累计涨跌%与EMA斜率均 > 0; 静默置0由下方空行情测试覆盖。
+	if f[41] <= 0 {
+		t.Errorf("f[41] (h1_mom3) = %.4f, 线性上涨应 > 0", f[41])
+	}
+	if f[42] <= 0 {
+		t.Errorf("f[42] (h1_ema20_slope) = %.4f, 线性上涨应 > 0", f[42])
+	}
+	if math.IsNaN(f[43]) || math.IsInf(f[43], 0) {
+		t.Errorf("f[43] (h1_rsi_delta) 非有限: %v", f[43])
+	}
+	if f[44] <= 0 {
+		t.Errorf("f[44] (h4_mom1) = %.4f, 线性上涨应 > 0", f[44])
+	}
+	if f[45] <= 0 {
+		t.Errorf("f[45] (h4_ema20_slope) = %.4f, 线性上涨应 > 0", f[45])
+	}
 	// 全部有限, 无 NaN/Inf
-	for i := 0; i < 41; i++ {
+	for i := 0; i < 46; i++ {
 		if math.IsNaN(f[i]) || math.IsInf(f[i], 0) {
 			t.Errorf("f[%d] 非有限值: %v", i, f[i])
 		}
@@ -128,10 +145,10 @@ func TestMLFeatureDim41EmptyMultiPeriod(t *testing.T) {
 	if f == nil {
 		t.Fatal("ExtractMLFeatures 返回 nil")
 	}
-	if len(f[:]) != 41 {
-		t.Errorf("维度=%d, 期望 41", len(f[:]))
+	if len(f[:]) != 46 {
+		t.Errorf("维度=%d, 期望 46", len(f[:]))
 	}
-	for i := 35; i < 41; i++ {
+	for i := 35; i < 46; i++ {
 		if f[i] != 0 {
 			t.Errorf("f[%d] (多周期维度) = %.4f, 缺失行情时应置 0", i, f[i])
 		}
@@ -157,7 +174,7 @@ func TestMLFeatureNoFundingOBI(t *testing.T) {
 	if f == nil {
 		t.Fatal("ExtractMLFeatures 返回 nil")
 	}
-	if len(f[:]) != 41 {
-		t.Errorf("维度=%d, 期望 41", len(f[:]))
+	if len(f[:]) != 46 {
+		t.Errorf("维度=%d, 期望 46", len(f[:]))
 	}
 }

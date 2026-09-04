@@ -42,8 +42,8 @@ func main() {
 		os.WriteFile("scripts/.featparity_go.json", []byte("null"), 0644)
 		return
 	}
-	out := make([]float64, 41)
-	for i := 0; i < 41; i++ {
+	out := make([]float64, len(f))
+	for i := 0; i < len(f); i++ {
 		out[i] = f[i]
 	}
 	b, _ := json.Marshal(out)

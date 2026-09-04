@@ -26,18 +26,37 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 CACHE_5M = os.path.join(BASE, '.cache_5m_60d.json')
 CACHE_1H = os.path.join(BASE, '.cache_1H_60d.json')  # [2026-09-03 T26] 多周期1H上下文
 CACHE_4H = os.path.join(BASE, '.cache_4H_60d.json')  # [2026-09-03 T26] 多周期4H上下文
+
+# [2026-09-04] 动量类多周期维(治EMA滞后): 0=关闭(回到41维基线), 5=开启(46维)
+# 背景: TRIA 在 4H 暴涨18%/1H连涨7.6% 的强势突破中被判空(conf 82%) —— 因为 f[38] h1_trend
+# 用 ema20 vs ema50 属滞后指标, 急速拉升时 ema20 未追上, trend 仍显示 -0.69%(空头),
+# 模型把"强动量延续"误读成"超买回归"。加入动量化(一阶导/近N根涨跌/RSI变化率)区分二者。
+#   f[41] h1_mom3        1H 近3根累计涨跌%
+#   f[42] h1_ema20_slope 1H ema20 近3根变化率%(趋势一阶导, 比 trend 快)
+#   f[43] h1_rsi_delta   1H RSI14 现在-3根前(区分超买钝化 vs 超买回落)
+#   f[44] h4_mom1        4H 最近1根涨跌%
+#   f[45] h4_ema20_slope 4H ema20 近2根变化率%
+MOM_DIMS = int(os.environ.get('MOM_DIMS', '5'))
+FEAT_DIM = 35 + 6 + MOM_DIMS  # 41 或 46
 OUT_DIR = os.path.join(BASE, 'ml_v6_results')
 OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
 OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
 MODEL_WF = os.path.join(OUT_DIR, 'model_v6_wf.txt')
 OUTPUT_SYMS = os.path.join(OUT_DIR, 'symbols_v6_full.json')
 OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, 'symbols_v6.json')  # 前端实际读取(pf14=字符串列表)
-# [2026-08-31] 扫描模式: 写入带 tag 的文件, 不覆盖生产 symbols_v6.json
-SCAN_TAG = os.environ.get('SCAN_TAG', '')
-if SCAN_TAG:
-    OUTPUT_SYMS = os.path.join(OUT_DIR, f'symbols_v6_full_{SCAN_TAG}.json')
-    OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, f'symbols_v6_{SCAN_TAG}.json')
 OUTPUT_THRESH = os.path.join(OUT_DIR, 'thresholds_go.json')
+CALIB_NPZ = os.path.join(OUT_DIR, 'val_probs_calib.npz')
+# [2026-09-04] RUN_TAG: 动量/对照实验用, 把所有产物重定向到独立文件名, 绝不覆盖生产模型_v6.*
+# 注意: self-bootstrap 仍固定读生产 model_v6.txt(见 [2.5/7]), 两个 run 标签置信度同源, A/B 公平.
+RUN_TAG = os.environ.get('RUN_TAG', '')
+if RUN_TAG:
+    OUTPUT_MODEL = os.path.join(OUT_DIR, f'model_v6{RUN_TAG}.json')
+    OUTPUT_TXT = os.path.join(OUT_DIR, f'model_v6{RUN_TAG}.txt')
+    MODEL_WF = os.path.join(OUT_DIR, f'model_v6_wf{RUN_TAG}.txt')
+    OUTPUT_SYMS = os.path.join(OUT_DIR, f'symbols_v6_full{RUN_TAG}.json')
+    OUTPUT_SYMS_JSON = os.path.join(OUT_DIR, f'symbols_v6{RUN_TAG}.json')
+    OUTPUT_THRESH = os.path.join(OUT_DIR, f'thresholds_go{RUN_TAG}.json')
+    CALIB_NPZ = os.path.join(OUT_DIR, f'val_probs_calib{RUN_TAG}.npz')
 
 TRAIN_DAYS = 40  # [2026-08-31修复] 改3段不重叠: TRAIN=[0,40d) VAL=[40d,50d) OOS=[50d,60d) (原50d/10d与OOS重叠)
 VAL_DAYS = 10
@@ -152,9 +171,32 @@ def ema_series(closes, period):
     return out
 
 
+def bars_to_cols(bars):
+    """list-of-bars([{ts,o,h,l,c,...}]) -> 并行数组dict{ts,c,h,l}.
+    [2026-09-04] fetch_1h_4h.py 现写 list-of-bars, 而 mp_features 要 ts/c/h/l 并行数组.
+    加载时统一转换, 数值与旧 dict 格式完全一致, 不引入特征偏差."""
+    if not bars:
+        return {}
+    return {
+        'ts': [int(b['ts']) for b in bars],
+        'c': [float(b['c']) for b in bars],
+        'h': [float(b['h']) for b in bars],
+        'l': [float(b['l']) for b in bars],
+    }
+
+
 def mp_features(ts5m, c1h, c4h, leak=False):
+    """多周期特征:
+      f[35..40] = 原6维 (1H dev_ema20, rsi14, atr_pct, trend; 4H dev_ema20, rsi14)
+      + 动量维 f[41..45] (MOM_DIMS 控制, 治 EMA 滞后):
+        f[41] h1_mom3        1H 近3根累计涨跌%
+        f[42] h1_ema20_slope 1H ema20 近3根变化率%(趋势一阶导, 比 trend 快)
+        f[43] h1_rsi_delta   1H rsi14 现在-3根前(区分超买钝化 vs 超买回落)
+        f[44] h4_mom1        4H 最近1根涨跌%
+        f[45] h4_ema20_slope 4H ema20 近2根变化率%
+    全部仅用 <= 对齐K线(jm) 的历史值, 无未来泄漏. MOM_DIMS=0 时退回纯41维基线."""
     n = len(ts5m)
-    out = np.zeros((n, 6), dtype=np.float64)
+    out = np.zeros((n, 6 + MOM_DIMS), dtype=np.float64)
     ts5m = np.asarray(ts5m, int)
     if c1h and len(c1h.get('ts', [])) > 1:
         t1 = np.array(c1h['ts'], int); c1 = np.array(c1h['c'], float)
@@ -167,11 +209,24 @@ def mp_features(ts5m, c1h, c4h, leak=False):
         else:
             idx = np.searchsorted(t1, ts5m, side='right') - 1  # 最后一个 <= ts5m (无泄漏)
         m = idx >= 0
-        jm = idx[m]
-        out[m, 0] = np.where(c1[jm] != 0, (e20[jm] - c1[jm]) / c1[jm] * 100, 0.0)
-        out[m, 1] = r14[jm]
-        out[m, 2] = a14[jm]
-        out[m, 3] = np.where(e50[jm] != 0, (e20[jm] - e50[jm]) / e50[jm] * 100, 0.0)
+        if m.any():
+            jm = idx[m]; rows = np.flatnonzero(m)
+            out[rows, 0] = np.where(c1[jm] != 0, (e20[jm] - c1[jm]) / c1[jm] * 100, 0.0)
+            out[rows, 1] = r14[jm]
+            out[rows, 2] = a14[jm]
+            out[rows, 3] = np.where(e50[jm] != 0, (e20[jm] - e50[jm]) / e50[jm] * 100, 0.0)
+            if MOM_DIMS >= 1:   # h1_mom3
+                ok = jm >= 3
+                v = (c1[jm[ok]] / c1[jm[ok] - 3] - 1) * 100
+                out[rows[ok], 6] = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+            if MOM_DIMS >= 2:   # h1_ema20_slope (趋势一阶导)
+                ok = jm >= 2
+                denom = e20[jm[ok] - 2]
+                v = np.where(denom != 0, (e20[jm[ok]] / denom - 1) * 100, 0.0)
+                out[rows[ok], 7] = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+            if MOM_DIMS >= 3:   # h1_rsi_delta
+                ok = jm >= 3
+                out[rows[ok], 8] = r14[jm[ok]] - r14[jm[ok] - 3]
     if c4h and len(c4h.get('ts', [])) > 1:
         t4 = np.array(c4h['ts'], int); c4 = np.array(c4h['c'], float)
         e20b = ema_series(c4, 20); r14b = rsi(c4, 14)
@@ -181,9 +236,19 @@ def mp_features(ts5m, c1h, c4h, leak=False):
         else:
             idx = np.searchsorted(t4, ts5m, side='right') - 1
         m = idx >= 0
-        jm = idx[m]
-        out[m, 4] = np.where(c4[jm] != 0, (e20b[jm] - c4[jm]) / c4[jm] * 100, 0.0)
-        out[m, 5] = r14b[jm]
+        if m.any():
+            jm = idx[m]; rows = np.flatnonzero(m)
+            out[rows, 4] = np.where(c4[jm] != 0, (e20b[jm] - c4[jm]) / c4[jm] * 100, 0.0)
+            out[rows, 5] = r14b[jm]
+            if MOM_DIMS >= 4:   # h4_mom1
+                ok = jm >= 1
+                v = (c4[jm[ok]] / c4[jm[ok] - 1] - 1) * 100
+                out[rows[ok], 9] = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+            if MOM_DIMS >= 5:   # h4_ema20_slope
+                ok = jm >= 1
+                denom = e20b[jm[ok] - 1]
+                v = np.where(denom != 0, (e20b[jm[ok]] / denom - 1) * 100, 0.0)
+                out[rows[ok], 10] = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
     return out
 
 
@@ -248,18 +313,24 @@ def make_labels(bars, atr_arr=None, conf_arr=None):
     return labels
 
 
-def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym):
+def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym, c4h=None, ts=None):
     """OOS回测, 严格对齐生产 multi_strategy.go:139-175 + ml_engine.go:405
     - 阈值: hold>0.90; long/short 各自独立 >0.50; atrPct>1.5 阈值各+0.05
     - TP = atrPct*8.0 (clamp[2,12]); SL = atrPct*slMult (clamp[1.5,12])
     - slMult: conf>0.7→12, >0.55→10, >0.4→8, else→6
     - MAX_HOLD = 18根5m(90min)
+    [2026-09-04] c4h/ts 可选: 传入时每个 trade 额外返回入场时4H动量%(f[44]同义),
+      用于诊断"强势上涨中误开空"假设. 不传则保持原3元组(sym,dir,pnl), 不影响训练run.
     """
     trades = []
     idx = np.arange(s, min(e, len(cl)-1))
     if len(idx) == 0: return trades
     feats_seg = feat[s:min(e, len(cl)-1)]
     probs = pred_fn(feats_seg)
+    t4 = np.asarray(c4h['ts'], int) if c4h else None
+    c4c = np.asarray(c4h['c'], float) if c4h else None
+    ts_arr = np.asarray(ts, int) if ts is not None else None
+    tag = (c4h is not None and ts is not None)
     for k, i in enumerate(idx):
         lp, sp, hp = probs[k, 0], probs[k, 1], probs[k, 2]
         thr_l = float(os.environ.get('THR', '0.50')); thr_s = thr_l
@@ -306,7 +377,13 @@ def backtest_oos(cl, h, l, feat, ap, pred_fn, s, e, sym):
         else:
             exit_price = tpp
         pnl = (exit_price/cl[i]-1)*100-FEE_PCT if direction=='buy' else (1-exit_price/cl[i])*100-FEE_PCT
-        trades.append((sym, direction, pnl))
+        if tag:
+            ets = int(ts_arr[i])
+            j = int(np.searchsorted(t4, ets, side='right') - 1)
+            h4mom = (c4c[j]/c4c[j-2]-1)*100 if j >= 2 else 0.0
+            trades.append((sym, direction, pnl, h4mom))
+        else:
+            trades.append((sym, direction, pnl))
     return trades
 
 
@@ -324,6 +401,9 @@ def main():
     print(f"  5m: {len(candles5m)}币")
     candles1H = json.load(open(CACHE_1H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_1H) else {}
     candles4H = json.load(open(CACHE_4H, encoding='utf-8'))['candles'] if os.path.exists(CACHE_4H) else {}
+    # [2026-09-04] list-of-bars -> 并行数组dict (对齐 mp_features 输入约定)
+    candles1H = {s: bars_to_cols(v) for s, v in candles1H.items()}
+    candles4H = {s: bars_to_cols(v) for s, v in candles4H.items()}
     print(f"  1H: {len(candles1H)}币  4H: {len(candles4H)}币")
 
     # [2026-09-03 硬校验] 41维的多周期维(f[35..40])依赖1H/4H缓存。
@@ -334,7 +414,8 @@ def main():
             print(f"[致命] 41维重训要求 {_name} 缓存存在且非空: {_path}")
             print(f"       先运行: python scripts/fetch_1h_4h.py  (拒绝训出多周期维全0的假41维模型)")
             sys.exit(2)
-        _mx = max(max(int(x['ts']) for x in v) for v in _candles.values())
+        # [2026-09-04] candles 已转 cols dict(ts/c/h/l 并行数组), 取 v['ts']
+        _mx = max(int(t) for v in _candles.values() for t in v['ts'])
         _age_h = (_time.time() * 1000 - _mx) / 3600000
         print(f"  {_name} 缓存新鲜度: 最新bar距今 {_age_h:.1f}h")
         if _age_h > 72:
@@ -524,7 +605,7 @@ def main():
     # [6.5] 重新生成 val_probs_calib.npz (用新模型在验证集上的预测, 供 export 真Platt校准)
     print("\n[6.5/7] 生成 val_probs_calib.npz (新模型校准数据)...")
     val_probs = model.predict_proba(X_val)
-    np.savez(os.path.join(OUT_DIR, 'val_probs_calib.npz'),
+    np.savez(CALIB_NPZ,
              probs=val_probs.astype(np.float32),
              labels=y_val.astype(np.int32))
     print(f"  保存: val_probs_calib.npz ({len(y_val)}样本)")
@@ -649,7 +730,7 @@ def main():
 
     # 自检
     print("\n自检:")
-    assert feature_count == 41, f"特征维度异常: {feature_count} (必须为41)"
+    assert feature_count == FEAT_DIM, f"特征维度异常: {feature_count} (必须为{FEAT_DIM})"
     assert OOS_START >= val_end, f"OOS与VAL重叠: OOS_START={OOS_START} val_end={val_end}"
     assert not np.any(np.isnan(X_train[:, 28:])), "vol特征(idx28-34)含NaN"
     val_acc = (model.predict(X_val) == y_val).mean()

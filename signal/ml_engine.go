@@ -321,8 +321,15 @@ func (e *MLEngine) Predict(features []float64) [3]float64 {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
+	// [2026-09-04] 提取维度可能 > 模型维度(46维提取, 41维模型未上线动量维): 截断尾部(动量维 f[41..45])。
+	// 截断后 Go 提取维度 == 模型 feature_count, 生产照常运行; mom46 上线后 featLen=46 自动用满。
+	// 提取维度 < 模型维度: 致命(特征缺失), 返回中性。
 	if len(features) != e.featLen {
-		return [3]float64{0.33, 0.33, 0.34}
+		if len(features) > e.featLen {
+			features = features[:e.featLen]
+		} else {
+			return [3]float64{0.33, 0.33, 0.34}
+		}
 	}
 
 	if e.isRegression {
