@@ -44,3 +44,16 @@ scripts/.featparity_go.json
 scripts/.inferparity_input.json
 scripts/.inferparity_go.json
 __pycache__/
+
+# [2026-09-04] 密钥与今日新增缓存/产物(严禁入库)
+.coinalyze_key
+scripts/.coinalyze_key
+scripts/.cache_funding_*.json
+scripts/.cache_oi_ca.json
+scripts/.cache_lsr_ca.json
+scripts/.cache_liq_ca.json
+scripts/.cache_1H_60d.json
+scripts/.cache_4H_60d.json
+*.exe
+config.json.bak_*
+*.bak_2026*

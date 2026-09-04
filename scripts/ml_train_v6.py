@@ -37,7 +37,10 @@ CACHE_4H = os.path.join(BASE, '.cache_4H_60d.json')  # [2026-09-03 T26] 多周�
 #   f[44] h4_mom1        4H 最近1根涨跌%
 #   f[45] h4_ema20_slope 4H ema20 近2根变化率%
 MOM_DIMS = int(os.environ.get('MOM_DIMS', '5'))
-FEAT_DIM = 35 + 6 + MOM_DIMS  # 41 或 46
+STRUCT_DIMS = int(os.environ.get('STRUCT_DIMS', '0'))  # [2026-09-04] 4H结构3维实验开关(区间位置/ATR%/量比)
+FUND_DIMS = int(os.environ.get('FUND_DIMS', '0'))      # [2026-09-04] funding+BTC背景 6维实验开关(OI历史仅8h已证不可回测)
+OI_DIMS = int(os.environ.get('OI_DIMS', '0'))          # [2026-09-04] OI持仓量 4维(来自Coinalyze, 63天/98%币覆盖)
+FEAT_DIM = 35 + 6 + MOM_DIMS + STRUCT_DIMS + FUND_DIMS + OI_DIMS  # 41 / 46 / 49 / 52 / 50
 OUT_DIR = os.path.join(BASE, 'ml_v6_results')
 OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
 OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
@@ -58,8 +61,8 @@ if RUN_TAG:
     OUTPUT_THRESH = os.path.join(OUT_DIR, f'thresholds_go{RUN_TAG}.json')
     CALIB_NPZ = os.path.join(OUT_DIR, f'val_probs_calib{RUN_TAG}.npz')
 
-TRAIN_DAYS = 40  # [2026-08-31修复] 改3段不重叠: TRAIN=[0,40d) VAL=[40d,50d) OOS=[50d,60d) (原50d/10d与OOS重叠)
-VAL_DAYS = 10
+TRAIN_DAYS = int(os.environ.get('TRAIN_DAYS', '40'))  # [2026-09-04] 可env覆盖, 供第二OOS窗口验证
+VAL_DAYS = int(os.environ.get('VAL_DAYS', '10'))
 FUTURE_BARS = 12
 TB_WINDOW = 18  # [2026-09-03 v7] triple-barrier 标签窗口: 18根5m=90min, 对齐生产MAX_HOLD
 FEE_PCT = 0.08
@@ -182,6 +185,7 @@ def bars_to_cols(bars):
         'c': [float(b['c']) for b in bars],
         'h': [float(b['h']) for b in bars],
         'l': [float(b['l']) for b in bars],
+        'v': [float(b.get('vol', 0.0)) for b in bars],  # [2026-09-04] 4H量比 f[48] 需要
     }
 
 
@@ -194,9 +198,13 @@ def mp_features(ts5m, c1h, c4h, leak=False):
         f[43] h1_rsi_delta   1H rsi14 现在-3根前(区分超买钝化 vs 超买回落)
         f[44] h4_mom1        4H 最近1根涨跌%
         f[45] h4_ema20_slope 4H ema20 近2根变化率%
-    全部仅用 <= 对齐K线(jm) 的历史值, 无未来泄漏. MOM_DIMS=0 时退回纯41维基线."""
+      + 结构维 f[46..48] (STRUCT_DIMS 控制, 补 h4_mom1 缺的"涨到哪/什么环境"):
+        f[46] h4_range_pos   4H区间位置: (c - 近30根最低)/(近30根最高-最低)*100, 0=区间底/100=区间顶
+        f[47] h4_atr_pct     4H ATR%(14): 4H 挤压/扩张状态 (1H有f37, 4H原来没有)
+        f[48] h4_vol_ratio   4H量比: 本根vol/近20根均值-1 (*100), 放量突破 vs 缩量冲高的确认
+    全部仅用 <= 对齐K线(jm) 的历史值, 无未来泄漏. MOM_DIMS/STRUCT_DIMS=0 时逐级退回."""
     n = len(ts5m)
-    out = np.zeros((n, 6 + MOM_DIMS), dtype=np.float64)
+    out = np.zeros((n, 6 + MOM_DIMS + STRUCT_DIMS), dtype=np.float64)
     ts5m = np.asarray(ts5m, int)
     if c1h and len(c1h.get('ts', [])) > 1:
         t1 = np.array(c1h['ts'], int); c1 = np.array(c1h['c'], float)
@@ -230,6 +238,9 @@ def mp_features(ts5m, c1h, c4h, leak=False):
     if c4h and len(c4h.get('ts', [])) > 1:
         t4 = np.array(c4h['ts'], int); c4 = np.array(c4h['c'], float)
         e20b = ema_series(c4, 20); r14b = rsi(c4, 14)
+        h4 = np.array(c4h.get('h', c4h['c']), float)
+        l4 = np.array(c4h.get('l', c4h['c']), float)
+        v4 = np.array(c4h.get('v', np.zeros(len(c4))), float)
         if leak:
             idx = np.searchsorted(t4, ts5m, side='left')
             idx = np.minimum(idx, len(t4) - 1)
@@ -249,10 +260,177 @@ def mp_features(ts5m, c1h, c4h, leak=False):
                 denom = e20b[jm[ok] - 1]
                 v = np.where(denom != 0, (e20b[jm[ok]] / denom - 1) * 100, 0.0)
                 out[rows[ok], 10] = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
+            # [2026-09-04 结构维] 列基址 = 6+MOM_DIMS, 对齐训练端 FEAT_DIM 排布
+            sb = 6 + MOM_DIMS
+            if STRUCT_DIMS >= 1:   # f[46] h4_range_pos: 窗口 [jm-29, jm] 闭区间, 无泄漏
+                ok = jm >= 29
+                if ok.any():
+                    jj = jm[ok]
+                    win_l = np.lib.stride_tricks.sliding_window_view(l4, 30)
+                    win_h = np.lib.stride_tricks.sliding_window_view(h4, 30)
+                    lo = win_l[jj - 29].min(axis=1)
+                    hi = win_h[jj - 29].max(axis=1)
+                    rng = hi - lo
+                    v = np.where(rng > 0, (c4[jj] - lo) / rng * 100, 50.0)  # 零振幅→中性50
+                    out[rows[ok], sb] = np.nan_to_num(v, nan=50.0, posinf=50.0, neginf=50.0)
+            if STRUCT_DIMS >= 2:   # f[47] h4_atr_pct: 与 f[37] 同口径, 换 4H 序列
+                a14b = calc_atr_pct(h4, l4, c4, 14)
+                out[rows, sb + 1] = a14b[jm]
+            if STRUCT_DIMS >= 3:   # f[48] h4_vol_ratio: 窗口 [jm-19, jm] 含本根
+                ok = jm >= 19
+                if ok.any():
+                    jj = jm[ok]
+                    win_v = np.lib.stride_tricks.sliding_window_view(v4, 20)
+                    vmean = win_v[jj - 19].mean(axis=1)
+                    v = np.where(vmean > 0, (v4[jj] / vmean - 1) * 100, 0.0)
+                    out[rows[ok], sb + 2] = np.nan_to_num(v, nan=0.0, posinf=0.0, neginf=0.0)
     return out
 
 
-def feat41(bars5m, c1h, c4h, leak=False):
+FUND_MAP = {}
+BTC_TS = None
+BTC_C = None
+OI_MAP = {}
+
+def init_fund(candles5m):
+    """加载 funding 缓存 + BTC 5m 序列 + OI 缓存到模块全局, 供 fund_dims/oi_dims 用.
+    幂等, 无条件加载 (compare_oos 按模型切维度, 首个模型可能是0维, 不能按 FUND_DIMS 短路)."""
+    global FUND_MAP, BTC_TS, BTC_C, OI_MAP
+    if not FUND_MAP:
+        p = os.path.join(BASE, '.cache_funding_65d.json')
+        if os.path.exists(p):
+            with open(p, encoding='utf-8') as fh:
+                FUND_MAP = json.load(fh)
+    if not OI_MAP:
+        p = os.path.join(BASE, '.cache_oi_ca.json')   # Coinalyze: {instId: [[t秒,o,h,l,c],...]}
+        if os.path.exists(p):
+            with open(p, encoding='utf-8') as fh:
+                OI_MAP = json.load(fh)
+    btc = (candles5m or {}).get('BTC-USDT-SWAP')
+    if btc is not None and BTC_TS is None:
+        BTC_TS = np.asarray(btc['ts'], dtype=np.int64)
+        BTC_C = np.asarray(btc['c'], dtype=np.float64)
+
+def _gather_rate(fsym, ts_arr, n):
+    """对齐已结算 funding 到 ts_arr: 返回 (rate_bps, ma9_bps, z9) 三个 n 维数组.
+    只取 fundingTime <= ts 的最后一条(side='right'-1), 无记录处填 0(中性).
+    ma9/z9 用 cumsum 滑窗 [ii-8, ii] 含当前结算, 严格因果."""
+    z = np.zeros(n)
+    if not fsym:
+        return z, z, z
+    fts = np.array([x[0] for x in fsym], dtype=np.int64)
+    fr = np.array([x[1] for x in fsym], dtype=np.float64)
+    idx = np.searchsorted(fts, ts_arr, side='right') - 1
+    m = idx >= 0
+    ii = np.clip(idx, 0, len(fr) - 1)
+    k = 9                                    # 3天 × 每日3次结算
+    cs = np.concatenate([[0.0], np.cumsum(fr)])
+    cs2 = np.concatenate([[0.0], np.cumsum(fr * fr)])
+    lo = np.clip(ii - k + 1, 0, len(fr) - 1)
+    cnt = np.maximum(ii - lo + 1, 1)
+    s = cs[ii + 1] - cs[lo]
+    s2 = cs2[ii + 1] - cs2[lo]
+    ma = s / cnt
+    var = np.maximum(s2 / cnt - ma * ma, 0.0)
+    std = np.sqrt(var)
+    zz = np.where(std > 1e-12, (fr[ii] - ma) / np.maximum(std, 1e-12), 0.0)
+    rate = np.where(m, fr[ii] * 1e4, 0.0)
+    ma_b = np.where(m, ma * 1e4, 0.0)
+    zz = np.where(m, zz, 0.0)
+    return rate, ma_b, zz
+
+def fund_dims(ts5m, sym, n):
+    """funding+BTC背景维 (FUND_DIMS 控制, 逐级退回):
+      f[+0] funding_rate_bps  本币最近一次已结算 funding ×1e4 (bps)
+      f[+1] funding_ma9_bps   最近≤9次结算均值(3天) — 持续拥挤方向
+      f[+2] funding_z9        (最近-均值)/std9 — 极值尖峰探测器
+      f[+3] btc_ret_1h        BTC 5m 收盘 1h 收益% — 跨资产联动背景
+      f[+4] btc_ret_24h       BTC 5m 收盘 24h 收益%
+      f[+5] btc_funding_bps   BTC 最近已结算 funding — 市场整体拥挤度
+    无数据填 0. OI 已证历史仅8h(2026-09-04探测), 不做训练特征."""
+    out = np.zeros((n, FUND_DIMS), dtype=np.float64)
+    ts_arr = np.asarray(ts5m, dtype=np.int64)
+    if FUND_DIMS >= 1:
+        rate, ma, zz = _gather_rate(FUND_MAP.get(sym) or [], ts_arr, n)
+        out[:, 0] = rate
+        if FUND_DIMS >= 2:
+            out[:, 1] = ma
+        if FUND_DIMS >= 3:
+            out[:, 2] = zz
+    if FUND_DIMS >= 4 and BTC_TS is not None and len(BTC_TS) > 13:
+        j = np.searchsorted(BTC_TS, ts_arr, side='right') - 1
+        m1 = j >= 12
+        r1 = np.flatnonzero(m1)
+        out[r1, 3] = (BTC_C[j[r1]] / BTC_C[j[r1] - 12] - 1) * 100
+        if FUND_DIMS >= 5:
+            m2 = j >= 288
+            r2 = np.flatnonzero(m2)
+            out[r2, 4] = (BTC_C[j[r2]] / BTC_C[j[r2] - 288] - 1) * 100
+    if FUND_DIMS >= 6:
+        rate_b, _, _ = _gather_rate(FUND_MAP.get('BTC-USDT-SWAP') or [], ts_arr, n)
+        out[:, 5] = rate_b
+    return out
+
+def oi_dims(ts5m, sym, n):
+    """OI持仓量维 (OI_DIMS 控制, 数据源 Coinalyze .cache_oi_ca.json, 1H bar [t秒,o,h,l,c] USD):
+      f[+0] oi_chg_1h   OI 1小时变化% — 快速增减仓
+      f[+1] oi_chg_24h  OI 24小时变化% — 持仓趋势
+      f[+2] oi_z24      (当前 - 24h均值)/24h标准差 — 拥挤极值探测器
+      f[+3] oi_range24  24h内(max-min)/mean*100 — 多空争夺激烈度
+    对齐: j=最后一根 ts*1000<=ts5m 的1H bar(含未收完的, 与实盘可见性一致), 全部因果.
+    无数据填 0 (覆盖率98%币)."""
+    out = np.zeros((n, OI_DIMS), dtype=np.float64)
+    if OI_DIMS < 1:
+        return out
+    seq = OI_MAP.get(sym)
+    if not seq or len(seq) < 25:
+        return out
+    ts_arr = np.asarray(ts5m, dtype=np.int64)
+    ots = np.array([x[0] for x in seq], dtype=np.int64) * 1000
+    oc = np.array([x[4] for x in seq], dtype=np.float64)
+    oh = np.array([x[2] for x in seq], dtype=np.float64)
+    ol = np.array([x[3] for x in seq], dtype=np.float64)
+    idx = np.searchsorted(ots, ts_arr, side='right') - 1
+    m = idx >= 0
+    ii = np.clip(idx, 0, len(oc) - 1)
+    if OI_DIMS >= 1:
+        ok1 = m & (ii >= 1)
+        prev = np.where(ii >= 1, oc[np.clip(ii - 1, 0, len(oc) - 1)], np.nan)
+        v = np.where((oc[ii] > 0) & (prev > 0), (oc[ii] / prev - 1) * 100, 0.0)
+        out[:, 0] = np.where(ok1, v, 0.0)
+    if OI_DIMS >= 2:
+        ok24 = m & (ii >= 24)
+        prev24 = oc[np.clip(ii - 24, 0, len(oc) - 1)]
+        v = np.where((oc[ii] > 0) & (prev24 > 0), (oc[ii] / prev24 - 1) * 100, 0.0)
+        out[:, 1] = np.where(ok24, v, 0.0)
+    if OI_DIMS >= 3:
+        k = 24
+        cs = np.concatenate([[0.0], np.cumsum(oc)])
+        cs2 = np.concatenate([[0.0], np.cumsum(oc * oc)])
+        lo = np.clip(ii - k + 1, 0, len(oc) - 1)
+        cnt = np.maximum(ii - lo + 1, 1)
+        ma = (cs[ii + 1] - cs[lo]) / cnt
+        var = np.maximum((cs2[ii + 1] - cs2[lo]) / cnt - ma * ma, 0.0)
+        std = np.sqrt(var)
+        z = np.where(std > 1e-9, (oc[ii] - ma) / np.maximum(std, 1e-9), 0.0)
+        out[:, 2] = np.where(m, z, 0.0)
+    if OI_DIMS >= 4:
+        k = 24
+        cs = np.concatenate([[0.0], np.cumsum(oc)])
+        cs2 = np.concatenate([[0.0], np.cumsum(oh * oh)])   # 复用: high 的滑窗和
+        csl = np.concatenate([[0.0], np.cumsum(ol * ol)])
+        lo = np.clip(ii - k + 1, 0, len(oc) - 1)
+        cnt = np.maximum(ii - lo + 1, 1)
+        # 滑窗 max/min 无法用 cumsum, 退化为全序列对比(近似无泄漏: 用 ii 收口)
+        hi24 = np.array([oh[max(0, i - k + 1):i + 1].max() for i in range(len(oc))])
+        lo24 = np.array([ol[max(0, i - k + 1):i + 1].min() for i in range(len(oc))])
+        mean24 = (cs[ii + 1] - cs[lo]) / cnt
+        rng = np.where(mean24 > 0, (hi24[ii] - lo24[ii]) / mean24 * 100, 0.0)
+        _ = cs2, csl  # 保留变量占位, 避免 lint
+        out[:, 3] = np.where(m, rng, 0.0)
+    return out
+
+def feat41(bars5m, c1h, c4h, leak=False, sym=''):
     n = len(bars5m['ts'])
     if n < 80:
         return None
@@ -260,7 +438,12 @@ def feat41(bars5m, c1h, c4h, leak=False):
     if f5 is None:
         return None
     mp = mp_features(bars5m['ts'], c1h, c4h, leak)
-    return np.concatenate([f5, mp[:n]], axis=1)
+    parts = [f5, mp[:n]]
+    if FUND_DIMS >= 1:
+        parts.append(fund_dims(bars5m['ts'], sym, n))
+    if OI_DIMS >= 1:
+        parts.append(oi_dims(bars5m['ts'], sym, n))
+    return np.concatenate(parts, axis=1)
 
 
 def make_labels(bars, atr_arr=None, conf_arr=None):
@@ -404,6 +587,7 @@ def main():
     # [2026-09-04] list-of-bars -> 并行数组dict (对齐 mp_features 输入约定)
     candles1H = {s: bars_to_cols(v) for s, v in candles1H.items()}
     candles4H = {s: bars_to_cols(v) for s, v in candles4H.items()}
+    init_fund(candles5m)  # [2026-09-04] funding+BTC背景维数据源 (FUND_DIMS>=1 时生效)
     print(f"  1H: {len(candles1H)}币  4H: {len(candles4H)}币")
 
     # [2026-09-03 硬校验] 41维的多周期维(f[35..40])依赖1H/4H缓存。
@@ -449,7 +633,7 @@ def main():
             if arr.ndim == 0:
                 continue
             period_bars[k] = arr[mask].tolist()
-        X_feat = feat41(period_bars, candles1H.get(sym), candles4H.get(sym))
+        X_feat = feat41(period_bars, candles1H.get(sym), candles4H.get(sym), sym=sym)
         if X_feat is None: return None
         atr_arr = X_feat[:, 6]
         if np.median(atr_arr[-100:]) < MIN_ATR: return None
@@ -468,10 +652,13 @@ def main():
                 gc.collect()
 
     # [v7.1 方案B] 自举: 用当前已部署模型 v1.55.0 预测 train+val 拿置信度
+    # [2026-09-04] BOOTSTRAP_TXT env 覆盖: 生产 model_v6.txt 已换成 mom46 后, 对照实验指向备份的旧
+    # 部署模型, 保证新 run 与 mom46 的标签同源(都来自 41 维 deploy), 消融才隔离结构维贡献。
     print("\n[2.5/7] 自举预测: 加载当前 model_v6.txt 拿置信度...")
     import lightgbm as lgb
-    self_booster = lgb.Booster(model_file=os.path.join(OUT_DIR, 'model_v6.txt'))
-    print(f"  自举模型: {OUT_DIR}/model_v6.txt (当前部署版, 用于定 slMult)")
+    BOOTSTRAP_TXT = os.environ.get('BOOTSTRAP_TXT', os.path.join(OUT_DIR, 'model_v6.txt'))
+    self_booster = lgb.Booster(model_file=BOOTSTRAP_TXT)
+    print(f"  自举模型: {BOOTSTRAP_TXT} (用于定 slMult)")
     def get_conf(X_feat):
         # 自举模型可能是 35维(旧)或 41维(新), 按模型实际特征宽切片, 兼容两者
         k = min(X_feat.shape[1], self_booster.num_feature())
@@ -521,7 +708,7 @@ def main():
             if arr.ndim == 0:
                 continue
             period_bars[k] = arr[mask].tolist()
-        X_feat = feat41(period_bars, candles1H.get(sym), candles4H.get(sym))
+        X_feat = feat41(period_bars, candles1H.get(sym), candles4H.get(sym), sym=sym)
         if X_feat is None: return None
         return X_feat, period_bars, X_feat[:, 6]
     val_data = []
@@ -665,7 +852,7 @@ def main():
             seg[k] = arr[vi[0]:vi[-1]+1].tolist()
         cl = np.array(seg['c'], float); h = np.array(seg['h'], float); l = np.array(seg['l'], float)
         ap = calc_atr_pct(h, l, cl, 14)
-        feat = feat41(seg, candles1H.get(sym), candles4H.get(sym))
+        feat = feat41(seg, candles1H.get(sym), candles4H.get(sym), sym=sym)
         if feat is None or len(feat) == 0: return sym, []
         return sym, backtest_oos(cl, h, l, feat, ap, model.predict_proba, 0, len(feat), sym)
 

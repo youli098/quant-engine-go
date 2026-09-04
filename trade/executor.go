@@ -48,6 +48,8 @@ type Executor struct {
 	Version         string       // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
 	recentCloses    map[string]int64 // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
 	recentClosesMu  sync.Mutex      // 保护recentCloses
+	recordedKeys    map[string]int64 // [2026-09-04] 已记账指纹(symbol|side|入场分钟|pnl)→首记时间, 防双路径重复写DB
+	recordedKeysMu  sync.Mutex      // 保护recordedKeys
 }
 
 // Position 持仓记录
@@ -235,6 +237,30 @@ func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason str
 	if e.db == nil {
 		return
 	}
+	// [2026-09-04] 同笔成交去重: ClosePosition 的 51023 平仓路径与 SyncFromOKX 的
+	// 「OKX端强平/OCO触发(同步补记)」路径存在竞态, 同一笔平仓会被写两次
+	// (2026-09-04 实测 CORE/JTO 各多记一笔, 当日多计亏损 $0.34)。
+	// 指纹 = symbol|side|入场分钟|盈亏4位小数; 24h 内重复指纹直接跳过。
+	recKey := fmt.Sprintf("%s|%s|%d|%.4f", pos.Symbol, pos.Side, pos.EntryTime.Unix()/60, pnl)
+	e.recordedKeysMu.Lock()
+	if e.recordedKeys == nil {
+		e.recordedKeys = make(map[string]int64)
+	}
+	if t0, ok := e.recordedKeys[recKey]; ok && time.Since(time.Unix(0, t0)) < 24*time.Hour {
+		e.recordedKeysMu.Unlock()
+		log.Printf("[记账] %s 跳过重复平仓记录(已于 %s 记账, reason=%s)",
+			pos.Symbol, time.Unix(0, t0).Format("15:04:05"), reason)
+		return
+	}
+	e.recordedKeys[recKey] = time.Now().UnixNano()
+	if len(e.recordedKeys) > 512 { // 防增长: 清理超24h旧指纹
+		for k, t0 := range e.recordedKeys {
+			if time.Since(time.Unix(0, t0)) > 24*time.Hour {
+				delete(e.recordedKeys, k)
+			}
+		}
+	}
+	e.recordedKeysMu.Unlock()
 	ctVal := pos.CtVal
 	if ctVal <= 0 {
 		ctVal = e.ctValOf(pos.Symbol) // 重启恢复的老仓位没带 CtVal，补查一次

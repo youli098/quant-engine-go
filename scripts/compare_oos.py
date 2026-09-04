@@ -22,7 +22,8 @@ CACHE_4H = mv.CACHE_4H
 TRAIN_DAYS = mv.TRAIN_DAYS
 VAL_DAYS = mv.VAL_DAYS
 
-MODELS = os.environ.get('MODELS', 'model_v6.txt:0,model_v6_mom46.txt:5')
+# [2026-09-04] 默认指向当前生产 46 维(mom46). 三段式: model:mom:struct (struct=STRUCT_DIMS)
+MODELS = os.environ.get('MODELS', 'model_v6_mom46.txt:5:0')
 OUT_DIR = mv.OUT_DIR
 
 
@@ -57,13 +58,22 @@ def main():
 
     model_specs = []
     for part in MODELS.split(','):
-        p, mom = part.strip().split(':')
-        model_specs.append((os.path.join(OUT_DIR, p), int(mom)))
+        bits = part.strip().split(':')
+        p = bits[0]
+        mom = int(bits[1]) if len(bits) > 1 else 0
+        st = int(bits[2]) if len(bits) > 2 else 0  # [2026-09-04] STRUCT_DIMS(可选)
+        fu = int(bits[3]) if len(bits) > 3 else 0  # [2026-09-04] FUND_DIMS(可选)
+        oid = int(bits[4]) if len(bits) > 4 else 0  # [2026-09-04] OI_DIMS(可选)
+        model_specs.append((os.path.join(OUT_DIR, p), mom, st, fu, oid))
 
     results = {}
-    for mpath, mom in model_specs:
+    mv.init_fund(candles5m)  # [2026-09-04] funding+BTC背景+OI 数据源
+    for mpath, mom, st, fu, oid in model_specs:
         mv.MOM_DIMS = mom
-        print(f"\n### 评估 {os.path.basename(mpath)} (MOM_DIMS={mom}, 维数={35+6+mom}) ###")
+        mv.STRUCT_DIMS = st
+        mv.FUND_DIMS = fu
+        mv.OI_DIMS = oid
+        print(f"\n### 评估 {os.path.basename(mpath)} (MOM={mom}, STRUCT={st}, FUND={fu}, OI={oid}, 维数={35+6+mom+st+fu+oid}) ###")
         booster = lgb.Booster(model_file=mpath)
         proba = Proba(booster)
         all_tr = []
@@ -86,7 +96,7 @@ def main():
                 seg[k] = arr[vi[0]:vi[-1] + 1].tolist()
             cl = np.array(seg['c'], float); h = np.array(seg['h'], float); l = np.array(seg['l'], float)
             ap = mv.calc_atr_pct(h, l, cl, 14)
-            feat = mv.feat41(seg, candles1H.get(sym), candles4H.get(sym))
+            feat = mv.feat41(seg, candles1H.get(sym), candles4H.get(sym), sym=sym)
             if feat is None or len(feat) == 0:
                 continue
             tr = mv.backtest_oos(cl, h, l, feat, ap, proba.predict_proba, 0, len(feat), sym,
