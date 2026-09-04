@@ -33,7 +33,7 @@ OOS_START = g_start + int((TRAIN_DAYS + VAL_DAYS) * 86400000)
 OOS_END = g_start + int((TRAIN_DAYS + VAL_DAYS + 10) * 86400000)
 print(f"OOS 窗口: {datetime.fromtimestamp(OOS_START/1000)} -> {datetime.fromtimestamp(OOS_END/1000)}")
 
-booster = lgb.Booster(model_file=os.path.join(mv.OUT_DIR, 'model_v6_mom46.txt'))
+booster = lgb.Booster(model_file=r'C://Users//A//Desktop//text//quant-engine-go//scripts//ml_v6_results//model_v6_mom46.txt')
 
 class Proba:
     def __init__(self, b): self.b = b
@@ -47,13 +47,10 @@ proba = Proba(booster)
 
 # 场景配置: (名字, dd_gate_long, dd_gate_short, dd_ratio_scale, use_tp, sl_cap)
 SCEN = [
-    ('A 基线(SLcap12,无DD)', None, None, 0.0, True, 12.0),
-    ('B 线上DD(SLcap12)',    1.0, 3.0, 1.0, True, 12.0),
-    ('C 宽松DD(SLcap12)',    1.0, 3.0, 2.0, True, 12.0),
-    ('E SLcap8+宽松DD',      1.0, 3.0, 2.0, True, 8.0),
-    ('F SLcap6+宽松DD',      1.0, 3.0, 2.0, True, 6.0),
-    ('G SLcap6+无DD',        None, None, 0.0, True, 6.0),
-    ('H SLcap4+宽松DD',      1.0, 3.0, 2.0, True, 4.0),
+    ('W7 盈利>=1.5%',  1.0, 3.0, 2.0, True, 12.0, 3, 1.5),
+    ('W8 盈利>=2.0%',  1.0, 3.0, 2.0, True, 12.0, 3, 2.0),
+    ('W9 盈利>=3.0%',  1.0, 3.0, 2.0, True, 12.0, 3, 3.0),
+    ('W10 盈利>=5.0%', 1.0, 3.0, 2.0, True, 12.0, 3, 5.0),
 ]
 
 def dd_exit(peak, gate, scale):
@@ -67,12 +64,19 @@ def dd_exit(peak, gate, scale):
         r = 0.5
     return r
 
-def walk_exit(side, i, cl, h, l, slp, tpp, max_hold, gate_l, gate_s, scale, use_tp):
+def walk_exit(side, i, cl, h, l, slp, tpp, max_hold, gate_l, gate_s, scale, use_tp, loss_ext=0, ext_floor=0.0):
     """模拟一笔持仓的逐bar出场. 返回(exit_price, exit_bar_offset)."""
     entry = cl[i]
     peak = 0.0
     n = len(cl)
-    for j in range(i + 1, min(i + max_hold + 1, n)):
+    hard = i + max_hold * (1 + loss_ext) if loss_ext else i + max_hold
+    for j in range(i + 1, min(hard + 1, n)):
+        # [亏损不超时规则] 到达原超时点时: 盈利→按超时平; 亏损→跳过超时继续持有(SL兜底)
+        if loss_ext and j - i >= max_hold:
+            cur = (cl[j] / entry - 1) * 100 if side == 'buy' else (1 - cl[j] / entry) * 100
+            if cur < ext_floor:
+                continue
+            return cl[j], j - i
         if side == 'buy':
             # 1. SL 优先(保守: 先查止损)
             if l[j] <= slp:
@@ -149,13 +153,13 @@ def eval_sym(sym):
         entry = cl[i]
         # 每场景独立 SL(SL_CAP 可收紧), TP 统一
         res = []
-        for name, gl, gs, scale, use_tp, sl_cap in SCEN:
+        for name, gl, gs, scale, use_tp, sl_cap, lext, efloor in SCEN:
             sl_pct_s = min(max(atr_v * sl_mult, mv.SL_FLOOR), sl_cap)
             if side == 'buy':
                 slp = entry * (1 - sl_pct_s / 100); tpp = entry * (1 + tp_pct / 100)
             else:
                 slp = entry * (1 + sl_pct_s / 100); tpp = entry * (1 - tp_pct / 100)
-            xp, _ = walk_exit(side, i, cl, h, l, slp, tpp, max_hold, gl, gs, scale, use_tp)
+            xp, _ = walk_exit(side, i, cl, h, l, slp, tpp, max_hold, gl, gs, scale, use_tp, lext, efloor)
             pnl = (xp / entry - 1) * 100 - mv.FEE_PCT if side == 'buy' else (1 - xp / entry) * 100 - mv.FEE_PCT
             res.append(pnl)
         ets = int(ts_arr[i])
