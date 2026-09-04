@@ -2069,13 +2069,21 @@ func (e *Executor) CheckPositions() {
 		} else {
 			pnlPct = (1 - px/c.entry) * 100
 		}
-		if pnlPct < 3.0 {
+		extMult := 0.0 // [2026-09-05] 亏损延长倍数: env LOSS_EXT_X(如2=延长至3x dynHold)。默认0=关闭。
+		// 回测单窗口(08-18~08-28)显示延长至4x有 EV+40.6%, 但①模型标签视野仅90min, 延长=持有未校准期
+		// ②参数为单窗口扫描, 有过拟合嫌疑 ③funding未建模。待第二窗口验证后再考虑默认开启。
+		if v := os.Getenv("LOSS_EXT_X"); v != "" {
+			if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 {
+				extMult = f
+			}
+		}
+		if extMult > 0 && pnlPct < 3.0 {
 			// [2026-09-05 亏损不超时+延长落袋门槛3%] 回测 exit_exp4-7(628580笔OOS 08-18~08-28):
 			// 超时点浮亏仓延长至 4x dynHold, 恢复至 +3% 才落袋(门槛扫描 0.6~5.0, EV 峰值在 3.0):
 			// EV 0.929→1.306(+40.6%), 总盈亏 563660→820809(+45.6% vs 线上), PF→12.146, WR→87.7。
 			// 期间 SL/TP/盈利回撤/防裸奔全部照常; 4x 仍 <3% → 强制平(防裸奔兜底)。
 			// 注: 门槛3.0与空单盈利回撤gate(3.0)对称; 多单gate为1.0但落袋门槛统一3.0(回测最优)。
-			if c.holdMin < float64(c.holdMaxMin)*4 {
+			if c.holdMin < float64(c.holdMaxMin)*(1+extMult) {
 				log.Printf("[超时延长] %s %s 持仓%.0f分钟 现浮盈亏%.2f%% (<+3%%落袋线) → 延长持有(上限%d分钟)",
 					c.sym, c.side, c.holdMin, pnlPct, c.holdMaxMin*4)
 				continue
