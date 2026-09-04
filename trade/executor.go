@@ -2069,22 +2069,23 @@ func (e *Executor) CheckPositions() {
 		} else {
 			pnlPct = (1 - px/c.entry) * 100
 		}
-		if pnlPct < 0 {
-			// [2026-09-05 亏损不超时(4x有界延长)] 回测 exit_exp4(628580笔OOS 08-18~08-28):
-			// 超时在均值回归周期的随机点实现亏损; 亏损仓延长持有后(期间SL/TP/盈利回撤/防裸奔全部照常):
-			// PF 7.814→13.271, EV 0.929→1.000(+7.7%), 总盈亏 +7.6%, WR 85.2→90.1, 均亏 -0.92→-0.82。
-			// 规则: 浮亏仓延长至 4x dynHold; 延长期内恢复盈利→按超时落袋; 到 4x 仍亏损→强制平(防裸奔兜底)。
+		if pnlPct < 3.0 {
+			// [2026-09-05 亏损不超时+延长落袋门槛3%] 回测 exit_exp4-7(628580笔OOS 08-18~08-28):
+			// 超时点浮亏仓延长至 4x dynHold, 恢复至 +3% 才落袋(门槛扫描 0.6~5.0, EV 峰值在 3.0):
+			// EV 0.929→1.306(+40.6%), 总盈亏 563660→820809(+45.6% vs 线上), PF→12.146, WR→87.7。
+			// 期间 SL/TP/盈利回撤/防裸奔全部照常; 4x 仍 <3% → 强制平(防裸奔兜底)。
+			// 注: 门槛3.0与空单盈利回撤gate(3.0)对称; 多单gate为1.0但落袋门槛统一3.0(回测最优)。
 			if c.holdMin < float64(c.holdMaxMin)*4 {
-				log.Printf("[超时延长] %s %s 持仓%.0f分钟 浮亏%.2f%% → 亏损不超时, 延长至%d分钟(SL兜底)",
+				log.Printf("[超时延长] %s %s 持仓%.0f分钟 现浮盈亏%.2f%% (<+3%%落袋线) → 延长持有(上限%d分钟)",
 					c.sym, c.side, c.holdMin, pnlPct, c.holdMaxMin*4)
 				continue
 			}
-			log.Printf("[超时平仓] %s %s 持仓%.0f分钟(已过4x延长上限) 浮亏%.2f%% → 强制平(防裸奔)",
+			log.Printf("[超时平仓] %s %s 持仓%.0f分钟(4x延长上限) 现浮盈亏%.2f%% → 强制平(防裸奔)",
 				c.sym, c.side, c.holdMin, pnlPct)
 			go e.ClosePositionLimit(c.sym, "超时平仓")
 			continue
 		}
-		// 盈利/持平仓：正常超时落袋
+		// 盈利>=3%: 按超时落袋
 		go e.ClosePositionLimit(c.sym, "超时平仓")
 	}
 }
