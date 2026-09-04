@@ -864,7 +864,9 @@ var (
 	// 同日实盘 v1.58.0 12笔中3笔大亏(DASH/GME/S)入场时4H动量 +5.17%/+2.53%/+1.14%,
 	// veto 可避免 -1.4194(当日由 -1.28 转为 ≈+0.14), 且3笔盈利单(4H动量均<=+0.36%)全部放行.
 	// 口径对齐回测 backtest_oos 的 h4mom / 特征 f44: mom=(c4[j]/c4[j-2]-1)*100, j=最后一根ts<=now的4H.
-	VetoH4MomPct = envFloat("VETO_H4_MOM_PCT", 0.0)
+	// [2026-09-04 改默认开启] 三重验证后默认启用, 不再依赖手动设env(当日env漏设导致静默失效).
+	// 显式关闭: 设 VETO_H4_MOM_PCT=0.
+	VetoH4MomPct = envFloat("VETO_H4_MOM_PCT", 1.0)
 )
 
 // 起因：slATRMult×ATR 会被 clampPct 抬到 slFloorPct(1.0%)，ATR<1.0/8=0.125%
