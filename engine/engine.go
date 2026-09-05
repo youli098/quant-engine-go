@@ -2671,5 +2671,65 @@ func loadModelPf14SymbolsFromEngine() []string {
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		return nil
 	}
+	// [2026-09-05] 并入 z1_pf14 分类(34维无泄漏模型 OOS 达标币, 来自 frontend/smart_coins.json):
+	// 否则前端选 Z1精选 时被旧 pf14 白名单过滤到只剩交集(~33币)
+	z1 := loadZ1Pf14Symbols()
+	if len(z1) > 0 {
+		seen := make(map[string]bool, len(parsed.Pf14)+len(z1))
+		for _, s := range parsed.Pf14 {
+			seen[s] = true
+		}
+		for _, s := range z1 {
+			if !seen[s] {
+				parsed.Pf14 = append(parsed.Pf14, s)
+				seen[s] = true
+			}
+		}
+	}
 	return parsed.Pf14
+}
+
+
+// loadZ1Pf14Symbols 读取 frontend/smart_coins.json 的 z1_pf14 分类币种 (z1 模型 OOS 达标)
+func loadZ1Pf14Symbols() []string {
+	exePath, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	base := filepath.Dir(exePath)
+	candidates := []string{
+		filepath.Join(base, "frontend", "smart_coins.json"),
+		filepath.Join(base, "smart_coins.json"),
+	}
+	var data []byte
+	for _, p := range candidates {
+		if d, e := os.ReadFile(p); e == nil {
+			data = d
+			break
+		}
+	}
+	if data == nil {
+		return nil
+	}
+	var parsed struct {
+		Categories map[string]struct {
+			Coins []struct {
+				Symbol string `json:"symbol"`
+			} `json:"coins"`
+		} `json:"categories"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil
+	}
+	cat, ok := parsed.Categories["z1_pf14"]
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(cat.Coins))
+	for _, c := range cat.Coins {
+		if c.Symbol != "" {
+			out = append(out, c.Symbol)
+		}
+	}
+	return out
 }
