@@ -1798,6 +1798,10 @@ const app = createApp({
                 return;
             }
             const allSymbols = new Set();
+            if (autoTrade.selectedCategories.includes('z1_pf14') &&
+                !(smartCoinsMeta.value && smartCoinsMeta.value.categories && smartCoinsMeta.value.categories.z1_pf14)) {
+                await loadSmartCoins();  // [2026-09-05] 竞态修复: Z1分类依赖 smart_coins.json, 未加载完先等
+            }
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
                 if (cat === 'pf14' || cat === 'ml_pf14') syms = await getPf14Symbols();
