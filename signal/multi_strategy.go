@@ -118,17 +118,32 @@ func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64,
 		return nil
 	}
 
-	// 1. 提取41维特征（5m基底35维 + 1H/4H多周期6维，对齐训练端 feat41，不使用funding/OBI）
-	// funding_rate 和 OBI 在训练时全为0，推理时非零反而引入噪声，故传0
-	feat := ExtractMLFeatures(evalCandles, 0, 0, c1H, c4H)
-	if feat == nil {
-		return nil
+	// 1. 特征提取: 按模型特征数分发
+	//    34维 = z1 从零特征集 (feat_zero: T5/M5/V5/F5/H1/H4/CS/CTX/FUND, 见 ml_feature_zero.go)
+	//    46维 = 旧 mom46 体系 (feat41)
+	var featSlice []float64
+	var atrPct float64
+	var devEma20 float64
+	if r.mlEngine.FeatureCount() == ZeroFeatureCount {
+		zf := ExtractMLFeaturesZero(evalCandles, c1H, c4H, symbol)
+		if zf == nil {
+			return nil
+		}
+		featSlice = zf.ToSlice()
+		atrPct = zf[12]   // V5.atr_pct
+		devEma20 = zf[5]  // T5.ema20_dev
+	} else {
+		feat := ExtractMLFeatures(evalCandles, 0, 0, c1H, c4H)
+		if feat == nil {
+			return nil
+		}
+		featSlice = feat.ToSlice()
+		atrPct = feat[6]
+		devEma20 = feat[0]
 	}
 
-	// 2. ML推理 (v6: 41维特征, 使用per-coin自适应阈值)
-	// MLFeatureVector 已为 [41]float64, Go 提取维度 == 模型训练维度 == 模型 feature_count, 编译期保证。
-	featSlice := feat.ToSlice()
-	direction, confidence := r.mlEngine.ShouldTradeWithSymbol(symbol, featSlice, feat[6])
+	// 2. ML推理 (使用per-coin自适应阈值)
+	direction, confidence := r.mlEngine.ShouldTradeWithSymbol(symbol, featSlice, atrPct)
 	if direction == "" && !r.mlEngine.IsRegression() {
 		return nil
 	}
@@ -165,16 +180,16 @@ func (r *StrategyRouter) evaluateML(regime, symbol string, currentPrice float64,
 	}
 
 	// 3. 构造信号
-	sl, tp := dynamicParams(confidence, feat[6], direction)
+	sl, tp := dynamicParams(confidence, atrPct, direction)
 
 	return &Signal{
 		Direction: direction,
 		Score:     confidence,
-		Reason:    fmt.Sprintf("ML%s(conf=%.2f%% atr=%.2f%%)", strings.Title(direction), confidence*100, feat[6]),
+		Reason:    fmt.Sprintf("ML%s(conf=%.2f%% atr=%.2f%%)", strings.Title(direction), confidence*100, atrPct),
 		Price:     currentPrice,
 		Symbol:    symbol,
-		Deviation: feat[0],    // dev_ema20
-		AtrPct:    feat[6],    // ATR%
+		Deviation: devEma20,   // dev_ema20 (zero路径=f[5] ema20偏离, legacy=f[0])
+		AtrPct:    atrPct,     // ATR%
 		Strength:  confidence, // 仓位调整系数=ML置信度
 		SLPct:     sl,
 		TPPct:     tp,

@@ -1801,6 +1801,7 @@ const app = createApp({
             for (const cat of autoTrade.selectedCategories) {
                 let syms = [];
                 if (cat === 'pf14' || cat === 'ml_pf14') syms = await getPf14Symbols();
+                else if (cat === 'z1_pf14') syms = getZ1Symbols();
                 syms.forEach(s => allSymbols.add(s));
             }
             autoTrade.symbols = [...allSymbols];
@@ -1883,6 +1884,16 @@ const app = createApp({
         function getSmartSymbols() {
             return smartCoins.value.map(c => c.symbol);
         }
+        // [2026-09-05] Z1 OOS PF>=1.4 币 (34维无泄漏模型, 不限仓30天OOS, 观察用)
+        function getZ1Symbols() {
+            const meta = smartCoinsMeta.value;
+            const cat = meta && meta.categories && meta.categories.z1_pf14;
+            if (cat && Array.isArray(cat.coins) && cat.coins.length > 0) {
+                return cat.coins.map(c => c.symbol);
+            }
+            return [];
+        }
+
         // 获取ML入选币（76币，方向平衡过滤后）
         function getMlFilteredSymbols() {
             const meta = smartCoinsMeta.value;

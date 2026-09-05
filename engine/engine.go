@@ -2142,6 +2142,10 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	mu.Unlock()
 	*ts = time.Now().Unix()
 	log.Printf("[%s缓存刷新] 完成: %d/%d个币种", bar, count, len(syms))
+	// [2026-09-05] z1 截面/市场背景特征(34维模型): 1H 刷新后喂入截面注册表
+	if bar == "1H" && len(temp) > 0 {
+		signal.UpdateUniverse1H(temp)
+	}
 }
 
 // refreshWarmupCache 刷新K线缓存（先收集数据，最后一次性写入，不阻塞scanCycle）

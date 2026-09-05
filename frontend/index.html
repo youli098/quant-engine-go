@@ -1071,6 +1071,7 @@
                                                 <el-button size="small" type="primary" @click="selectAllSymbols" :disabled="autoTrade.symbols.length === symbols.length">全选</el-button>
                                                 <el-button size="small" @click="clearAllSymbols" :disabled="autoTrade.symbols.length === 0">清空</el-button>
                                                 <el-check-tag :checked="autoTrade.selectedCategories.includes('pf14')" @change="toggleCategory('pf14')" style="cursor: pointer;" title="PF>=1.4 全市场129币 | MR最优参数: dev2.5 RSI20-55 SL12xATR TP5xATR 持仓60min regime挡逆势 | 全量418币扫描筛出 | 构成: 75纯加密+美股代币为主 | 双期稳健66币 | 整体PF 1.163">⭐ PF≥1.4精选(129)</el-check-tag>
+                                                <el-check-tag :checked="autoTrade.selectedCategories.includes('z1_pf14')" @change="toggleCategory('z1_pf14')" style="cursor: pointer;" title="Z1模型(34维无泄漏) 不限仓30天OOS 逐币PF>=1.4且>=10笔 共97币 | 注意: 选自负EV池(系统PF0.89), 前瞻持续性未证实, 仅观察用">🧪 Z1精选(97)</el-check-tag>
 
 
                                                 <span style="font-size: 12px; color: var(--text-secondary); line-height: 28px; margin-left: 4px;">已选 {{ autoTrade.symbols.length }} 个 / 共 {{ symbols.length }} 个</span>

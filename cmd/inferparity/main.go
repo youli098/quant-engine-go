@@ -49,26 +49,52 @@ func main() {
 
 	out := make(map[string][3]float64)
 	featsOut := make(map[string][46]float64)
+	featsZero := make(map[string][34]float64)
+	zeroMode := os.Getenv("FEATSET") == "zero"
+	// [2026-09-05] zero 模式: 先把全部 1H 注册进截面模块(排名池=输入全集, 对齐训练端)
+	if zeroMode {
+		univ := make(map[string][]okx.Candle, len(in.Symbols))
+		for sym, rows := range in.Symbols {
+			univ[sym] = toCandles(rows.C1h)
+		}
+		signal.UpdateUniverse1H(univ)
+	}
 	for sym, rows := range in.Symbols {
 		c5m := toCandles(rows.C5m)
 		c1h := toCandles(rows.C1h)
 		c4h := toCandles(rows.C4h)
-		f := signal.ExtractMLFeatures(c5m, 0.0, 0.0, c1h, c4h)
-		if f == nil {
-			out[sym] = [3]float64{0, 0, 0}
-			continue
-		}
-		featsOut[sym] = *f
-		feats := make([]float64, 41)
-		for i := 0; i < 41; i++ {
-			feats[i] = f[i]
+		var feats []float64
+		if zeroMode {
+			zf := signal.ExtractMLFeaturesZero(c5m, c1h, c4h, sym)
+			if zf == nil {
+				out[sym] = [3]float64{0, 0, 0}
+				continue
+			}
+			featsZero[sym] = *zf
+			feats = zf.ToSlice()
+		} else {
+			f := signal.ExtractMLFeatures(c5m, 0.0, 0.0, c1h, c4h)
+			if f == nil {
+				out[sym] = [3]float64{0, 0, 0}
+				continue
+			}
+			featsOut[sym] = *f
+			feats = make([]float64, 41)
+			for i := 0; i < 41; i++ {
+				feats[i] = f[i]
+			}
 		}
 		p := engine.Predict(feats)
 		out[sym] = p
 	}
 	if os.Getenv("FEATS_DUMP") != "" {
-		b2, _ := json.MarshalIndent(featsOut, "", " ")
-		os.WriteFile("scripts/.inferparity_go_feats.json", b2, 0644)
+		if zeroMode {
+			b2, _ := json.MarshalIndent(featsZero, "", " ")
+			os.WriteFile("scripts/.inferparity_go_feats.json", b2, 0644)
+		} else {
+			b2, _ := json.MarshalIndent(featsOut, "", " ")
+			os.WriteFile("scripts/.inferparity_go_feats.json", b2, 0644)
+		}
 	}
 
 	b, _ := json.MarshalIndent(out, "", "  ")

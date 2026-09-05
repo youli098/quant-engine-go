@@ -40,7 +40,16 @@ MOM_DIMS = int(os.environ.get('MOM_DIMS', '5'))
 STRUCT_DIMS = int(os.environ.get('STRUCT_DIMS', '0'))  # [2026-09-04] 4H结构3维实验开关(区间位置/ATR%/量比)
 FUND_DIMS = int(os.environ.get('FUND_DIMS', '0'))      # [2026-09-04] funding+BTC背景 6维实验开关(OI历史仅8h已证不可回测)
 OI_DIMS = int(os.environ.get('OI_DIMS', '0'))          # [2026-09-04] OI持仓量 4维(来自Coinalyze, 63天/98%币覆盖)
-FEAT_DIM = 35 + 6 + MOM_DIMS + STRUCT_DIMS + FUND_DIMS + OI_DIMS  # 41 / 46 / 49 / 52 / 50
+CROSS_DIMS = int(os.environ.get('CROSS_DIMS', '0'))    # [2026-09-05] 截面排名 3维(1h/24h收益、24h量的universe百分位, 1H网格, 全因果)
+# [2026-09-05 减法机制] DROP_IDX="12,19,32" 逗号分隔的列索引, 训练/验证/OOS矩阵统一删除.
+# 注意: 标签生成(conf→SL档)用未删全量, 删除只作用于喂模型的矩阵; bootstrap只读前35维, 不受影响.
+DROP_IDX = [int(x) for x in os.environ.get('DROP_IDX', '').split(',') if x.strip()]
+
+def drop_cols(arr):
+    if DROP_IDX:
+        return np.delete(arr, DROP_IDX, axis=1)
+    return arr
+FEAT_DIM = 35 + 6 + MOM_DIMS + STRUCT_DIMS + FUND_DIMS + OI_DIMS + CROSS_DIMS  # 41/46/49/52/50/49
 OUT_DIR = os.path.join(BASE, 'ml_v6_results')
 OUTPUT_MODEL = os.path.join(OUT_DIR, 'model_v6.json')
 OUTPUT_TXT = os.path.join(OUT_DIR, 'model_v6.txt')
@@ -383,7 +392,8 @@ def oi_dims(ts5m, sym, n):
       f[+1] oi_chg_24h  OI 24小时变化% — 持仓趋势
       f[+2] oi_z24      (当前 - 24h均值)/24h标准差 — 拥挤极值探测器
       f[+3] oi_range24  24h内(max-min)/mean*100 — 多空争夺激烈度
-    对齐: j=最后一根 ts*1000<=ts5m 的1H bar(含未收完的, 与实盘可见性一致), 全部因果.
+    对齐: [2026-09-05 泄漏修复] j=最后一根已收盘1H bar(开盘t+1h<=ts5m). 旧口径含形成中bar
+    的最终收盘 = 偷看0~1h未来(缓存里形成中bar的c/h/l是最终值, 实盘当时只能看到中间值).
     无数据填 0 (覆盖率98%币)."""
     out = np.zeros((n, OI_DIMS), dtype=np.float64)
     if OI_DIMS < 1:
@@ -396,7 +406,7 @@ def oi_dims(ts5m, sym, n):
     oc = np.array([x[4] for x in seq], dtype=np.float64)
     oh = np.array([x[2] for x in seq], dtype=np.float64)
     ol = np.array([x[3] for x in seq], dtype=np.float64)
-    idx = np.searchsorted(ots, ts_arr, side='right') - 1
+    idx = np.searchsorted(ots, ts_arr - 3600000, side='right') - 1  # [2026-09-05 泄漏修复] 只用已收盘OI bar
     m = idx >= 0
     ii = np.clip(idx, 0, len(oc) - 1)
     if OI_DIMS >= 1:
@@ -436,7 +446,254 @@ def oi_dims(ts5m, sym, n):
         out[:, 3] = np.where(m, rng, 0.0)
     return out
 
+CS_DATA = None  # (grid_ts, sym2row, R1_rank, R24_rank, V24_rank) — 1H网格截面排名表
+
+def init_cross():
+    """[2026-09-05] 构建截面排名表: 每小时对全universe排名 1h/24h收益 与 24h成交量百分位.
+    全因果: 信号只取"已收盘1H bar"(t <= ts-1h)所在列的排名. 惰性加载, 幂等.
+    Go 端可实现: 引擎持有全白名单币的1H缓存, 逐小时排序即可."""
+    global CS_DATA
+    if CS_DATA is not None:
+        return
+    p = CACHE_1H
+    with open(p, encoding='utf-8') as fh:
+        d1 = json.load(fh)['candles']
+    syms = sorted(d1.keys())
+    cols = {s: bars_to_cols(d1[s]) for s in syms}
+    grid = np.unique(np.concatenate([np.asarray(cols[s]['ts'], np.int64) for s in syms]))
+    T = len(grid)
+    pos_of = {int(t): i for i, t in enumerate(grid)}
+    S = len(syms)
+    C = np.full((S, T), np.nan)
+    V = np.full((S, T), np.nan)
+    for r, s in enumerate(syms):
+        c = cols[s]
+        ts1 = np.asarray(c['ts'], np.int64)
+        ii = np.searchsorted(grid, ts1)
+        ok = ii < T
+        C[r, ii[ok]] = np.asarray(c['c'], float)[ok]
+        V[r, ii[ok]] = np.asarray(c['v'], float)[ok]
+    # 24h成交量(滚动和, 小时bar)
+    Vf = np.nan_to_num(V, nan=0.0)
+    cs = np.cumsum(Vf, axis=1)
+    V24 = cs.copy()
+    V24[:, 24:] = cs[:, 24:] - cs[:, :-24]
+    with np.errstate(all='ignore'):
+        R1 = C / np.roll(C, 1, axis=1) - 1.0
+        R24 = C / np.roll(C, 24, axis=1) - 1.0
+    R1[:, 0] = np.nan
+    R24[:, :24] = np.nan
+    def _rank_pct(M):
+        med = np.nanmedian(M, axis=0, keepdims=True)
+        F = np.where(np.isfinite(M), M, med)
+        F = np.nan_to_num(F, nan=50.0)
+        order = np.argsort(np.argsort(F, axis=0, kind='stable'), axis=0)
+        del F
+        return order / max(S - 1, 1) * 100.0
+    rk1 = _rank_pct(R1)
+    rk24 = _rank_pct(R24)
+    rkv = _rank_pct(V24)
+    del R1, R24, V24, cs
+    # [2026-09-05] CTX 扩展: 市场宽度(>自身1h ema20 的币占比) + BTC 绝对收益 —— 全因果
+    sum_ab = np.zeros(T); cnt = np.zeros(T)
+    for r in range(S):
+        m = np.isfinite(C[r])
+        idx = np.flatnonzero(m)
+        if len(idx) < 25:
+            continue
+        e = ema_series(C[r][m], 20)
+        sum_ab[idx] += (C[r][m] > e).astype(float)
+        cnt[idx] += 1
+    breadth = np.where(cnt > 0, sum_ab / np.maximum(cnt, 1) * 100.0, 50.0)
+    br = syms.index('BTC-USDT-SWAP') if 'BTC-USDT-SWAP' in syms else 0
+    cb = C[br]
+    with np.errstate(all='ignore'):
+        btc_r1 = (cb / np.roll(cb, 1) - 1.0) * 100.0
+        btc_r24 = (cb / np.roll(cb, 24) - 1.0) * 100.0
+    btc_r1[0] = 0.0
+    btc_r24[:24] = 0.0
+    btc_r1 = np.nan_to_num(btc_r1, nan=0.0); btc_r24 = np.nan_to_num(btc_r24, nan=0.0)
+    CS_DATA = (grid, {s: r for r, s in enumerate(syms)}, rk1, rk24, rkv,
+               breadth, btc_r1, btc_r24)
+
+
+def cross_dims(ts5m, sym, n):
+    """截面排名维 (CROSS_DIMS 控制):
+      f[+0] cs_ret1h_rank   全universe 1h收益百分位(0=最弱,100=最强) — 相对强度
+      f[+1] cs_ret24h_rank  24h收益百分位 — 中期相对动量
+      f[+2] cs_vol24_rank   24h成交量百分位 — 资金聚集度
+    信号对齐到已收盘1H列(与多周期修复同口径), 缺席币填50(中性)."""
+    out = np.zeros((n, CROSS_DIMS), dtype=np.float64)
+    if CROSS_DIMS < 1:
+        return out
+    if CS_DATA is None:
+        init_cross()
+    grid, row_of, rk1, rk24, rkv = CS_DATA[:5]
+    r = row_of.get(sym)
+    if r is None:
+        return out
+    ts_arr = np.asarray(ts5m, np.int64)
+    j = np.searchsorted(grid, ts_arr - 3600000, side='right') - 1
+    m = j >= 0
+    jj = j[m]
+    out[m, 0] = rk1[r, jj]
+    if CROSS_DIMS >= 2:
+        out[m, 1] = rk24[r, jj]
+    if CROSS_DIMS >= 3:
+        out[m, 2] = rkv[r, jj]
+    return out
+
+
+FEATSET = os.environ.get('FEATSET', 'legacy')   # legacy=feat41(旧46维体系) | zero=从零特征集
+FAM = os.environ.get('FAM', 'T5,M5,V5,F5,S5,H1,H4,CS,CTX,FUND')  # zero 的 family 开关
+
+def feat_zero(bars5m, c1h, c4h, sym=''):
+    """[2026-09-05 从零特征集] 全部因果(指标只用<=当前bar, 多周期/截面/上下文只用已收盘bar):
+      T5  (8) 5m趋势:   ret1/3/6/12/288, ema20_dev, ema50_dev, ema20_slope3
+      M5  (4) 5m均值回归: z24, z96, rsi14, stoch14
+      V5  (3) 5m波动:   atr_pct, atr_ratio(14/56档位), bbw24
+      F5  (2) 5m量能:   volz40, vol_trend(sum6/sum96)
+      S5  (3) K线结构:  上影%, 下影%, 实体%
+      H1  (6) 1H(已收盘): ret1, ret3, dev_ema20, rsi14, atr_pct, trend(e20-e50)
+      H4  (3) 4H(已收盘): ret1, dev_ema20, rsi14
+      CS  (3) 截面排名:  1h收益/24h收益/24h量的universe百分位
+      CTX (3) 市场背景:  btc_ret1h, btc_ret24h, breadth(>自身1h ema20 币占比%)
+      FUND(2) 资金费:    本币已结算bps, ma9bps
+    设计原则: 每族内多周期覆盖(1m级~24h), 消除旧feat35的参数堆叠; 时间编码默认剔除(60d内=记忆噪音)."""
+    ts = np.asarray(bars5m['ts'], np.int64)
+    n = len(ts)
+    c = np.asarray(bars5m['c'], float); h = np.asarray(bars5m['h'], float)
+    l = np.asarray(bars5m['l'], float); v = np.asarray(bars5m['v'], float)
+    fams = [f.strip() for f in FAM.split(',') if f.strip()]
+    blocks = []
+    e20 = ema_series(c, 20); e50 = ema_series(c, 50)
+    a14 = calc_atr_pct(h, l, c, 14)
+    ma24 = _rolling_mean(c, 24); sd24 = _rolling_std(c, 24)
+    with np.errstate(all='ignore'):
+        if 'T5' in fams:
+            ret = lambda k: np.where(c[np.maximum(np.arange(n) - k, 0)] > 0,
+                                     (c / c[np.maximum(np.arange(n) - k, 0)] - 1) * 100, 0.0)
+            with np.errstate(all='ignore'):
+                e20d = np.where(e20 > 0, (c - e20) / e20 * 100, 0.0)
+                e50d = np.where(e50 > 0, (c - e50) / e50 * 100, 0.0)
+                slope = np.where(e20[np.maximum(np.arange(n) - 3, 0)] != 0,
+                                 (e20 / e20[np.maximum(np.arange(n) - 3, 0)] - 1) * 100, 0.0)
+            blocks.append(np.column_stack([ret(1), ret(3), ret(6), ret(12), ret(288),
+                                           e20d, e50d, slope]))
+        if 'M5' in fams:
+            idxa = np.arange(n)
+            z24 = np.where((idxa >= 23) & (sd24 > 0), (c - ma24) / np.maximum(sd24, 1e-12), 0.0)
+            ma96 = _rolling_mean(c, 96); sd96 = _rolling_std(c, 96)
+            z96 = np.where((idxa >= 95) & (sd96 > 0), (c - ma96) / np.maximum(sd96, 1e-12), 0.0)
+            hh = _rolling_max(h, 14); ll = _rolling_min(l, 14)
+            st = np.where((hh > ll) & (idxa >= 13), (c - ll) / (hh - ll) * 100, 50.0)
+            blocks.append(np.column_stack([z24, z96, rsi(c, 14), st]))
+        if 'V5' in fams:
+            idxa = np.arange(n)
+            a56 = calc_atr_pct(h, l, c, 56)
+            sd24b = _rolling_std(c, 24)
+            bbw = np.where((idxa >= 23) & (c > 0), 4 * sd24b / c * 100, 0.0)
+            blocks.append(np.column_stack([a14,
+                                           np.where(idxa >= 55, np.where(a56 > 0, a14 / a56, 1.0), 1.0),
+                                           bbw]))
+        if 'F5' in fams:
+            vma40 = _rolling_mean(v, 40)
+            s6 = _rolling_mean(v, 6); s96 = _rolling_mean(v, 96)
+            blocks.append(np.column_stack([
+                np.where(vma40 > 0, v / vma40 - 1, 0.0) * 100,
+                np.where(s96 > 0, s6 / s96 - 1, 0.0) * 100]))
+        if 'S5' in fams:
+            rng = np.maximum(h - l, 1e-12)
+            up = np.clip((h - np.maximum(c, np.asarray(bars5m['o'], float))) / rng, 0, 1) * 100
+            dn = np.clip((np.minimum(c, np.asarray(bars5m['o'], float)) - l) / rng, 0, 1) * 100
+            bd = (c - np.asarray(bars5m['o'], float)) / rng * 100
+            blocks.append(np.column_stack([up, dn, bd]))
+    if 'H1' in fams:
+        if c1h and len(c1h.get('ts', [])) > 30:
+            t1 = np.asarray(c1h['ts'], np.int64); c1 = np.asarray(c1h['c'], float)
+            h1 = np.asarray(c1h['h'], float); l1 = np.asarray(c1h['l'], float)
+            e1 = ema_series(c1, 20); e1b = ema_series(c1, 50); r1_ = rsi(c1, 14); a1 = calc_atr_pct(h1, l1, c1, 14)
+            j = np.clip(np.searchsorted(t1, ts - 3600000, side='right') - 1, 0, len(c1) - 1)
+            with np.errstate(all='ignore'):
+                r1v = np.where(j >= 1, (c1[j] / c1[np.maximum(j - 1, 0)] - 1) * 100, 0.0)
+                r3v = np.where(j >= 3, (c1[j] / c1[np.maximum(j - 3, 0)] - 1) * 100, 0.0)
+                d20 = np.where(c1[j] > 0, (e1[j] - c1[j]) / c1[j] * 100, 0.0)
+                tr = np.where(e1b[j] > 0, (e1[j] - e1b[j]) / e1b[j] * 100, 0.0)
+            r1v = np.where(j >= 1, r1v, 0.0); r3v = np.where(j >= 3, r3v, 0.0)
+            blocks.append(np.column_stack([r1v, r3v, d20, r1_[j], a1[j], tr]))
+        else:
+            blocks.append(np.zeros((n, 6)))  # 缓存缺失: 零块, 保证宽度恒定
+    if 'H4' in fams:
+        if c4h and len(c4h.get('ts', [])) > 30:
+            t4 = np.asarray(c4h['ts'], np.int64); c4 = np.asarray(c4h['c'], float)
+            h4 = np.asarray(c4h['h'], float); l4 = np.asarray(c4h['l'], float)
+            e4 = ema_series(c4, 20); r4_ = rsi(c4, 14)
+            j = np.clip(np.searchsorted(t4, ts - 14400000, side='right') - 1, 0, len(c4) - 1)
+            with np.errstate(all='ignore'):
+                r1v = np.where(j >= 1, (c4[j] / c4[np.maximum(j - 1, 0)] - 1) * 100, 0.0)
+                d20 = np.where(c4[j] > 0, (e4[j] - c4[j]) / c4[j] * 100, 0.0)
+            j0 = (j >= 1).astype(float)
+            blocks.append(np.column_stack([r1v, d20, r4_[j]]) * j0[:, None])
+        else:
+            blocks.append(np.zeros((n, 3)))
+    if 'CS' in fams:
+        if CS_DATA is None:
+            init_cross()
+        grid, row_of, rk1, rk24, rkv = CS_DATA[:5]
+        r = row_of.get(sym)
+        if r is None:
+            blocks.append(np.zeros((n, 3)))
+        else:
+            j = np.clip(np.searchsorted(grid, ts - 3600000, side='right') - 1, 0, len(grid) - 1)
+            blocks.append(np.column_stack([rk1[r, j], rk24[r, j], rkv[r, j]]))
+    if 'CTX' in fams:
+        if CS_DATA is None:
+            init_cross()
+        grid = CS_DATA[0]; breadth = CS_DATA[5]; br1 = CS_DATA[6]; br24 = CS_DATA[7]
+        j = np.clip(np.searchsorted(grid, ts - 3600000, side='right') - 1, 0, len(grid) - 1)
+        blocks.append(np.column_stack([br1[j], br24[j], breadth[j]]))
+    if 'FUND' in fams:
+        rate, ma, _ = _gather_rate(FUND_MAP.get(sym) or [], ts, n)
+        blocks.append(np.column_stack([rate, ma]))
+    if not blocks:
+        return None
+    return np.concatenate(blocks, axis=1)
+
+def _rolling_mean(a, k):
+    cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(a, nan=0.0))])
+    out = np.full(len(a), np.nan)
+    out[k - 1:] = (cs[k:] - cs[:-k]) / k
+    out[:k - 1] = np.nan_to_num(out[:k - 1], nan=0.0)
+    return out
+
+def _rolling_std(a, k):
+    n = len(a)
+    out = np.zeros(n)
+    cs = np.concatenate([[0.0], np.cumsum(np.nan_to_num(a, nan=0.0))])
+    cs2 = np.concatenate([[0.0], np.cumsum(np.nan_to_num(a, nan=0.0) ** 2)])
+    for i in range(n):
+        lo = max(i - k + 1, 0)
+        m = i - lo + 1
+        if m >= 2:
+            s = cs[i + 1] - cs[lo]; s2 = cs2[i + 1] - cs2[lo]
+            out[i] = np.sqrt(max(s2 / m - (s / m) ** 2, 0.0))
+    return out
+
+def _rolling_max(a, k):
+    out = np.full(len(a), np.nan)
+    for i in range(len(a)):
+        out[i] = a[max(i - k + 1, 0):i + 1].max()
+    return out
+
+def _rolling_min(a, k):
+    out = np.full(len(a), np.nan)
+    for i in range(len(a)):
+        out[i] = a[max(i - k + 1, 0):i + 1].min()
+    return out
+
 def feat41(bars5m, c1h, c4h, leak=False, sym=''):
+    if FEATSET == 'zero':
+        return feat_zero(bars5m, c1h, c4h, sym)
     n = len(bars5m['ts'])
     if n < 80:
         return None
@@ -449,6 +706,8 @@ def feat41(bars5m, c1h, c4h, leak=False, sym=''):
         parts.append(fund_dims(bars5m['ts'], sym, n))
     if OI_DIMS >= 1:
         parts.append(oi_dims(bars5m['ts'], sym, n))
+    if CROSS_DIMS >= 1:
+        parts.append(cross_dims(bars5m['ts'], sym, n))
     return np.concatenate(parts, axis=1)
 
 
@@ -666,6 +925,9 @@ def main():
     self_booster = lgb.Booster(model_file=BOOTSTRAP_TXT)
     print(f"  自举模型: {BOOTSTRAP_TXT} (用于定 slMult)")
     def get_conf(X_feat):
+        # BOOT_NEUTRAL=1: 从零特征集第0轮没有可用bootstrap(旧模型输入不同), 用中性conf=统一SL档
+        if os.environ.get('BOOT_NEUTRAL', '') == '1':
+            return np.full(len(X_feat), 0.5)
         # 自举模型可能是 35维(旧)或 41维(新), 按模型实际特征宽切片, 兼容两者
         k = min(X_feat.shape[1], self_booster.num_feature())
         probs = self_booster.predict(X_feat[:, :k])
@@ -693,6 +955,7 @@ def main():
         X_train = X_train[idx]
         y_train = y_train[idx]
 
+    X_train = drop_cols(X_train)  # [2026-09-05] 标签已生成后才删列
     feature_count = X_train.shape[1]
     print(f"  训练集: {X_train.shape[0]}样本, {feature_count}维特征")
     unique, counts = np.unique(y_train, return_counts=True)
@@ -744,6 +1007,7 @@ def main():
     y_val = np.concatenate(y_val_list)
     valid_val = y_val >= 0
     X_val = X_val[valid_val]
+    X_val = drop_cols(X_val)  # [2026-09-05]
     y_val = y_val[valid_val]
     if len(X_val) > MAX_VAL_SAMPLES:
         idx = np.random.choice(len(X_val), MAX_VAL_SAMPLES, replace=False)
@@ -858,8 +1122,9 @@ def main():
             seg[k] = arr[vi[0]:vi[-1]+1].tolist()
         cl = np.array(seg['c'], float); h = np.array(seg['h'], float); l = np.array(seg['l'], float)
         ap = calc_atr_pct(h, l, cl, 14)
-        feat = feat41(seg, candles1H.get(sym), candles4H.get(sym), sym=sym)
-        if feat is None or len(feat) == 0: return sym, []
+        _raw = feat41(seg, candles1H.get(sym), candles4H.get(sym), sym=sym)
+        if _raw is None or len(_raw) == 0: return sym, []
+        feat = drop_cols(_raw)  # [2026-09-05] OOS同口径删列
         return sym, backtest_oos(cl, h, l, feat, ap, model.predict_proba, 0, len(feat), sym)
 
     all_trades = []
@@ -923,7 +1188,12 @@ def main():
 
     # 自检
     print("\n自检:")
-    assert feature_count == FEAT_DIM, f"特征维度异常: {feature_count} (必须为{FEAT_DIM})"
+    if FEATSET == 'zero':
+        _w = {'T5': 8, 'M5': 4, 'V5': 3, 'F5': 2, 'S5': 3, 'H1': 6, 'H4': 3, 'CS': 3, 'CTX': 3, 'FUND': 2}
+        _exp = sum(_w[f.strip()] for f in FAM.split(',') if f.strip() in _w)
+        assert feature_count == _exp, f"zero特征维度异常: {feature_count} (FAM={FAM} 应为{_exp})"
+    else:
+        assert feature_count == FEAT_DIM, f"特征维度异常: {feature_count} (必须为{FEAT_DIM})"
     assert OOS_START >= val_end, f"OOS与VAL重叠: OOS_START={OOS_START} val_end={val_end}"
     assert not np.any(np.isnan(X_train[:, 28:])), "vol特征(idx28-34)含NaN"
     val_acc = (model.predict(X_val) == y_val).mean()
