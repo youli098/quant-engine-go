@@ -6,5 +6,5 @@ rem 启动后记得去前端 localhost:8081 选 live 模式点启动
 rem ============================================
 cd /d C:\Users\A\Desktop\text\quant-engine-go
 set VETO_H4_MOM_PCT=1.0
-echo [start_veto] VETO_H4_MOM_PCT=1.0 已设置, 启动 quant-engine-go_v159_veto.exe ...
-quant-engine-go_v159_veto.exe
+echo [start_veto] VETO_H4_MOM_PCT=1.0 已设置, 启动 quant-engine-go_v160_z1.exe ...
+quant-engine-go_v160_z1.exe
