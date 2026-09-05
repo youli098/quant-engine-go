@@ -336,11 +336,17 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			eng.SetDemoMode(false)
 			eng.SyncBalance()
 			// 切换实盘key后重新过滤币种（实盘live合约远多于模拟盘，之前用模拟盘client过滤会误杀）
-			if ms := loadModelPf14Symbols(); len(ms) > 0 {
-				eng.UpdateSymbols(ms, false)
-			} else {
-				eng.UpdateSymbols(cfg.Symbols, false)
+			// [2026-09-05 修复] 优先用前端选择的币种(body.Symbols, 如Z1精选98):
+			//   之前这里强制重置为pf14的200币, 把前端的分类选择覆盖掉了
+			pool := body.Symbols
+			if len(pool) == 0 {
+				if ms := loadModelPf14Symbols(); len(ms) > 0 {
+					pool = ms
+				} else {
+					pool = cfg.Symbols
+				}
 			}
+			eng.UpdateSymbols(pool, false)
 			eng.SetScanTopN(scanTopN) // 应用相同扫描上限(全选=0扫全部)
 			log.Printf("[启动] 切换到实盘Key")
 		} else if body.Mode == "demo" {
