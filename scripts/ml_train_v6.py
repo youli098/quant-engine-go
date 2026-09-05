@@ -493,9 +493,14 @@ def init_cross():
     rk1 = _rank_pct(R1)
     rk24 = _rank_pct(R24)
     rkv = _rank_pct(V24)
+    # [CTX2] 市场统计(要在 R1 回收前算)
+    with np.errstate(all='ignore'):
+        mkt_amp = np.nan_to_num(np.nanmean(np.abs(R1) * 100.0, axis=0), nan=0.0)
+        mkt_ret3 = np.nan_to_num(np.nanmean(R1, axis=0) * 100.0, nan=0.0)
     del R1, R24, V24, cs
     # [2026-09-05] CTX 扩展: 市场宽度(>自身1h ema20 的币占比) + BTC 绝对收益 —— 全因果
     sum_ab = np.zeros(T); cnt = np.zeros(T)
+    sum_a50 = np.zeros(T); cnt50 = np.zeros(T)
     for r in range(S):
         m = np.isfinite(C[r])
         idx = np.flatnonzero(m)
@@ -504,7 +509,13 @@ def init_cross():
         e = ema_series(C[r][m], 20)
         sum_ab[idx] += (C[r][m] > e).astype(float)
         cnt[idx] += 1
+        if len(idx) >= 50:
+            e50 = ema_series(C[r][m], 50)
+            sum_a50[idx] += (C[r][m] > e50).astype(float)
+            cnt50[idx] += 1
     breadth = np.where(cnt > 0, sum_ab / np.maximum(cnt, 1) * 100.0, 50.0)
+    breadth50 = np.where(cnt50 > 0, sum_a50 / np.maximum(cnt50, 1) * 100.0, 50.0)
+
     br = syms.index('BTC-USDT-SWAP') if 'BTC-USDT-SWAP' in syms else 0
     cb = C[br]
     with np.errstate(all='ignore'):
@@ -514,7 +525,7 @@ def init_cross():
     btc_r24[:24] = 0.0
     btc_r1 = np.nan_to_num(btc_r1, nan=0.0); btc_r24 = np.nan_to_num(btc_r24, nan=0.0)
     CS_DATA = (grid, {s: r for r, s in enumerate(syms)}, rk1, rk24, rkv,
-               breadth, btc_r1, btc_r24)
+               breadth, btc_r1, btc_r24, breadth50, mkt_amp, mkt_ret3)
 
 
 def cross_dims(ts5m, sym, n):
@@ -652,6 +663,15 @@ def feat_zero(bars5m, c1h, c4h, sym=''):
         grid = CS_DATA[0]; breadth = CS_DATA[5]; br1 = CS_DATA[6]; br24 = CS_DATA[7]
         j = np.clip(np.searchsorted(grid, ts - 3600000, side='right') - 1, 0, len(grid) - 1)
         blocks.append(np.column_stack([br1[j], br24[j], breadth[j]]))
+    if 'CTX2' in fams:
+        if CS_DATA is None:
+            init_cross()
+        grid = CS_DATA[0]
+        b50 = CS_DATA[8]; mamp = CS_DATA[9]; mret3 = CS_DATA[10]
+        j = np.searchsorted(grid, ts - 3600000, side='right') - 1
+        j = np.clip(j, 0, len(grid) - 1)
+        bf, _, _ = _gather_rate(FUND_MAP.get('BTC-USDT-SWAP') or [], ts, n)
+        blocks.append(np.column_stack([bf, b50[j], mamp[j], mret3[j]]))
     if 'FUND' in fams:
         rate, ma, _ = _gather_rate(FUND_MAP.get(sym) or [], ts, n)
         blocks.append(np.column_stack([rate, ma]))
@@ -1025,11 +1045,11 @@ def main():
         'objective': 'multiclass',
         'num_class': 3,
         'metric': 'multi_logloss',
-        'n_estimators': 1500,  # [2026-09-01] 硬上限: 原v6 early stopping停于~1437轮, 现early stopping不触发需上限
-        'max_depth': 8,
-        'learning_rate': 0.05,
-        'num_leaves': 127,
-        'min_child_samples': 20,
+        'n_estimators': int(os.environ.get('LGB_NEST', '1500')),
+        'max_depth': int(os.environ.get('LGB_DEPTH', '8')),
+        'learning_rate': float(os.environ.get('LGB_LR', '0.05')),
+        'num_leaves': int(os.environ.get('LGB_LEAVES', '127')),
+        'min_child_samples': int(os.environ.get('LGB_MINLEAF', '20')),
         'subsample': 0.8,
         'colsample_bytree': 0.8,
         'reg_alpha': 0.5,
@@ -1189,7 +1209,7 @@ def main():
     # 自检
     print("\n自检:")
     if FEATSET == 'zero':
-        _w = {'T5': 8, 'M5': 4, 'V5': 3, 'F5': 2, 'S5': 3, 'H1': 6, 'H4': 3, 'CS': 3, 'CTX': 3, 'FUND': 2}
+        _w = {'T5': 8, 'M5': 4, 'V5': 3, 'F5': 2, 'S5': 3, 'H1': 6, 'H4': 3, 'CS': 3, 'CTX': 3, 'FUND': 2, 'CTX2': 4}
         _exp = sum(_w[f.strip()] for f in FAM.split(',') if f.strip() in _w)
         assert feature_count == _exp, f"zero特征维度异常: {feature_count} (FAM={FAM} 应为{_exp})"
     else:
