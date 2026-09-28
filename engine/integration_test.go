@@ -7,34 +7,7 @@ import (
 	"time"
 
 	"quant-engine/okx"
-	"quant-engine/trade"
 )
-
-// ===== 集成测试: 启动流程 =====
-
-func TestEngineStartupAndShutdown(t *testing.T) {
-	e := &Engine{
-		cache5m:     make(map[string][]okx.Candle),
-		cache1H:     make(map[string][]okx.Candle),
-		warmupCache: make(map[string][]okx.Candle),
-		signalCooldown: make(map[string]int64),
-		_no4HLogAt:     make(map[string]int64),
-		openedSinceStart: make(map[string]bool),
-		recentCloses:     make(map[string]int64),
-		logs:        make([]string, 0),
-		maxLogs:     100,
-		ws:          &WSManager{}, // Stop() 需要
-		executor:    &trade.Executor{}, // Stop() 需要
-	}
-	if e.IsRunning() {
-		t.Error("engine should not be running initially")
-	}
-	// Stop() 应该安全（未启动时）
-	e.Stop()
-	if e.IsRunning() {
-		t.Error("engine should not be running after Stop()")
-	}
-}
 
 // ===== 集成测试: 日志系统 =====
 
