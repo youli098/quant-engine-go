@@ -77,7 +77,17 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			scanTopN = 0
 			keepAll = false
 		}
-		eng.UpdateSymbols(pool, keepAll)
+		// [2026-09-28] UpdateSymbols 加 10s 超时: 内含 WS Stop+Start 网络调用, 堵时卡死 handleStart
+		updDone := make(chan struct{}, 1)
+		go func() {
+			defer func() { updDone <- struct{}{} }()
+			eng.UpdateSymbols(pool, keepAll)
+		}()
+		select {
+		case <-updDone:
+		case <-time.After(10 * time.Second):
+			logWarn("handlers", "UpdateSymbols 10s 超时, 继续启动")
+		}
 		eng.SetScanTopN(scanTopN)
 		logInfo("handlers", "[启动] 扫描池=%d币 scanTopN=%d (scanAll=%v)", len(pool), scanTopN, body.ScanAll)
 		// 更新杠杆

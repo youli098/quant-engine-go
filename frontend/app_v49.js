@@ -1546,7 +1546,7 @@ const app = createApp({
                 } catch {
                     return;
                 }
-                
+
                 try {
                     const response = await fetch(`${API_BASE}/api/autotrade/start`, {
                         method: 'POST',
