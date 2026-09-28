@@ -48,15 +48,13 @@ func SetLogLevel(lv LogLevel) {
 }
 
 // logf 统一格式化日志
+// [2026-09-28] 不用 _logMu: WS 冻结时 log.Printf 阻塞, _logMu 不释放导致所有日志调用堵死
 func logf(lv LogLevel, module, format string, args ...interface{}) {
-	_logMu.Lock()
-	minLevel := _logLevel
-	_logMu.Unlock()
-	if lv < minLevel {
+	if lv < _logLevel {
 		return
 	}
 	msg := fmt.Sprintf(format, args...)
-	log.Printf("[%s] [%s] %s", lv.String(), module, msg) // log.Printf 自带时间戳
+	log.Printf("[%s] [%s] %s", lv.String(), module, msg)
 }
 
 // 便捷方法
