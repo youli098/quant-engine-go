@@ -84,6 +84,7 @@ type Engine struct {
 	_zeroCandLogAt  atomic.Int64 // [2026-09-25 #16] 0候选节流日志时间戳(Unix秒), 5分钟一条
 	_monitorCycle   int
 	_lastMonitorLog time.Time // [2026-09-08] 持仓心跳改为30秒时间驱动(原价格驱动周期不定, 用户看不清持仓状态)
+	_lastBalLog     time.Time // [2026-09-28] 余额日志节流30秒(与持仓监控同频)
 	_budgetLogKey   string    // [2026-09-25 3-13] 开仓预算日志去重键
 	_budgetLogAt    time.Time // [2026-09-25 3-13] 开仓预算日志上次时间
 	_scanning       int32     // 原子标志：scanCycle是否正在运行（防止重入堆积）

@@ -449,7 +449,12 @@ func (e *Engine) SyncBalance() {
 			}
 		}
 	}
-	e.addLog(fmt.Sprintf("余额已同步: $%.2f (总权益 $%.2f)", e.getPaperBal(), e.getTotalEq()))
+	// [2026-09-28] 余额日志节流 30 秒(与持仓监控同频), 同步本身不减频
+	now32 := time.Now()
+	if now32.Sub(e._lastBalLog) >= 30*time.Second {
+		e._lastBalLog = now32
+		e.addLog(fmt.Sprintf("余额已同步: $%.2f (总权益 $%.2f)", e.getPaperBal(), e.getTotalEq()))
+	}
 }
 
 // SetLeverage 设置杠杆倍数

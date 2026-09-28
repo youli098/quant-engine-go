@@ -8,7 +8,6 @@ import (
 	"log"
 	"strings"
 	"sync"
-	"time"
 )
 
 // LogLevel 日志级别
@@ -57,8 +56,7 @@ func logf(lv LogLevel, module, format string, args ...interface{}) {
 		return
 	}
 	msg := fmt.Sprintf(format, args...)
-	ts := time.Now().Format("2006/01/02 15:04:05")
-	log.Printf("[%s] [%-5s] [%s] %s", ts, lv.String(), module, msg)
+	log.Printf("[%s] [%s] %s", lv.String(), module, msg) // log.Printf 自带时间戳
 }
 
 // 便捷方法

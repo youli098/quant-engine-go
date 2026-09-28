@@ -538,8 +538,24 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			wait.Minutes(), sig.Symbol)
 	}
 	if !e.client.IsDemo() {
-		if bid, ask, bErr := e.client.GetBestBidAsk(sig.Symbol); bErr == nil {
-			// 盘口过宽时跳过：差价本身就吃掉全部边际（单笔毛收益量级 0.1%）
+		// [2026-09-28 P0] 盘口查询加 2s 超时: doPublicRequest 最坏 3×(8s等令牌+10s HTTP)=57s,
+		//   WS 冻结→REST 兜底暴增→令牌队列堵死→OpenPosition 阻塞→主循环卡住→恶性循环。
+		//   拿不到盘口就跳过偏离检查(用信号价下单), 不能卡死主循环。
+		var bid, ask string
+		bookOK := false
+		bookCh := make(chan struct{}, 1)
+		go func() {
+			defer func() { bookCh <- struct{}{} }()
+			if b2, a2, bErr := e.client.GetBestBidAsk(sig.Symbol); bErr == nil {
+				bid, ask, bookOK = b2, a2, true
+			}
+		}()
+		select {
+		case <-bookCh:
+		case <-time.After(2 * time.Second):
+			// 盘口超时, 跳过偏离检查
+		}
+		if bookOK {
 			if b, a := parsePx(bid), parsePx(ask); b > 0 && a > b {
 				if spread := (a - b) / b * 100; spread > e.maxSpreadPct {
 					return out, fmt.Errorf("盘口过宽 %.3f%% > %.1f%%: %s",
