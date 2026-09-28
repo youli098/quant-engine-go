@@ -662,7 +662,22 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	if postOnly {
 		placeFn = e.client.PlaceOrderPostOnly
 	}
-	result, err := placeFn(sig.Symbol, ordSide, "", "limit", szStr, pxStr)
+	// [2026-09-28 P0] 下单加 15s 超时: doRequest 最坏 3×(3s令牌+10s HTTP+2s sleep)=45s,
+	//   加上 SetLeverage 4次重试(52s) + GetBestBidAsk(2s) = 总阻塞逼近看门狗 2min 阈值。
+	//   超时后返回错误, 不卡主循环。
+	var result *okx.OrderResult
+	var ordErr error
+	ordCh := make(chan struct{}, 1)
+	go func() {
+		defer func() { ordCh <- struct{}{} }()
+		result, ordErr = placeFn(sig.Symbol, ordSide, "", "limit", szStr, pxStr)
+	}()
+	select {
+	case <-ordCh:
+	case <-time.After(15 * time.Second):
+		return out, fmt.Errorf("下单超时15s: %s (限流/网络堵)", sig.Symbol)
+	}
+	err := ordErr
 	if err != nil {
 		// [2026-08-20 P0修复] OKX 错误码 51004 = 当前杠杆下超仓位上限。
 		// 例: BRETT 15x 上限 200,000 张, 引擎算出 202,835 张被拒。
