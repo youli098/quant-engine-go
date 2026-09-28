@@ -1,0 +1,2362 @@
+{
+  "version": "v6-aligned",
+  "generated_at": "2026-09-03T05:00:22.829747",
+  "model": "model_v6.json (zbt60-zero34, 60min标签)",
+  "categories": {
+    "z1_stable": {
+      "label": "Z1稳定信号(三窗)",
+      "desc": "三窗OOS(07-30~08-28, 各10天)均产生信号的币(信号层面稳定, 非成交PF筛选) | 共100币 | 严格对齐线上出场链重放验证",
+      "count": 100,
+      "coins": [
+        {
+          "symbol": "0G-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AAOI-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ADA-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AEHR-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AEON-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AERO-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AI-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ALAB-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AMAT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AMD-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "API3-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ARM-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ARX-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ASML-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AVAX-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AVGO-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AXS-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AXTI-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "AZTEC-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "BB-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "BE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "BIO-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "BRETT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "BSP-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "CC-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "CHIP-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "CORE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "CRCL-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "CRWD-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "CVX-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "DKNG-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "DOT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "EDGE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "EIGEN-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ENSO-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "FARTCOIN-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "FLNC-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "FLOW-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "GIGGLE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "GRT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "GRVT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "HIMS-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "HOME-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "INIT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "INTC-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "INTW-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "JELLYJELLY-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "JUP-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "KGEN-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "KITE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "KLAC-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "KORU-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "LRCX-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "MMT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "MUU-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "MVLL-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "NBIS-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "NEAR-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "NEO-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "OKTA-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "OL-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "OP-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "OPG-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ORDER-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "OSCR-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "PENDLE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "PI-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "PROVE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "PUMP-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "QCOM-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "RAVE-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "RDDT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "RIVER-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "RLS-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SAPIEN-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SENT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SHAZ-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SMCI-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SNOW-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SNXX-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SOON-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SOXL-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "SPX-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "STRK-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "STX-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "TER-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "TIA-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "TRUMP-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "TWLO-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "UVXY-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "WDC-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "WET-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "XAG-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ZAMA-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ZBT-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ZEC-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ZHIPU-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ZIL-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        },
+        {
+          "symbol": "ZKP-USDT-SWAP",
+          "pf": 0.0,
+          "trades": 0,
+          "wr": 0.0,
+          "buy_pf": 0.0,
+          "buy_t": 0,
+          "sell_pf": 0.0,
+          "sell_t": 0
+        }
+      ]
+    },
+    "z2_pf14": {
+      "label": "Z2-60min OOS PF≥1.4 (108币)",
+      "desc": "zbt60模型(60min标签窗口, 45天训练, 34维) OOS逐币PF>=1.4且>=10笔 共108币 [口径警示: OOS选币有选择偏差, 聚合PF1.87偏乐观, 用作优先监控名单]",
+      "count": 108,
+      "coins": [
+        {
+          "symbol": "APP-USDT-SWAP",
+          "pf": 215.848,
+          "trades": 13,
+          "wr": 92.3
+        },
+        {
+          "symbol": "TSM-USDT-SWAP",
+          "pf": 21.549,
+          "trades": 11,
+          "wr": 90.9
+        },
+        {
+          "symbol": "NG-USDT-SWAP",
+          "pf": 19.154,
+          "trades": 23,
+          "wr": 78.3
+        },
+        {
+          "symbol": "LRCX-USDT-SWAP",
+          "pf": 16.742,
+          "trades": 49,
+          "wr": 91.8
+        },
+        {
+          "symbol": "TRUTH-USDT-SWAP",
+          "pf": 15.397,
+          "trades": 38,
+          "wr": 84.2
+        },
+        {
+          "symbol": "JNJ-USDT-SWAP",
+          "pf": 12.4,
+          "trades": 11,
+          "wr": 90.9
+        },
+        {
+          "symbol": "LYTE-USDT-SWAP",
+          "pf": 11.821,
+          "trades": 71,
+          "wr": 78.9
+        },
+        {
+          "symbol": "EWY-USDT-SWAP",
+          "pf": 9.9,
+          "trades": 19,
+          "wr": 100.0
+        },
+        {
+          "symbol": "KR200-USDT-SWAP",
+          "pf": 9.9,
+          "trades": 18,
+          "wr": 100.0
+        },
+        {
+          "symbol": "TQQQ-USDT-SWAP",
+          "pf": 7.921,
+          "trades": 30,
+          "wr": 80.0
+        },
+        {
+          "symbol": "ISRG-USDT-SWAP",
+          "pf": 6.661,
+          "trades": 10,
+          "wr": 80.0
+        },
+        {
+          "symbol": "HPE-USDT-SWAP",
+          "pf": 6.583,
+          "trades": 34,
+          "wr": 79.4
+        },
+        {
+          "symbol": "MU-USDT-SWAP",
+          "pf": 6.297,
+          "trades": 75,
+          "wr": 73.3
+        },
+        {
+          "symbol": "OPENAI-USDT-SWAP",
+          "pf": 6.262,
+          "trades": 15,
+          "wr": 80.0
+        },
+        {
+          "symbol": "SHOP-USDT-SWAP",
+          "pf": 5.9,
+          "trades": 23,
+          "wr": 91.3
+        },
+        {
+          "symbol": "CIEN-USDT-SWAP",
+          "pf": 5.79,
+          "trades": 75,
+          "wr": 74.7
+        },
+        {
+          "symbol": "INTC-USDT-SWAP",
+          "pf": 5.681,
+          "trades": 92,
+          "wr": 65.2
+        },
+        {
+          "symbol": "TER-USDT-SWAP",
+          "pf": 5.663,
+          "trades": 65,
+          "wr": 78.5
+        },
+        {
+          "symbol": "SNDK-USDT-SWAP",
+          "pf": 5.626,
+          "trades": 197,
+          "wr": 76.6
+        },
+        {
+          "symbol": "TTWO-USDT-SWAP",
+          "pf": 5.212,
+          "trades": 18,
+          "wr": 72.2
+        },
+        {
+          "symbol": "MOONSHOT-USDT-SWAP",
+          "pf": 5.12,
+          "trades": 49,
+          "wr": 63.3
+        },
+        {
+          "symbol": "CRDO-USDT-SWAP",
+          "pf": 5.027,
+          "trades": 93,
+          "wr": 72.0
+        },
+        {
+          "symbol": "WDC-USDT-SWAP",
+          "pf": 4.867,
+          "trades": 72,
+          "wr": 68.1
+        },
+        {
+          "symbol": "BZ-USDT-SWAP",
+          "pf": 4.672,
+          "trades": 10,
+          "wr": 80.0
+        },
+        {
+          "symbol": "SKHY-USDT-SWAP",
+          "pf": 4.602,
+          "trades": 149,
+          "wr": 67.8
+        },
+        {
+          "symbol": "SNOW-USDT-SWAP",
+          "pf": 4.292,
+          "trades": 29,
+          "wr": 55.2
+        },
+        {
+          "symbol": "TSEM-USDT-SWAP",
+          "pf": 3.991,
+          "trades": 89,
+          "wr": 62.9
+        },
+        {
+          "symbol": "SQQQ-USDT-SWAP",
+          "pf": 3.921,
+          "trades": 31,
+          "wr": 67.7
+        },
+        {
+          "symbol": "AMD-USDT-SWAP",
+          "pf": 3.852,
+          "trades": 27,
+          "wr": 70.4
+        },
+        {
+          "symbol": "KLAC-USDT-SWAP",
+          "pf": 3.544,
+          "trades": 66,
+          "wr": 63.6
+        },
+        {
+          "symbol": "SAMSUNG-USDT-SWAP",
+          "pf": 3.498,
+          "trades": 108,
+          "wr": 60.2
+        },
+        {
+          "symbol": "WET-USDT-SWAP",
+          "pf": 3.482,
+          "trades": 176,
+          "wr": 69.3
+        },
+        {
+          "symbol": "OSCR-USDT-SWAP",
+          "pf": 3.407,
+          "trades": 97,
+          "wr": 60.8
+        },
+        {
+          "symbol": "GLW-USDT-SWAP",
+          "pf": 3.257,
+          "trades": 84,
+          "wr": 69.0
+        },
+        {
+          "symbol": "COHR-USDT-SWAP",
+          "pf": 3.129,
+          "trades": 137,
+          "wr": 69.3
+        },
+        {
+          "symbol": "DRAM-USDT-SWAP",
+          "pf": 3.099,
+          "trades": 66,
+          "wr": 51.5
+        },
+        {
+          "symbol": "TTMI-USDT-SWAP",
+          "pf": 2.871,
+          "trades": 109,
+          "wr": 67.0
+        },
+        {
+          "symbol": "NVDL-USDT-SWAP",
+          "pf": 2.715,
+          "trades": 28,
+          "wr": 67.9
+        },
+        {
+          "symbol": "TRUST-USDT-SWAP",
+          "pf": 2.618,
+          "trades": 187,
+          "wr": 61.5
+        },
+        {
+          "symbol": "MRNA-USDT-SWAP",
+          "pf": 2.569,
+          "trades": 119,
+          "wr": 64.7
+        },
+        {
+          "symbol": "INTW-USDT-SWAP",
+          "pf": 2.555,
+          "trades": 187,
+          "wr": 59.4
+        },
+        {
+          "symbol": "RAM-USDT-SWAP",
+          "pf": 2.553,
+          "trades": 195,
+          "wr": 63.6
+        },
+        {
+          "symbol": "UP-USDT-SWAP",
+          "pf": 2.439,
+          "trades": 384,
+          "wr": 64.8
+        },
+        {
+          "symbol": "ALAB-USDT-SWAP",
+          "pf": 2.432,
+          "trades": 93,
+          "wr": 64.5
+        },
+        {
+          "symbol": "KORU-USDT-SWAP",
+          "pf": 2.404,
+          "trades": 532,
+          "wr": 66.4
+        },
+        {
+          "symbol": "BEAT-USDT-SWAP",
+          "pf": 2.395,
+          "trades": 503,
+          "wr": 61.4
+        },
+        {
+          "symbol": "WOO-USDT-SWAP",
+          "pf": 2.39,
+          "trades": 174,
+          "wr": 62.6
+        },
+        {
+          "symbol": "CGNX-USDT-SWAP",
+          "pf": 2.352,
+          "trades": 18,
+          "wr": 77.8
+        },
+        {
+          "symbol": "WLFI-USDT-SWAP",
+          "pf": 2.329,
+          "trades": 264,
+          "wr": 63.3
+        },
+        {
+          "symbol": "CRWV-USDT-SWAP",
+          "pf": 2.296,
+          "trades": 87,
+          "wr": 66.7
+        },
+        {
+          "symbol": "YFI-USDT-SWAP",
+          "pf": 2.243,
+          "trades": 184,
+          "wr": 59.8
+        },
+        {
+          "symbol": "MUU-USDT-SWAP",
+          "pf": 2.241,
+          "trades": 242,
+          "wr": 61.2
+        },
+        {
+          "symbol": "BOT-USDT-SWAP",
+          "pf": 2.213,
+          "trades": 100,
+          "wr": 66.0
+        },
+        {
+          "symbol": "AT-USDT-SWAP",
+          "pf": 2.167,
+          "trades": 235,
+          "wr": 59.1
+        },
+        {
+          "symbol": "DELL-USDT-SWAP",
+          "pf": 2.151,
+          "trades": 53,
+          "wr": 60.4
+        },
+        {
+          "symbol": "MINIMAX-USDT-SWAP",
+          "pf": 2.13,
+          "trades": 153,
+          "wr": 58.2
+        },
+        {
+          "symbol": "ZBT-USDT-SWAP",
+          "pf": 2.13,
+          "trades": 243,
+          "wr": 63.0
+        },
+        {
+          "symbol": "SKUU-USDT-SWAP",
+          "pf": 2.13,
+          "trades": 280,
+          "wr": 63.9
+        },
+        {
+          "symbol": "AMAT-USDT-SWAP",
+          "pf": 2.09,
+          "trades": 56,
+          "wr": 58.9
+        },
+        {
+          "symbol": "AXTI-USDT-SWAP",
+          "pf": 2.076,
+          "trades": 217,
+          "wr": 64.1
+        },
+        {
+          "symbol": "ZRX-USDT-SWAP",
+          "pf": 2.057,
+          "trades": 271,
+          "wr": 63.1
+        },
+        {
+          "symbol": "LITE-USDT-SWAP",
+          "pf": 2.034,
+          "trades": 151,
+          "wr": 63.6
+        },
+        {
+          "symbol": "ZIL-USDT-SWAP",
+          "pf": 2.031,
+          "trades": 225,
+          "wr": 64.4
+        },
+        {
+          "symbol": "BSP-USDT-SWAP",
+          "pf": 2.003,
+          "trades": 101,
+          "wr": 71.3
+        },
+        {
+          "symbol": "XIAOMI-USDT-SWAP",
+          "pf": 1.967,
+          "trades": 16,
+          "wr": 68.8
+        },
+        {
+          "symbol": "SOXL-USDT-SWAP",
+          "pf": 1.889,
+          "trades": 396,
+          "wr": 60.1
+        },
+        {
+          "symbol": "AEHR-USDT-SWAP",
+          "pf": 1.835,
+          "trades": 220,
+          "wr": 63.6
+        },
+        {
+          "symbol": "AAOI-USDT-SWAP",
+          "pf": 1.83,
+          "trades": 243,
+          "wr": 63.0
+        },
+        {
+          "symbol": "BNB-USDT-SWAP",
+          "pf": 1.815,
+          "trades": 123,
+          "wr": 59.3
+        },
+        {
+          "symbol": "ROBO-USDT-SWAP",
+          "pf": 1.791,
+          "trades": 401,
+          "wr": 57.1
+        },
+        {
+          "symbol": "XTZ-USDT-SWAP",
+          "pf": 1.754,
+          "trades": 178,
+          "wr": 57.3
+        },
+        {
+          "symbol": "ARM-USDT-SWAP",
+          "pf": 1.729,
+          "trades": 83,
+          "wr": 54.2
+        },
+        {
+          "symbol": "NOK-USDT-SWAP",
+          "pf": 1.725,
+          "trades": 45,
+          "wr": 40.0
+        },
+        {
+          "symbol": "HYUNDAI-USDT-SWAP",
+          "pf": 1.716,
+          "trades": 22,
+          "wr": 72.7
+        },
+        {
+          "symbol": "OFC-USDT-SWAP",
+          "pf": 1.711,
+          "trades": 483,
+          "wr": 63.1
+        },
+        {
+          "symbol": "MARA-USDT-SWAP",
+          "pf": 1.709,
+          "trades": 23,
+          "wr": 69.6
+        },
+        {
+          "symbol": "MMT-USDT-SWAP",
+          "pf": 1.684,
+          "trades": 542,
+          "wr": 59.6
+        },
+        {
+          "symbol": "RIOT-USDT-SWAP",
+          "pf": 1.665,
+          "trades": 158,
+          "wr": 58.9
+        },
+        {
+          "symbol": "VVV-USDT-SWAP",
+          "pf": 1.65,
+          "trades": 740,
+          "wr": 61.1
+        },
+        {
+          "symbol": "SIMO-USDT-SWAP",
+          "pf": 1.626,
+          "trades": 93,
+          "wr": 61.3
+        },
+        {
+          "symbol": "HOME-USDT-SWAP",
+          "pf": 1.614,
+          "trades": 703,
+          "wr": 56.2
+        },
+        {
+          "symbol": "XLM-USDT-SWAP",
+          "pf": 1.608,
+          "trades": 308,
+          "wr": 53.6
+        },
+        {
+          "symbol": "TSLA-USDT-SWAP",
+          "pf": 1.602,
+          "trades": 15,
+          "wr": 66.7
+        },
+        {
+          "symbol": "AVGO-USDT-SWAP",
+          "pf": 1.592,
+          "trades": 23,
+          "wr": 60.9
+        },
+        {
+          "symbol": "OPG-USDT-SWAP",
+          "pf": 1.583,
+          "trades": 461,
+          "wr": 61.0
+        },
+        {
+          "symbol": "BILL-USDT-SWAP",
+          "pf": 1.578,
+          "trades": 438,
+          "wr": 61.4
+        },
+        {
+          "symbol": "MVLL-USDT-SWAP",
+          "pf": 1.571,
+          "trades": 304,
+          "wr": 59.5
+        },
+        {
+          "symbol": "INIT-USDT-SWAP",
+          "pf": 1.57,
+          "trades": 259,
+          "wr": 56.8
+        },
+        {
+          "symbol": "DKNG-USDT-SWAP",
+          "pf": 1.569,
+          "trades": 22,
+          "wr": 59.1
+        },
+        {
+          "symbol": "UNITREE-USDT-SWAP",
+          "pf": 1.569,
+          "trades": 281,
+          "wr": 55.5
+        },
+        {
+          "symbol": "ZRO-USDT-SWAP",
+          "pf": 1.564,
+          "trades": 579,
+          "wr": 60.3
+        },
+        {
+          "symbol": "SIGN-USDT-SWAP",
+          "pf": 1.54,
+          "trades": 405,
+          "wr": 58.8
+        },
+        {
+          "symbol": "JELLYJELLY-USDT-SWAP",
+          "pf": 1.517,
+          "trades": 270,
+          "wr": 57.0
+        },
+        {
+          "symbol": "SNXX-USDT-SWAP",
+          "pf": 1.516,
+          "trades": 467,
+          "wr": 59.5
+        },
+        {
+          "symbol": "CRWD-USDT-SWAP",
+          "pf": 1.501,
+          "trades": 58,
+          "wr": 58.6
+        },
+        {
+          "symbol": "RECALL-USDT-SWAP",
+          "pf": 1.486,
+          "trades": 245,
+          "wr": 49.8
+        },
+        {
+          "symbol": "HYPE-USDT-SWAP",
+          "pf": 1.47,
+          "trades": 678,
+          "wr": 56.5
+        },
+        {
+          "symbol": "RIVN-USDT-SWAP",
+          "pf": 1.459,
+          "trades": 35,
+          "wr": 65.7
+        },
+        {
+          "symbol": "SOFTBANK-USDT-SWAP",
+          "pf": 1.453,
+          "trades": 37,
+          "wr": 64.9
+        },
+        {
+          "symbol": "LAB-USDT-SWAP",
+          "pf": 1.453,
+          "trades": 615,
+          "wr": 57.6
+        },
+        {
+          "symbol": "CXMT-USDT-SWAP",
+          "pf": 1.448,
+          "trades": 117,
+          "wr": 59.0
+        },
+        {
+          "symbol": "HBAR-USDT-SWAP",
+          "pf": 1.426,
+          "trades": 459,
+          "wr": 56.6
+        },
+        {
+          "symbol": "OPN-USDT-SWAP",
+          "pf": 1.426,
+          "trades": 543,
+          "wr": 52.3
+        },
+        {
+          "symbol": "ORCL-USDT-SWAP",
+          "pf": 1.416,
+          "trades": 35,
+          "wr": 42.9
+        },
+        {
+          "symbol": "IRYS-USDT-SWAP",
+          "pf": 1.414,
+          "trades": 229,
+          "wr": 56.3
+        },
+        {
+          "symbol": "KAITO-USDT-SWAP",
+          "pf": 1.412,
+          "trades": 559,
+          "wr": 56.2
+        },
+        {
+          "symbol": "APE-USDT-SWAP",
+          "pf": 1.405,
+          "trades": 453,
+          "wr": 60.9
+        },
+        {
+          "symbol": "GRAM-USDT-SWAP",
+          "pf": 1.401,
+          "trades": 329,
+          "wr": 52.6
+        }
+      ]
+    },
+    "z1_pf14": {
+      "label": "Z1 OOS PF≥1.4 (无泄漏34维)",
+      "desc": "z1模型(walk-forward OOS 30天, 不限仓) 逐币PF>=1.4且>=10笔 共98币 [注意: 选自负EV池(系统PF0.89), 前瞻持续性未证实, 仅观察用]",
+      "count": 98,
+      "coins": [
+        {
+          "symbol": "BE-USDT-SWAP",
+          "pf": 44.7,
+          "trades": 13,
+          "wr": 84.6,
+          "net": 17.15
+        },
+        {
+          "symbol": "POPCAT-USDT-SWAP",
+          "pf": 12.21,
+          "trades": 28,
+          "wr": 85.7,
+          "net": 22.95
+        },
+        {
+          "symbol": "MU-USDT-SWAP",
+          "pf": 11.19,
+          "trades": 10,
+          "wr": 80.0,
+          "net": 7.15
+        },
+        {
+          "symbol": "ZIL-USDT-SWAP",
+          "pf": 10.54,
+          "trades": 32,
+          "wr": 78.1,
+          "net": 22.34
+        },
+        {
+          "symbol": "RDDT-USDT-SWAP",
+          "pf": 9.87,
+          "trades": 10,
+          "wr": 60.0,
+          "net": 6.23
+        },
+        {
+          "symbol": "HOME-USDT-SWAP",
+          "pf": 8.81,
+          "trades": 22,
+          "wr": 86.4,
+          "net": 15.35
+        },
+        {
+          "symbol": "GRVT-USDT-SWAP",
+          "pf": 7.98,
+          "trades": 22,
+          "wr": 77.3,
+          "net": 15.67
+        },
+        {
+          "symbol": "MORPHO-USDT-SWAP",
+          "pf": 7.96,
+          "trades": 13,
+          "wr": 76.9,
+          "net": 6.62
+        },
+        {
+          "symbol": "API3-USDT-SWAP",
+          "pf": 6.91,
+          "trades": 21,
+          "wr": 71.4,
+          "net": 10.88
+        },
+        {
+          "symbol": "GALA-USDT-SWAP",
+          "pf": 6.84,
+          "trades": 15,
+          "wr": 66.7,
+          "net": 13.99
+        },
+        {
+          "symbol": "BERA-USDT-SWAP",
+          "pf": 5.52,
+          "trades": 24,
+          "wr": 83.3,
+          "net": 17.59
+        },
+        {
+          "symbol": "USELESS-USDT-SWAP",
+          "pf": 5.08,
+          "trades": 19,
+          "wr": 73.7,
+          "net": 25.63
+        },
+        {
+          "symbol": "VVV-USDT-SWAP",
+          "pf": 4.58,
+          "trades": 18,
+          "wr": 72.2,
+          "net": 8.59
+        },
+        {
+          "symbol": "MMT-USDT-SWAP",
+          "pf": 4.55,
+          "trades": 18,
+          "wr": 83.3,
+          "net": 8.21
+        },
+        {
+          "symbol": "IREN-USDT-SWAP",
+          "pf": 4.35,
+          "trades": 14,
+          "wr": 71.4,
+          "net": 6.47
+        },
+        {
+          "symbol": "LYTE-USDT-SWAP",
+          "pf": 4.32,
+          "trades": 11,
+          "wr": 81.8,
+          "net": 5.51
+        },
+        {
+          "symbol": "BABY-USDT-SWAP",
+          "pf": 3.86,
+          "trades": 18,
+          "wr": 61.1,
+          "net": 9.06
+        },
+        {
+          "symbol": "ORDER-USDT-SWAP",
+          "pf": 3.59,
+          "trades": 19,
+          "wr": 78.9,
+          "net": 6.5
+        },
+        {
+          "symbol": "BNB-USDT-SWAP",
+          "pf": 3.48,
+          "trades": 12,
+          "wr": 66.7,
+          "net": 3.18
+        },
+        {
+          "symbol": "XTZ-USDT-SWAP",
+          "pf": 3.44,
+          "trades": 29,
+          "wr": 58.6,
+          "net": 12.66
+        },
+        {
+          "symbol": "KGEN-USDT-SWAP",
+          "pf": 3.4,
+          "trades": 28,
+          "wr": 67.9,
+          "net": 10.35
+        },
+        {
+          "symbol": "RLS-USDT-SWAP",
+          "pf": 3.39,
+          "trades": 16,
+          "wr": 75.0,
+          "net": 6.03
+        },
+        {
+          "symbol": "LITE-USDT-SWAP",
+          "pf": 3.27,
+          "trades": 14,
+          "wr": 64.3,
+          "net": 8.34
+        },
+        {
+          "symbol": "WCT-USDT-SWAP",
+          "pf": 3.13,
+          "trades": 17,
+          "wr": 70.6,
+          "net": 5.35
+        },
+        {
+          "symbol": "CRWV-USDT-SWAP",
+          "pf": 3.08,
+          "trades": 13,
+          "wr": 84.6,
+          "net": 6.31
+        },
+        {
+          "symbol": "SNDK-USDT-SWAP",
+          "pf": 3.0,
+          "trades": 10,
+          "wr": 50.0,
+          "net": 5.28
+        },
+        {
+          "symbol": "MRVL-USDT-SWAP",
+          "pf": 2.94,
+          "trades": 13,
+          "wr": 69.2,
+          "net": 2.9
+        },
+        {
+          "symbol": "EGLD-USDT-SWAP",
+          "pf": 2.88,
+          "trades": 21,
+          "wr": 76.2,
+          "net": 10.39
+        },
+        {
+          "symbol": "OL-USDT-SWAP",
+          "pf": 2.83,
+          "trades": 12,
+          "wr": 50.0,
+          "net": 6.2
+        },
+        {
+          "symbol": "ANIME-USDT-SWAP",
+          "pf": 2.83,
+          "trades": 18,
+          "wr": 88.9,
+          "net": 5.58
+        },
+        {
+          "symbol": "JELLYJELLY-USDT-SWAP",
+          "pf": 2.75,
+          "trades": 19,
+          "wr": 63.2,
+          "net": 4.89
+        },
+        {
+          "symbol": "AIXBT-USDT-SWAP",
+          "pf": 2.72,
+          "trades": 19,
+          "wr": 68.4,
+          "net": 9.02
+        },
+        {
+          "symbol": "OPG-USDT-SWAP",
+          "pf": 2.71,
+          "trades": 26,
+          "wr": 65.4,
+          "net": 9.84
+        },
+        {
+          "symbol": "SIGN-USDT-SWAP",
+          "pf": 2.58,
+          "trades": 19,
+          "wr": 78.9,
+          "net": 7.83
+        },
+        {
+          "symbol": "RECALL-USDT-SWAP",
+          "pf": 2.53,
+          "trades": 25,
+          "wr": 64.0,
+          "net": 10.92
+        },
+        {
+          "symbol": "PENG-USDT-SWAP",
+          "pf": 2.51,
+          "trades": 13,
+          "wr": 53.8,
+          "net": 5.28
+        },
+        {
+          "symbol": "EDEN-USDT-SWAP",
+          "pf": 2.49,
+          "trades": 28,
+          "wr": 67.9,
+          "net": 14.71
+        },
+        {
+          "symbol": "MOVE-USDT-SWAP",
+          "pf": 2.49,
+          "trades": 21,
+          "wr": 66.7,
+          "net": 11.82
+        },
+        {
+          "symbol": "NBIS-USDT-SWAP",
+          "pf": 2.48,
+          "trades": 16,
+          "wr": 87.5,
+          "net": 8.91
+        },
+        {
+          "symbol": "PROVE-USDT-SWAP",
+          "pf": 2.47,
+          "trades": 18,
+          "wr": 66.7,
+          "net": 5.04
+        },
+        {
+          "symbol": "ME-USDT-SWAP",
+          "pf": 2.45,
+          "trades": 16,
+          "wr": 87.5,
+          "net": 4.37
+        },
+        {
+          "symbol": "TER-USDT-SWAP",
+          "pf": 2.41,
+          "trades": 12,
+          "wr": 66.7,
+          "net": 5.81
+        },
+        {
+          "symbol": "KAT-USDT-SWAP",
+          "pf": 2.3,
+          "trades": 22,
+          "wr": 72.7,
+          "net": 5.99
+        },
+        {
+          "symbol": "AI-USDT-SWAP",
+          "pf": 2.29,
+          "trades": 22,
+          "wr": 59.1,
+          "net": 4.78
+        },
+        {
+          "symbol": "SUSHI-USDT-SWAP",
+          "pf": 2.26,
+          "trades": 27,
+          "wr": 66.7,
+          "net": 7.23
+        },
+        {
+          "symbol": "FLNC-USDT-SWAP",
+          "pf": 2.23,
+          "trades": 13,
+          "wr": 69.2,
+          "net": 4.97
+        },
+        {
+          "symbol": "ENA-USDT-SWAP",
+          "pf": 2.21,
+          "trades": 28,
+          "wr": 67.9,
+          "net": 10.66
+        },
+        {
+          "symbol": "SPACE-USDT-SWAP",
+          "pf": 2.21,
+          "trades": 24,
+          "wr": 75.0,
+          "net": 6.05
+        },
+        {
+          "symbol": "CRV-USDT-SWAP",
+          "pf": 2.16,
+          "trades": 20,
+          "wr": 70.0,
+          "net": 5.53
+        },
+        {
+          "symbol": "GMT-USDT-SWAP",
+          "pf": 2.08,
+          "trades": 26,
+          "wr": 65.4,
+          "net": 7.58
+        },
+        {
+          "symbol": "AAOI-USDT-SWAP",
+          "pf": 2.02,
+          "trades": 25,
+          "wr": 72.0,
+          "net": 10.97
+        },
+        {
+          "symbol": "BEAT-USDT-SWAP",
+          "pf": 2.0,
+          "trades": 16,
+          "wr": 56.2,
+          "net": 8.31
+        },
+        {
+          "symbol": "UB-USDT-SWAP",
+          "pf": 1.93,
+          "trades": 20,
+          "wr": 75.0,
+          "net": 7.64
+        },
+        {
+          "symbol": "BARD-USDT-SWAP",
+          "pf": 1.91,
+          "trades": 22,
+          "wr": 68.2,
+          "net": 4.23
+        },
+        {
+          "symbol": "BICO-USDT-SWAP",
+          "pf": 1.91,
+          "trades": 24,
+          "wr": 58.3,
+          "net": 11.56
+        },
+        {
+          "symbol": "FOGO-USDT-SWAP",
+          "pf": 1.9,
+          "trades": 22,
+          "wr": 72.7,
+          "net": 3.78
+        },
+        {
+          "symbol": "RIOT-USDT-SWAP",
+          "pf": 1.9,
+          "trades": 25,
+          "wr": 60.0,
+          "net": 5.68
+        },
+        {
+          "symbol": "AAVE-USDT-SWAP",
+          "pf": 1.88,
+          "trades": 17,
+          "wr": 76.5,
+          "net": 6.35
+        },
+        {
+          "symbol": "YFI-USDT-SWAP",
+          "pf": 1.87,
+          "trades": 27,
+          "wr": 66.7,
+          "net": 5.25
+        },
+        {
+          "symbol": "INTW-USDT-SWAP",
+          "pf": 1.86,
+          "trades": 20,
+          "wr": 75.0,
+          "net": 11.58
+        },
+        {
+          "symbol": "CVX-USDT-SWAP",
+          "pf": 1.82,
+          "trades": 27,
+          "wr": 77.8,
+          "net": 7.56
+        },
+        {
+          "symbol": "NEAR-USDT-SWAP",
+          "pf": 1.82,
+          "trades": 26,
+          "wr": 61.5,
+          "net": 8.08
+        },
+        {
+          "symbol": "OPN-USDT-SWAP",
+          "pf": 1.8,
+          "trades": 17,
+          "wr": 70.6,
+          "net": 3.61
+        },
+        {
+          "symbol": "ASTER-USDT-SWAP",
+          "pf": 1.78,
+          "trades": 15,
+          "wr": 53.3,
+          "net": 3.04
+        },
+        {
+          "symbol": "CFX-USDT-SWAP",
+          "pf": 1.77,
+          "trades": 23,
+          "wr": 60.9,
+          "net": 5.34
+        },
+        {
+          "symbol": "LINEA-USDT-SWAP",
+          "pf": 1.75,
+          "trades": 22,
+          "wr": 59.1,
+          "net": 5.31
+        },
+        {
+          "symbol": "PIPPIN-USDT-SWAP",
+          "pf": 1.75,
+          "trades": 24,
+          "wr": 58.3,
+          "net": 5.85
+        },
+        {
+          "symbol": "AT-USDT-SWAP",
+          "pf": 1.74,
+          "trades": 18,
+          "wr": 83.3,
+          "net": 5.81
+        },
+        {
+          "symbol": "CBRS-USDT-SWAP",
+          "pf": 1.74,
+          "trades": 15,
+          "wr": 53.3,
+          "net": 3.44
+        },
+        {
+          "symbol": "OSCR-USDT-SWAP",
+          "pf": 1.73,
+          "trades": 19,
+          "wr": 57.9,
+          "net": 2.49
+        },
+        {
+          "symbol": "ICP-USDT-SWAP",
+          "pf": 1.73,
+          "trades": 27,
+          "wr": 66.7,
+          "net": 4.25
+        },
+        {
+          "symbol": "ZHIPU-USDT-SWAP",
+          "pf": 1.72,
+          "trades": 37,
+          "wr": 67.6,
+          "net": 13.84
+        },
+        {
+          "symbol": "NEO-USDT-SWAP",
+          "pf": 1.67,
+          "trades": 26,
+          "wr": 61.5,
+          "net": 4.17
+        },
+        {
+          "symbol": "SKUU-USDT-SWAP",
+          "pf": 1.67,
+          "trades": 20,
+          "wr": 80.0,
+          "net": 6.16
+        },
+        {
+          "symbol": "WOO-USDT-SWAP",
+          "pf": 1.67,
+          "trades": 28,
+          "wr": 64.3,
+          "net": 6.23
+        },
+        {
+          "symbol": "LAYER-USDT-SWAP",
+          "pf": 1.66,
+          "trades": 25,
+          "wr": 60.0,
+          "net": 2.82
+        },
+        {
+          "symbol": "METIS-USDT-SWAP",
+          "pf": 1.64,
+          "trades": 22,
+          "wr": 59.1,
+          "net": 5.03
+        },
+        {
+          "symbol": "KSM-USDT-SWAP",
+          "pf": 1.64,
+          "trades": 25,
+          "wr": 72.0,
+          "net": 5.97
+        },
+        {
+          "symbol": "SKHYNIX-USDT-SWAP",
+          "pf": 1.63,
+          "trades": 15,
+          "wr": 80.0,
+          "net": 3.49
+        },
+        {
+          "symbol": "SHIB-USDT-SWAP",
+          "pf": 1.63,
+          "trades": 18,
+          "wr": 66.7,
+          "net": 3.07
+        },
+        {
+          "symbol": "BSB-USDT-SWAP",
+          "pf": 1.62,
+          "trades": 23,
+          "wr": 65.2,
+          "net": 4.57
+        },
+        {
+          "symbol": "STX-USDT-SWAP",
+          "pf": 1.61,
+          "trades": 33,
+          "wr": 72.7,
+          "net": 7.2
+        },
+        {
+          "symbol": "RVN-USDT-SWAP",
+          "pf": 1.59,
+          "trades": 24,
+          "wr": 66.7,
+          "net": 4.58
+        },
+        {
+          "symbol": "TRIA-USDT-SWAP",
+          "pf": 1.56,
+          "trades": 17,
+          "wr": 64.7,
+          "net": 4.47
+        },
+        {
+          "symbol": "RENDER-USDT-SWAP",
+          "pf": 1.56,
+          "trades": 26,
+          "wr": 61.5,
+          "net": 3.83
+        },
+        {
+          "symbol": "H-USDT-SWAP",
+          "pf": 1.54,
+          "trades": 30,
+          "wr": 60.0,
+          "net": 9.71
+        },
+        {
+          "symbol": "NMR-USDT-SWAP",
+          "pf": 1.54,
+          "trades": 23,
+          "wr": 69.6,
+          "net": 3.56
+        },
+        {
+          "symbol": "TRUST-USDT-SWAP",
+          "pf": 1.52,
+          "trades": 18,
+          "wr": 61.1,
+          "net": 3.54
+        },
+        {
+          "symbol": "MET-USDT-SWAP",
+          "pf": 1.49,
+          "trades": 18,
+          "wr": 77.8,
+          "net": 5.19
+        },
+        {
+          "symbol": "AXS-USDT-SWAP",
+          "pf": 1.48,
+          "trades": 23,
+          "wr": 65.2,
+          "net": 3.45
+        },
+        {
+          "symbol": "SIMO-USDT-SWAP",
+          "pf": 1.48,
+          "trades": 15,
+          "wr": 66.7,
+          "net": 2.33
+        },
+        {
+          "symbol": "SOXS-USDT-SWAP",
+          "pf": 1.48,
+          "trades": 11,
+          "wr": 54.5,
+          "net": 1.82
+        },
+        {
+          "symbol": "AEVO-USDT-SWAP",
+          "pf": 1.47,
+          "trades": 21,
+          "wr": 47.6,
+          "net": 5.23
+        },
+        {
+          "symbol": "LIT-USDT-SWAP",
+          "pf": 1.45,
+          "trades": 21,
+          "wr": 71.4,
+          "net": 3.77
+        },
+        {
+          "symbol": "FWDI-USDT-SWAP",
+          "pf": 1.44,
+          "trades": 20,
+          "wr": 60.0,
+          "net": 3.05
+        },
+        {
+          "symbol": "JUP-USDT-SWAP",
+          "pf": 1.42,
+          "trades": 20,
+          "wr": 65.0,
+          "net": 2.92
+        },
+        {
+          "symbol": "ZORA-USDT-SWAP",
+          "pf": 1.42,
+          "trades": 47,
+          "wr": 61.7,
+          "net": 12.98
+        },
+        {
+          "symbol": "SNX-USDT-SWAP",
+          "pf": 1.4,
+          "trades": 27,
+          "wr": 74.1,
+          "net": 2.43
+        }
+      ]
+    }
+  }
+}

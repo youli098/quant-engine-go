@@ -1,0 +1,102 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+)
+
+// OKXConfig OKX API配置
+type OKXConfig struct {
+	APIKey     string `json:"api_key"`
+	SecretKey  string `json:"secret_key"`
+	Passphrase string `json:"passphrase"`
+	Demo       bool   `json:"demo"`
+}
+
+// Config 系统配置
+type Config struct {
+	OKX          OKXConfig `json:"okx"`
+	OKXReal      OKXConfig `json:"okx_real"`
+	Symbols      []string  `json:"symbols"`
+	TradeType    string    `json:"trade_type"`
+	Proxy        string    `json:"proxy"`
+	MaxPositions int       `json:"max_positions"`
+	MarginMode   string    `json:"margin_mode"`
+	// 均值回归参数
+	MRDevThreshold    float64 `json:"mr_dev_threshold"`      // 偏离阈值%
+	MRSLPct           float64 `json:"mr_sl_pct"`             // 止损%（兼容旧字段，已废弃：实际SL由ATR自适应）
+	MRTPPct           float64 `json:"mr_tp_pct"`             // 止盈%（兼容旧字段，已废弃）
+	MRMaxHoldMin      int     `json:"mr_max_hold_min"`       // 最大持仓分钟(兼容旧字段, 未单独指定时做多/做空都用它)
+	MRMaxHoldMinLong  int     `json:"mr_max_hold_min_long"`  // 做多最大持仓分钟(真实生效, 引擎HoldMaxMin基数)
+	MRMaxHoldMinShort int     `json:"mr_max_hold_min_short"` // 做空最大持仓分钟(真实生效)
+	MRFee             float64 `json:"mr_fee"`
+	// === ATR自适应SL/TP/DEV倍数（config为唯一权威源，覆盖原signal.go硬编码const）===
+	SlAtrMult       float64 `json:"sl_atr_mult"`        // 做空止损 = SlAtrMult × ATR%
+	SlAtrMultLong   float64 `json:"sl_atr_mult_long"`   // 做多止损 = SlAtrMultLong × ATR%
+	TpAtrMult       float64 `json:"tp_atr_mult"`        // 做多/做空止盈 = TpAtrMult × ATR%
+	DevAtrMult      float64 `json:"dev_atr_mult"`       // 做多入场偏离 = DevAtrMult × ATR%
+	DevAtrMultShort float64 `json:"dev_atr_mult_short"` // 做空入场偏离 = DevAtrMultShort × ATR%
+	AtrFloorLong    float64 `json:"atr_floor_long"`     // 做多ATR准入下限%
+	AtrFloorShort   float64 `json:"atr_floor_short"`    // 做空ATR准入下限%
+	SlFloorPct      float64 `json:"sl_floor_pct"`       // 止损夹取下限%（防低波动币SL过窄被秒止损）
+	// 趋势跟随EMA参数
+	EmaFast  float64 `json:"ema_fast"` // 趋势EMA快线周期（默认10）
+	EmaSlow  float64 `json:"ema_slow"` // 趋势EMA慢线周期（默认30）
+	Leverage int     `json:"leverage"` // 杠杆倍数
+	// 仓位规模：按权益百分比分配保证金，随余额自动缩放
+	// [2026-09-12 P0-4修复] Risk: 全部"跟钱有关"的运行参数集中于此。
+	// 启动时(main.go applyRiskConfig)注入为环境变量默认值 —— env 已设置则不覆盖,
+	// 所以 start_veto.bat 仍可临时覆盖, 但**双击 exe 也能拿到正确配置**
+	// (此前 VOL_GATE_K/TRADE_HOURS/ALLOW_SHORT 等只活在 bat 里, 不走 bat 启动即静默用默认值,
+	//  实测导致波动率门 VOL_GATE_K=0 被静默关闭)。
+	// 用 map 而非 struct: 新增参数只改 config.json, 不必改代码。
+	Risk map[string]interface{} `json:"risk"`
+	// MarginPerPosPct: 每仓目标保证金 = 总权益 × 该百分比
+	//   $100权益 × 20% = 每仓$20（旧的"权益50%名义值上限"会把它压到$3.5）
+	// MaxAccountLeverage: 全账户名义值总和 / 总权益 的上限，唯一的总敞口刹车
+	//   4仓 × $20保证金 × 16x = $1280 名义值 = 11.3倍，设12留一点余量
+	MarginPerPosPct    float64 `json:"margin_per_pos_pct"`
+	WSCandidateLimit   float64 `json:"ws_candidate_limit"` // WS候选订阅上限(单IP推流安全区), 0或负=用默认120
+	MaxAccountLeverage float64 `json:"max_account_leverage"`
+	// 盘口差价上限%：买卖价差超过此值的币不开仓（开仓即付掉全部边际必亏）。
+	// 不写死——中等流动性币(如TTMI 1.265%)会被0.5%误杀，僵尸币(>5%)仍需拦截。
+	MaxSpreadPct float64 `json:"max_spread_pct"`
+}
+
+// Load 加载配置文件
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	cfg := &Config{
+		MaxPositions:      6,
+		MRSLPct:           2.0,
+		MRTPPct:           3.0,
+		MRMaxHoldMin:      30, // 兼容旧字段默认(若未单独配置long/short则用此值)
+		MRMaxHoldMinLong:  30, // [P0 Fix] 对齐回测最优30min(20币OOS PF=1.985)
+		MRMaxHoldMinShort: 30, // [P0 Fix] 对齐回测最优30min
+		MRFee:             0.0004,
+		// ATR自适应参数（config唯一权威源，对齐原signal.go const默认值）
+		SlAtrMult:       6.0,  // 做空止损倍数
+		SlAtrMultLong:   12.0, // 做多止损倍数
+		TpAtrMult:       8.0,  // 止盈倍数
+		DevAtrMult:      2.5,  // 做多入场偏离倍数
+		DevAtrMultShort: 2.5,  // 做空入场偏离倍数
+		AtrFloorLong:    0.35, // 做多ATR准入下限
+		AtrFloorShort:   0.25, // 做空ATR准入下限
+		SlFloorPct:      3.0,  // 止损夹取下限（防低波动币SL过窄被秒止损；与signal.go const=3.0一致，config可直接覆盖）
+		// 趋势跟随EMA参数（对齐独立回测器：快线10/慢线20）
+		EmaFast: 10.0, // 趋势EMA快线周期
+		EmaSlow: 20.0, // 趋势EMA慢线周期（独立回测器最优20）
+		// 每仓保证金 = 总权益的20%（$100权益→每仓$20，4仓共占80%）
+		MarginPerPosPct: 0.20,
+		// 全账户名义值上限 = 总权益的13倍（4仓×20%×16x = 12.8倍，留一点余量）
+		MaxAccountLeverage: 13.0,
+		MaxSpreadPct:       1.5, // 盘口差价上限%：放过中等流动性币(TTMI 1.265%)，仍拦僵尸币(>5%)
+	}
+	if err := json.Unmarshal(data, cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}

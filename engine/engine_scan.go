@@ -1,0 +1,757 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"quant-engine/okx"
+	"quant-engine/signal"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+
+func (e *Engine) scanCycle() {
+	// 分批扫描：每批100个币种
+	batchSize := 100
+	if e._scanBatchSize > 0 {
+		batchSize = e._scanBatchSize
+	}
+	e.mu.RLock()
+	syms := make([]string, len(e.symbols))
+	copy(syms, e.symbols)
+	e.mu.RUnlock()
+	// [2026-09-03] 扫描池上限: 默认取模型列表PF前200(scanTopN=200), 0=扫描全部(前端全选)
+	if e.scanTopN > 0 && len(syms) > e.scanTopN {
+		syms = syms[:e.scanTopN]
+	}
+	total := len(syms)
+	if total == 0 {
+		return
+	}
+	start := e._scanOffset % total
+	end := start + batchSize
+	if end > total {
+		end = total
+	}
+	batch := syms[start:end]
+	e._scanOffset = end % total // 下一轮从这里开始
+
+	// [2026-09-18 B1] 满仓时不再整轮 return。
+	// 旧逻辑: CAP 满 → 扫描周期直接结束 → 连 ML 推理都不做，且 _scanOffset 仍前进
+	//   ⇒ 满仓期间整批符号被“烧掉”却不评估；空位释放后只能从下一批冷启动。
+	// 回放器(aligned_rigid): 每根 bar 都评估信号，满仓只禁止开新仓。
+	// 对齐语义: 满仓仍评估/统计候选，Phase2 无空位则不开仓。
+	// 不排队陈旧信号 —— 回放只在当前 bar 有信号且有空位时成交。
+	// [2026-08-19 修复P2-1] 持仓数仍用 GetPositions()，不把 pending 双计。
+	totalActive := len(e.executor.GetPositions())
+	slotsFullAtStart := totalActive >= e.getDynamicMaxPos()
+	if slotsFullAtStart {
+		if !e.lastWasFull {
+			e.addLog(fmt.Sprintf("[满仓评估] 仓位满 %d/%d，本轮只评估不开仓（B1对齐回放）",
+				totalActive, e.getDynamicMaxPos()))
+			e.lastWasFull = true
+		}
+	} else if e.lastWasFull {
+		e.addLog(fmt.Sprintf("[恢复] 仓位未满 %d/%d，恢复开仓", totalActive, e.getDynamicMaxPos()))
+		e.lastWasFull = false
+	}
+	// 可用余额不足以开最低仓：仍可评估（保持与回放的信号覆盖），但 Phase2 禁止开仓。
+	balTooLow := e.getPaperBal() < 0.5
+
+	// 预提取黑名单（一次加锁，Phase 1 goroutine不碰executor锁）
+	e.executor.PrepareCooldownSnapshot()
+
+	// Phase 1: 并行信号评估（纯缓存+CPU，不碰executor锁）
+	type sigResult struct {
+		sig    *signal.Signal
+		symbol string
+		price  float64
+	}
+	var mu sync.Mutex
+	var candidates []sigResult
+	sem := make(chan struct{}, 15)
+
+	var wg sync.WaitGroup
+	for _, sym := range batch {
+		// 冷却/黑名单检查：跳过，不浪费API调用（用快照，无锁）
+		// [2026-09-25 #16] 原局部 nCool 只算不报, 改全局计数进5分钟摘要
+		if e.executor.IsCooldownFast(sym) {
+			e._scanCool.Add(1)
+			continue
+		}
+		// 信号冷却：该币近期因杠杆刹车等未开仓，短期不再重复EvaluateMTF（防刷屏+省算力）
+		// [2026-09-25 #16] 原命中完全无计数, 是漏斗里最大的一块盲区
+		e.signalCooldownMu.RLock()
+		coolUntil, cooled := e.signalCooldown[sym]
+		e.signalCooldownMu.RUnlock()
+		if cooled && time.Now().Unix() < coolUntil {
+			e._scanSigCool.Add(1)
+			continue
+		}
+		// 有持仓的跳过（平仓由盈利回撤/移动止损/SL/超时负责，不再做信号反转检查）
+		// [2026-09-01 修复] 不用本地positions map副本,改用线程安全的GetPosition
+		// 避免positions浅拷贝中的Position指针被UpdatePositionField并发修改导致的数据竞争
+		if e.executor.GetPosition(sym) != nil {
+			e._scanHold.Add(1)
+			continue
+		}
+
+		wg.Add(1)
+		go func(symbol string) {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 2048)
+					n := runtime.Stack(buf, false)
+					logError("engine-scan", "[扫描PANIC] %s: %v\n%s", symbol, r, buf[:n])
+				}
+			}()
+
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			// 获取价格：用 freshPrice（带WS冻价检测+REST兜底），避免用冻结的WS旧价开仓导致"开完即亏"
+			// 之前用裸 e.ws.GetPrice 且只判Timestamp，冻价(假活跃)会通过→用过期价开仓
+			md := e.freshPrice(symbol)
+			if md == nil || md.Price <= 0 || time.Since(md.Timestamp) > priceStaleMax {
+				e._scanPriceSkip.Add(1)
+				return // WS价缺失/过期：本轮跳过，等freshAllPrices兜底或WS恢复推送
+			}
+
+			// 获取K线缓存状态（4H warmupCache 已被策略路由器的 extra 参数替代，这里仅检查存在性）
+			e._warmupCacheMu.RLock()
+			_, hasCache := e.warmupCache[symbol]
+			e._warmupCacheMu.RUnlock()
+			if !hasCache {
+				// [2026-09-16] 原静默 return, 覆盖不足时无任何日志 → 与「信号荒」无法区分。
+				// 限流: 每币每 10 分钟最多打一条, 避免 4H 预热未完成时刷屏。
+				e._scan4hSkip.Add(1)
+				e._no4HMu.Lock()
+				last, ok := e._no4HLogAt[symbol]
+				now := time.Now().Unix()
+				if !ok || now-last > 600 {
+					e._no4HLogAt[symbol] = now
+					logWarn("engine-scan", "[扫描跳过] %s 无4H缓存(warmup未就绪), 本轮不评估", symbol)
+				}
+				e._no4HMu.Unlock()
+				return // 缓存没命中直接跳过，不调REST API
+			}
+
+			// 费率检查已禁用（每8小时才结算一次，REST API调用拖慢扫描）
+			// 费率风险由OCO止损单控制，不需要扫描时过滤
+
+			// 获取实时数据 (funding rate + OBI)
+			// [2026-09-18 P1] 移除逐币REST(funding+OBI)，改用30分钟批量缓存。
+			// 原因: 400+候选币×2次REST=800+/轮=~27次/秒，超OKX限流(10/s)。
+			// funding每8h结算，30min缓存足够；OBI只对持仓币有意义(已有2s ticker)。
+			// e.FetchRealtimeData(symbol)
+
+			// 再次检查黑名单（用快照，无锁）
+			if e.executor.IsCooldownFast(symbol) {
+				return
+			}
+
+			// 多策略路由: 根据市场状态选择策略
+			regime := e.GetRegime(symbol)
+			// 读取5m/1H/15m缓存（多时间框架信号用, 15m方向过滤回测最优）
+			e._cache5mMu.RLock()
+			c5m := e.cache5m[symbol]
+			e._cache5mMu.RUnlock()
+			e._cache1HMu.RLock()
+			c1H := e.cache1H[symbol]
+			e._cache1HMu.RUnlock()
+			e._cache15mMu.RLock()
+			c15m := e.cache15m[symbol]
+			e._cache15mMu.RUnlock()
+			// [2026-09-03] 41维落地: 取4H行情(warmupCache)作为第4个extra, f[39]/f[40] 多周期维度用
+			e._warmupCacheMu.RLock()
+			c4H := e.warmupCache[symbol]
+			e._warmupCacheMu.RUnlock()
+			// [P0-信号数据] 缓存未拉完/过期一律不出信号（防 ON 那类脏特征假过线）
+			// [2026-09-25 #16] 两类过期拆开计数: 5m(不足120根/滞后>12min) vs 4H(滞后>6h)
+			if len(c5m) < 120 || lastBarAgeMs(c5m) > max5mLagMs {
+				e._scan5mStale.Add(1)
+				return
+			}
+			// [2026-09-25 P0] 4H 用收盘时刻口径（barCloseAgeMs），旧开盘口径会周期性
+			//   走到 6~8h 把 6h 闸门变成每 4 小时聋 2 小时 —— 09-25 18:00 后 0 推理根因。
+			if barCloseAgeMs(c4H, 14400000) > max4HLagMs {
+				e._scan4hStale.Add(1)
+				return
+			}
+			// [架构接线] v2 桥优先: internal/strategies + risk.Pipeline
+			var sig *signal.Signal
+			if e.v2Bridge != nil && e.v2Bridge.Active() {
+				sig = e.v2Bridge.Evaluate(symbol, md.Price, c5m, c1H, c4H, e.PoolMomMedian(e.v2NowMs(c5m)))
+			} else {
+				sig = e.strategyRouter.Evaluate(regime.State, symbol, md.Price, c5m, c1H, c15m, c4H)
+			}
+			if sig == nil {
+				e._scanEval.Add(1)
+				return
+			}
+			e._scanEval.Add(1)
+			e._scanSig.Add(1)
+
+			// 5m+1H策略：信号基于5m偏离+RSI触发，不再用4H偏离度二次过滤
+			// (旧4H过时检查已删除，与5m入场时间框架错配会误杀大量信号)
+			currentPrice := md.Price
+
+			// 通过所有过滤，加入候选列表
+			mu.Lock()
+			candidates = append(candidates, sigResult{sig: sig, symbol: symbol, price: currentPrice})
+			// [2026-09-16 冷却语义修正] 原在此处对「任何生成信号的币」写 900s 冷却,
+			// 导致被 TOPN/杠杆刹车挤掉的币 15 分钟内不再评估 —— 与「成交后才冷却」的
+			// 业务语义不符, 且在单边日会系统性错过第二波。改为: Phase1 只记候选,
+			// 冷却只在 Phase2 真正尝试开仓失败/被刹车时写入(见下方), 时长缩短为 180s
+			// (仍防同轮刷屏, 但不锁死 15 分钟)。
+			mu.Unlock()
+		}(sym)
+	}
+	// 等待所有goroutine完成（最多120秒，防止主循环卡死）
+	// [2026-08-31 修复] 原30秒在348币全量扫描时频繁超时, 放宽到120秒
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(120 * time.Second):
+		e.addLog("[扫描超时] 120秒未完成，用已收集的候选继续开仓")
+		// 不return，用已收集的candidates继续执行Phase 2
+	}
+
+	// Phase 2: 排序——做多/做空混合，统一按「标准化异常度」=|偏离度|/ATR% 降序
+	// 不再做空优先：做多/做空按同一把尺子（相对自身波动的反常度）竞争槽位
+	// [2026-09-25 #16] 0候选原静默return, "信号荒"时连一条线索都没有。
+	//   5分钟节流一条, 带本轮漏斗累计值(读不消耗, 与5分钟摘要的Swap互不干扰);
+	//   注意 goroutine 可能还有 120s 超时残留没跑完, 数值略偏低, 看趋势足够。
+	if len(candidates) == 0 {
+		now := time.Now().Unix()
+		last := e._zeroCandLogAt.Load()
+		if now-last >= 300 && e._zeroCandLogAt.CompareAndSwap(last, now) {
+			e.addLog(fmt.Sprintf("[扫描] 本轮0候选(近5分钟累计): 评估%d 出信号%d 价跳%d 4h缺%d 5m旧%d 4h旧%d 冷却%d 信号冷却%d 持仓%d",
+				e._scanEval.Load(), e._scanSig.Load(), e._scanPriceSkip.Load(), e._scan4hSkip.Load(),
+				e._scan5mStale.Load(), e._scan4hStale.Load(), e._scanCool.Load(), e._scanSigCool.Load(), e._scanHold.Load()))
+		}
+		return
+	}
+	// 【2026-08-29 修复】O(n²)冒泡排序→O(n log n) sort.SliceStable。
+	// 候选数大时(400+币扫描, 单轮可达数十~上百)冒泡排序 CPU 开销显著。
+	// SliceStable 保持同分信号原有顺序(确定性), 排序键=标准化异常度=|偏离度|/ATR% 降序。
+	// [2026-09-21 LR接线] LR 模式排序 = 币序(Seq 升序) — champion 配置
+	//   (exp162: 最强优先全期 −9%、随机 +23% 但分段翻转判死; 币序=现状最优,
+	//    且训练里每 bar 候选均 0.24 个, 排序仅在极罕见爆仓场景起作用)。
+	lrSort := len(candidates) > 0 && candidates[0].sig.Strategy == signal.LRStrategyName
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if lrSort {
+			return candidates[i].sig.Seq < candidates[j].sig.Seq
+		}
+		return normDeviation(candidates[i].sig) > normDeviation(candidates[j].sig)
+	})
+
+	// 预计算本轮要开几个仓，均分保证金（防止先到先得）
+	// 打印排序后顺序（前10个）
+	showN := len(candidates)
+	if showN > 10 {
+		showN = 10
+	}
+	orderStr := ""
+	for i := 0; i < showN; i++ {
+		orderStr += fmt.Sprintf("%s%s(%.1f%%) ", candidates[i].sig.Symbol, map[bool]string{true: "空", false: "多"}[candidates[i].sig.Direction == "sell"], candidates[i].sig.Deviation)
+	}
+	e.addLog(fmt.Sprintf("[排序后] %d个信号: %s", len(candidates), orderStr))
+	// Phase2 开仓闸: 以评估结束时的实时持仓为准（Phase1 期间可能已平仓）
+	currentActive := len(e.executor.GetPositions())
+	remainingSlots := e.getDynamicMaxPos() - currentActive
+	if remainingSlots <= 0 {
+		if len(candidates) > 0 {
+			e.addLog(fmt.Sprintf("[满仓] %d个候选未开仓（无空位，B1）", len(candidates)))
+		}
+		return
+	}
+	if balTooLow {
+		e.addLog(fmt.Sprintf("[跳过开仓] 可用余额$%.2f < $0.5（本轮已评估 %d 候选）",
+			e.getPaperBal(), len(candidates)))
+		return
+	}
+	numToOpen := len(candidates)
+	if numToOpen > 3 {
+		numToOpen = 3
+	}
+	if numToOpen > remainingSlots {
+		numToOpen = remainingSlots
+	}
+	if numToOpen <= 0 {
+		return
+	}
+	// 每仓目标保证金 = 总权益 × marginPerPosPct（随余额自动缩放）
+	//   $113权益 × 20% = $22.6/仓   $50权益 × 20% = $10/仓   $10权益 × 20% = $2/仓
+	// 旧写法 totalEquity*0.95/maxPos 也是按权益算的，但下游 calcPositionSizeFixed
+	// 里的"名义值 ≤ 权益50%"上限会把它压回 $3.5，等于白算。那条上限已改成
+	// 账户总杠杆刹车。
+	totalEquity := e.getTotalEq()
+	if totalEquity <= 0 {
+		totalEquity = e.getPaperBal()
+	}
+
+	// [2026-09-13 P0] 初始持仓同步未完成前禁止开新仓 —— 防超仓硬闸。
+	// 实证(09/13 08:46 实例): 主循环 08:50:47 起来, OKX 上已有的 OL/H/CASHCAT 三仓
+	// 直到 08:58:32 才导入本地记录, 中间 8 分钟 [开仓预算] 显示"已有0仓"。
+	// 若这 8 分钟里出满 5 个信号 = 5 新仓 + 已有 3 仓 = 8 仓 > CAP=5。
+	// (60s 启动超时是必要的——不能回到"永不启动"; 但必须配这道闸才安全。)
+	if atomic.LoadInt32(&e._initialPosSynced) == 0 {
+		// 该函数不在主循环作用域内(无 cycle 变量), 每轮打一条; 主循环约 2~50 秒/轮, 可接受
+		e.addLog("[启动] 初始持仓同步未完成, 本轮不开新仓(防超仓硬闸)")
+		return
+	}
+
+	// 碎片化保护：可用余额不足以开最低保证金仓位时暂停新开仓（只平不开）
+	if totalEquity > 0 && e.getPaperBal() < minMarginPerPos {
+		e.addLog(fmt.Sprintf("[跳过] 可用余额$%.2f < 最低保证金$%.2f, 暂停新开仓（碎片化保护）",
+			e.getPaperBal(), minMarginPerPos))
+		return
+	}
+
+	targetPerPos := totalEquity * e.marginPerPosPct
+	// [2026-08-17 修复] 统一用 totalEq 算每仓保证金（不再卡 paperBal）
+	// 满仓时 paperBal 极低 → availPerSlot 远小于 targetPerPos → 新仓保证金缩水
+	fixedMarginPerPos := targetPerPos
+	// [2026-09-25 3-13] 预算日志去重：这行原来每轮扫描都打一条（有候选时 2~50 秒一条），
+	//   而数值几乎从不变 —— 前端日志流被冲掉，真正要紧的 [信号]/[开仓] 反而看不到。
+	//   改为「参数变了」或「距上次超过 60s」才打。
+	budgetKey := fmt.Sprintf("%d|%.4f|%.4f|%d", numToOpen, fixedMarginPerPos, totalEquity, currentActive)
+	if budgetKey != e._budgetLogKey || time.Since(e._budgetLogAt) > 60*time.Second {
+		e._budgetLogKey = budgetKey
+		e._budgetLogAt = time.Now()
+		e.addLog(fmt.Sprintf("[开仓预算] 本轮开%d个 每仓$%.2f (已有%d仓 总权益$%.2f)",
+			numToOpen, fixedMarginPerPos, currentActive, totalEquity))
+	}
+
+	openedThisCycle := 0
+	allocatedThisCycle := 0.0 // 本轮已分配保证金累计(总杠杆刹车用)
+	// [2026-09-12 波动率异常门] BTC当前小时已实现振幅/ATR1H > VOL_GATE_K -> 本轮不开新仓
+	//   动机: 9/11 美东8:30事件脉冲(BTC 21点+3.15%=5.6x ATR), 20:56开的3笔空单全被打止损
+	//   非过滤方向, 是过滤"事件脉冲"(多空都受益); K=0 关闭
+	volBlocked := false
+	if vk := envFloat("VOL_GATE_K", 0); vk > 0 {
+		if ratio, curR, atr1h, ok := e.btcVolRatio(); ok && ratio > vk {
+			volBlocked = true
+			e.addLog(fmt.Sprintf("[波动率门] BTC当前小时振幅%.2f%% = %.1fx ATR1H(%.2f%%) > %.1fx -> 本轮暂停开新仓(%d个候选)",
+				curR, ratio, atr1h, vk, len(candidates)))
+		}
+	}
+	for _, c := range candidates {
+		if openedThisCycle >= numToOpen || volBlocked {
+			break
+		}
+
+		// 每次开仓前重新检查持仓数（防止多轮scanCycle累积超开）
+		totalActive := len(e.executor.GetPositions())
+		if totalActive >= e.getDynamicMaxPos() {
+			break
+		}
+
+		e.addLog(fmt.Sprintf("[信号] %s %s score=%.2f dev=%.2f%% %s",
+			c.sig.Symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, c.sig.Reason))
+
+		lever := e.calcDynamicLeverage(c.sig, e.getPaperBal(), len(e.executor.GetPositions()))
+
+		// 动态保证金分配：综合信号强度、账户余额、剩余仓位
+		// 1. 信号强度: score越高分越多(基准0.5)
+		scoreFactor := c.sig.Score / ScoreBase
+		if scoreFactor < ScoreBase {
+			scoreFactor = ScoreBase
+		}
+		if scoreFactor > 2.0 {
+			scoreFactor = 2.0
+		}
+		// 2. 账户余额: 余额越少越保守
+		balanceFactor := 1.0
+		if totalEquity < 10 {
+			balanceFactor = 0.8
+		} else if totalEquity > 50 {
+			balanceFactor = 1.2
+		}
+		dynamicMargin := fixedMarginPerPos * scoreFactor * balanceFactor
+		// 封顶: 单仓保证金不超过 总权益/目标仓位数×0.95（用总权益算，不卡可用余额）
+		maxPerPos := totalEquity / float64(max(1, e.getDynamicMaxPos())) * MarginSafetyPct
+		if dynamicMargin > maxPerPos {
+			dynamicMargin = maxPerPos
+		}
+		if dynamicMargin < minMarginPerPos {
+			e.addLog(fmt.Sprintf("[跳过] %s 保证金$%.2f < 下限$%.2f, 跳过（碎片化保护）",
+				c.symbol, dynamicMargin, minMarginPerPos))
+			continue
+		}
+
+		// 计算张数
+		size := e.calcPositionSizeFixed(c.symbol, c.price, lever, c.sig.Strength, dynamicMargin)
+		if size <= 0 {
+			e.addLog(fmt.Sprintf("[跳过] %s size=0 (ctVal可能不在缓存中)", c.symbol))
+			continue
+		}
+
+		// 名义价值下限：低于minNotional的仓不够覆盖手续费
+		minSize := minNotional / (c.price * e.ctValOf(c.symbol))
+		if size < minSize {
+			e.addLog(fmt.Sprintf("[跳过] %s 名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
+				c.symbol, size*c.price*e.ctValOf(c.symbol), minNotional))
+			continue
+		}
+		e.addLog(fmt.Sprintf("[保证金] %s score=%.2f→$%.2f (基准$%.2f×强度%.1f×余额%.1f)",
+			c.symbol, c.sig.Score, dynamicMargin, fixedMarginPerPos, scoreFactor, balanceFactor))
+
+		// 封顶: 单仓保证金不超过 总权益/目标仓位数×0.95。
+		// 根因: 上面用totalEq算预算(dynamicMargin含scoreFactor×balanceFactor放大到1.92倍),
+		// 但开仓扣的是paperBal——第一仓吃掉后后续仓availBal变小, 越开越小(多仓不均)。
+		// 封顶后单仓=总权益/仓位数, 既防超开(4仓超权益)又防后续仓缩水。
+		maxPerPosCap := totalEquity / float64(max(1, e.getDynamicMaxPos())) * MarginSafetyPct
+		if dynamicMargin > maxPerPosCap {
+			e.addLog(fmt.Sprintf("[保证金] %s $%.2f 超出单仓上限$%.2f, 封顶",
+				c.symbol, dynamicMargin, maxPerPosCap))
+			dynamicMargin = maxPerPosCap
+		}
+
+		// 总杠杆刹车: 所有仓保证金之和 ≤ 总权益×1.0（2026-09-02 从0.98放宽到1.0:
+		// 0.98时3仓已用$9.09+本次$2.18=$11.27 > $11.08×0.98=$10.86, 差$0.41开不了仓;
+		// 1.0留$0余量让仓位能开满, 但仍有单笔5%风险检查兜底）
+		usedMargin := e.executor.GetTotalMarginUsed() + allocatedThisCycle
+		if usedMargin+dynamicMargin > totalEquity*1.0 {
+			// [2026-09-16] 原 900s 冷却: 账户级刹车却惩罚单币 15 分钟。
+			// 下一轮若槽位/杠杆空出, 该币应能立刻再评。改为 180s 防同分钟重复 Evaluate 刷屏。
+			e.signalCooldownMu.Lock()
+			e.signalCooldown[c.symbol] = time.Now().Unix() + 180
+			e.signalCooldownMu.Unlock()
+			e.addLog(fmt.Sprintf("[跳过] %s 总杠杆刹车: 已用$%.2f+本次$%.2f > 总权益×1.00=$%.2f",
+				c.symbol, usedMargin, dynamicMargin, totalEquity*0.95))
+			break
+		}
+		allocatedThisCycle += dynamicMargin
+
+		// size 已在上方计算并检查过，这里直接用于风险检查
+
+		// 单笔最大账户风险检查：美元亏损不超总权益的5%
+		// ZBT实例: $8.42名义×6.1%SL=$0.51亏=7.3%账户 → 降到$0.35亏=5%账户
+		// 【2026-09-11 推翻该修复: 它是错的】止损时亏的是名义xSL%(价格反向走SL%), 保证金xSL% 只在1x杠杆成立——旧代码低估真实风险=杠杆倍数(7~13x)。实例 CNPY: 保证金$1.67x6%=$0.10 过门(阈值$0.27), 名义$11.70x6%=$0.70=权益13%, 实亏-0.715 完全吻合。被当作误杀撤掉的原逻辑(名义xSL%)才是对的。
+		// 旧逻辑 notional×SL% 把杠杆放大了lever倍($144×5.4%=$7.86), 但阈值=权益×5%($3.28),
+		// 量纲不匹配→小杠杆币(10x)全被误杀(NOW: $7.86>$3.28砍到0.5张, 保证金$6)。
+		// 正确: 美元风险=保证金×SL%($15.58×5.4%=$0.84), 杠杆已扣, 不触发缩减。
+		ctVal := e.ctValOf(c.symbol)
+		if ctVal > 0 && c.sig.SLPct > 0 {
+			notionalRiskReal := size * c.price * ctVal * c.sig.SLPct / 100 // 止损真实美元亏损(名义xSL%)
+			// notionalRisk 已由 notionalRiskReal 取代(2026-09-11)
+			// [2026-09-14] 从硬编码 0.05 提升为可配置项 MAX_RISK_PCT(config.json risk 段)。
+			// 理由: 实测这是"每仓真实大小"的唯一约束 —— 上游三条都不生效:
+			//   单仓预算 margin_per_pos_pct×权益(=$20)  -> 先被 权益/maxPos×0.95(=$7.6) 封顶,
+			//   再被本闸门(=$3.7) 压低; max_account_leverage 当前仅用 4.1x « 13, 也不约束。
+			// 有效上限: 本闸门与封顶交叉于约 10.3%(SL6%/L9) ——
+			//   超过该点封顶接管, 必须同时抬 margin_per_pos_pct 或下调 max_positions 才继续有效。
+			// 安全性: <=0 视为非法并回落 0.05。否则 maxDollarRisk=0 会让下面 `maxDollarRisk > 0`
+			//   的判断直接跳过缩减 -> 变成完全没有单笔风险上限(静默失效, 危险)。
+			maxRiskPct := envFloat("MAX_RISK_PCT", 0.05)
+			if maxRiskPct <= 0 {
+				maxRiskPct = 0.05
+			}
+			maxDollarRisk := totalEquity * maxRiskPct
+			if notionalRiskReal > maxDollarRisk && maxDollarRisk > 0 {
+				// 缩减size使风险降到阈值内(基于保证金风险)
+				riskScale := maxDollarRisk / notionalRiskReal
+				lotSz := e.lotSzOf(c.symbol)
+				origSize := size
+				size = alignOrderSize(size*riskScale, lotSz)
+				// [P0-1] 禁止抬到 lotSz 硬开：低于 minSz 直接跳过
+				if minSz := e.minSzOf(c.symbol); size < minSz {
+					e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后 %g < minSz %g", c.symbol, size, minSz))
+					continue
+				}
+				e.addLog(fmt.Sprintf("[风险限额] %s 名义风险$%.2f>阈值$%.2f(%.0f%%账户), 缩减%.0f%% %g→%g张",
+					c.symbol, notionalRiskReal, maxDollarRisk, maxRiskPct*100, riskScale*100, origSize, size))
+			} else {
+				e.addLog(fmt.Sprintf("[风险限额] %s 通过 名义风险$%.2f ≤ 阈值$%.2f (保证金$%.2f)",
+					c.symbol, notionalRiskReal, maxDollarRisk, dynamicMargin))
+			}
+		}
+
+		// 组合级风控：相关性、VaR、回撤检查
+		// 【P0修复】peak 现在用 totalEq 维护（见 SyncBalance），这里传的 totalEq 也是
+		// totalEq，口径一致。旧逻辑 peak 用 paperBal 维护（偏低），totalEq 几乎永远 ≥ peak，
+		// 导致 20% 组合回撤禁开仓那条熔断器一次都没触发过（grep "禁止开仓" = 0）。
+		{
+			currentPos := e.executor.GetPositions()
+			peak := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
+			totalEq := e.getTotalEq()
+			if totalEq <= 0 {
+				totalEq = e.getPaperBal()
+			}
+			e._warmupCacheMu.RLock()
+			cacheCopy := make(map[string][]okx.Candle, len(e.warmupCache))
+			for k, v := range e.warmupCache {
+				cacheCopy[k] = v
+			}
+			e._warmupCacheMu.RUnlock()
+
+			// [zme3 2026-09-07] 时段过滤: TRADE_HOURS=8-23 仅允许北京时间8~23点开新仓(禁凌晨23-8)
+			// 依据: aligned_rigid 重放 HOUR_OK=8-23 → zme3 PF 2.19→2.85 EV+0.409→+0.545% (砍凌晨亏损单, 总收益不变)
+			// [2026-09-08固化生产值] 默认6-23(双窗+12.8%总收益, 0-6毒时段砍掉), env可覆盖
+			//
+			// [2026-09-15 方向拆分] 新增 TRADE_HOURS_BUY / TRADE_HOURS_SELL，按方向覆盖 TRADE_HOURS。
+			// 依据: lab_v2/mix_sweep_0915.py 配置F(=回放器 HOUR_BUY_ONLY，时段限制只拦多单)——
+			//   凌晨(23-06)空单顺风/多单是毒。四窗总pnl 全正(+10.6/+21.8/+28.1/+28.8 = +89.3)，
+			//   补窗(f_window_check_0915, 08-24/08-31)双双同向再 +25.8/+19.5；
+			//   六窗 6/6 总pnl 全正(合计 +134.6 ≈ +2.24/天)，新增成交几乎全是空单(+95/+50/+73/+66/+104/+53)。
+			// 语义: buy 用 TRADE_HOURS_BUY，sell 用 TRADE_HOURS_SELL；未设置回落 TRADE_HOURS(默认6-23)。
+			//   "0-24" 表示全天放行(a=0<b=24 -> h>=0 && h<24 恒真)。
+			// 注意: 本检查在逐候选循环内(continue 只跳过该候选)，方向可从 c.sig.Direction 取到。
+			// [2026-09-21 P1-4 LR修复] LR 模式跳过本门:
+			//   本门参数(TRADE_HOURS_BUY=6-23 北京时间)是 v6 老线口径, 会拦掉 ASIA=
+			//   UTC21-23 即北京 5-7 点的 LR 合法多头时段 → 训练-服务偏斜。LR 的时段
+			//   过滤由 signal 层 EvaluateLR 的 ASIA 门承担 (UTC 0-7∪21-23, 与训练
+			//   逐 bar 对齐), 两门并存 = 双重过滤偏离训练口径。
+			if !e.lrMode() {
+				th := os.Getenv("TRADE_HOURS")
+				if th == "" {
+					th = "6-23"
+				}
+				if c.sig.Direction == "buy" {
+					if v := os.Getenv("TRADE_HOURS_BUY"); v != "" {
+						th = v
+					}
+				} else {
+					if v := os.Getenv("TRADE_HOURS_SELL"); v != "" {
+						th = v
+					}
+				}
+				if th != "" && strings.Contains(th, "-") {
+					parts := strings.Split(th, "-")
+					a, e1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+					b, e2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+					if e1 == nil && e2 == nil {
+						h := time.Now().In(asiaShanghai).Hour()
+						okH := false
+						if a < b {
+							okH = h >= a && h < b
+						} else {
+							okH = h >= a || h < b
+						}
+						if !okH {
+							// [2026-09-25 #16] 拦截原裸continue, 时段门是否生效、拦了谁完全不可见。
+							// 被拦的都是过线信号(量级:每天几十条), 直接打不刷屏。
+							e.addLog(fmt.Sprintf("[时段拦截] %s %s 北京%d点 不在允许时段%s", c.symbol, c.sig.Direction, h, th))
+							continue
+						}
+					}
+				}
+			}
+			// [zbt60 2026-09-07] ATR下限: 死水期(atr<0.3%)信号60min后EV≈0, 胜率51.6%=抛硬币
+			// 依据: zbt60过线信号ATR分桶, atr 1.5-3桶EV+0.628% vs atr<0.3桶+0.008%; 回放ATR_MIN=0.3 总+83.3 vs 基线+78.4
+			//
+			// [2026-09-25 P0 修复] 原「市场级死水检测」(MARKET_ATR_MIN) 已删除, 并入本条。
+			//   原实现有三处缺陷:
+			//   ① 文案写「候选池平均ATR」, 但分母是 len(candidates)=本轮**过线信号数**,
+			//      不是扫描池(419币)。只有 1 个信号时它退化成"单信号ATR过滤器",
+			//      却以 break 终止整轮 —— 会连累本轮其他合法候选。
+			//   ② 用**均值**判据: 一个高ATR信号就能把均值拉到 0.3 以上, 从而放行
+			//      本轮所有低ATR信号 —— 恰恰是它声称要防的场景(注释里的 UP 单-2.3%)。
+			//   ③ 命中后 break, 与候选 60s 冷却形成自锁环
+			//      (break→写冷却→60s后同币重过线→再break)。
+			//      日志实证 2026-09-25: 11:20:21 与 11:21:21 相隔正好 60s, 同币同分数。
+			//   并入本条后语义更严格: 逐个候选判 ATR, 只 continue 自己, 不熔断整轮。
+			//
+			// [2026-09-25 回滚] 默认值一度由 0 改为 0.3, 已按用户要求回滚到 0(关闭)。
+			//   回滚的直接理由: 0.3 会让信号量下降, 而当前首要目标是先把做多侧
+			//   的分数口径修对、把样本跑出来; 在错误的分布上加过滤器, 只会把
+			//   "样本不足"和"过滤器太严"两个原因搅在一起, 分不清是谁的锅。
+			//   现在净效果: 死水日闸(已删)与本条(默认0)均关闭。
+			//   需要时勿改代码, 设环境变量 ATR_MIN=0.3 即可; 记住它是**逐个信号**
+			//   判据, 语义与原来那个"整轮熔断"的死水日闸不同。
+			// [2026-09-28 P0] 默认值 0→0.3: 回测 106 天双跑验证 ATR≥0.3% 整体权益 2.38→4.89(+105%),
+			//   做空胜率 57%→67%, 砍掉 25% 噪音单(低 ATR 死水期信号 EV≈0)。0.5% 太狠会砍好单。
+			if am := envFloat("ATR_MIN", ATRFloorPct); am > 0 && c.sig.AtrPct < am {
+				// [2026-09-25 #16] 拦截原裸continue。ATR_MIN 默认0(关闭), 一旦打开必须能看到它拦了谁。
+				e.addLog(fmt.Sprintf("[ATR拦截] %s atr=%.3f%% < %.2f", c.symbol, c.sig.AtrPct, am))
+				continue
+			}
+			allowed, riskReason, riskScale := e.portfolioRisk.CheckPortfolioRisk(
+				c.symbol, c.sig.Direction, currentPos, cacheCopy, peak, totalEq)
+			if !allowed {
+				e.addLog(fmt.Sprintf("[组合风控] %s 拒绝: %s", c.symbol, riskReason))
+				continue
+			}
+			if riskScale > 0 && riskScale < 1.0 {
+				origSize := size
+				lotSz := e.lotSzOf(c.symbol)
+				size = alignOrderSize(size*riskScale, lotSz)
+				// [P0-1] 禁止抬到 lotSz 硬开
+				if minSz := e.minSzOf(c.symbol); size < minSz {
+					e.addLog(fmt.Sprintf("[跳过] %s 组合风控缩放后 %g < minSz %g", c.symbol, size, minSz))
+					continue
+				}
+				e.addLog(fmt.Sprintf("[组合风控] %s 仓位缩放 %.0f%% %g→%g张",
+					c.symbol, riskScale*100, origSize, size))
+			}
+		}
+
+		outcome, err := e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price)
+		if err != nil { // [关键] fail-fast
+			e.addLog(fmt.Sprintf("[开仓失败] %s: %v", c.symbol, err))
+			if strings.Contains(err.Error(), "51001") {
+				// [2026-08-31修复] 51001=合约不存在, 但开仓时设置杠杆/下单瞬时失败也可能带51001
+				// (OKX限流/临时状态/数据延迟)。无差别24h永久拉黑会吞掉大量有效信号。
+				// 改为: 作废规格缓存(下轮重拉真实状态) + 短暂拉黑10分钟, 偶发可恢复。
+				e.client.InvalidateInstruments()
+				e.executor.AddBlacklist(c.symbol, 10*time.Minute)
+				e.addLog(fmt.Sprintf("[黑名单] %s: 51001(可能瞬时), 作废规格缓存+暂停10分钟", c.symbol))
+			}
+			if strings.Contains(err.Error(), "51087") {
+				e.executor.AddBlacklist(c.symbol, 24*time.Hour)
+				e.addLog(fmt.Sprintf("[黑名单] %s: 合约已下架", c.symbol))
+			}
+			if strings.Contains(err.Error(), "59102") {
+				e.executor.AddBlacklist(c.symbol, 6*time.Hour)
+				e.addLog(fmt.Sprintf("[黑名单] %s: 杠杆超限且降档无效", c.symbol))
+			}
+			if strings.Contains(err.Error(), "51155") {
+				e.executor.AddBlacklist(c.symbol, 24*time.Hour)
+				e.addLog(fmt.Sprintf("[黑名单] %s: 地区限制不可交易", c.symbol))
+			}
+			// 51121: 张数不是 lotSz 整数倍 —— 本地规格表和交易所不一致。
+			// 死循环根因：AAOI 实盘 lotSz=0.01 / 模拟盘=1，切到模拟盘后仍用实盘规格
+			// 算出 74.33 张，每 12 秒重试一次永远失败（实测刷了 100+ 次）。
+			// 作废缓存下轮重拉正确规格；同时短暂拉黑，避免重拉期间继续空转。
+			if strings.Contains(err.Error(), "51121") {
+				e.client.InvalidateInstruments()
+				e.executor.AddBlacklist(c.symbol, 10*time.Minute)
+				e.addLog(fmt.Sprintf("[规格失效] %s 张数不符合lotSz，已作废规格缓存并暂停10分钟", c.symbol))
+			}
+			if strings.Contains(err.Error(), "51008") {
+				// 余额不足：预算算的$22保证金在OKX端实际可用余额不够
+				avail := e.getPaperBal()
+				if avail <= minMarginPerPos {
+					e.addLog(fmt.Sprintf("[余额不足] %s 可用余额$%.2f < 下限$%.2f, 跳过", c.symbol, avail, minMarginPerPos))
+					break
+				}
+				// 按可用余额的 95% 算保证金，反推张数
+				retryMargin := avail * 0.95
+				if retryMargin < minMarginPerPos {
+					e.addLog(fmt.Sprintf("[余额不足] %s 重算保证金$%.2f < 下限$%.2f, 跳过", c.symbol, retryMargin, minMarginPerPos))
+					break
+				}
+				lotSz := e.lotSzOf(c.symbol)
+				retrySize := alignOrderSize(retryMargin*float64(lever)/(c.price*e.ctValOf(c.symbol)), lotSz)
+				if retrySize < lotSz {
+					e.addLog(fmt.Sprintf("[余额不足] %s 可用余额只能开%.4g张(<最小%d), 跳过", c.symbol, retrySize, int(lotSz)))
+					break
+				}
+				// 名义价值下限：低于minNotional的仓不够覆盖手续费
+				if retrySize*c.price*e.ctValOf(c.symbol) < minNotional {
+					e.addLog(fmt.Sprintf("[余额不足] %s 名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
+						c.symbol, retrySize*c.price*e.ctValOf(c.symbol), minNotional))
+					break
+				}
+				e.addLog(fmt.Sprintf("[余额不足] %s 可用余额$%.2f, 按可用重算→%.4g张重试", c.symbol, avail, retrySize))
+				out2, err2 := e.executor.OpenPosition(c.sig, lever, retrySize, c.sig.SLPct, c.sig.TPPct, c.price)
+				if err2 == nil {
+					e.addLog(fmt.Sprintf("[开仓成功] %s 按可用余额重试 张数=%g 杠杆=%dx", c.symbol, out2.Size, out2.Leverage))
+					openedThisCycle++
+					e.SyncBalance()
+
+					// 记录启动后开过仓的币种，防止启动goroutine误杀保护单
+					e.openedSinceStartMu.Lock()
+					e.openedSinceStart[c.sig.Symbol] = true
+					e.openedSinceStartMu.Unlock()
+
+					remainingSlots = e.getDynamicMaxPos() - len(e.executor.GetPositions())
+					if remainingSlots > 0 {
+						fixedMarginPerPos = targetPerPos
+						if fixedMarginPerPos < minMarginPerPos {
+							fixedMarginPerPos = minMarginPerPos
+						}
+					}
+				} else {
+					// [P2-4 Fix] 重试仍失败：设 3 分钟冷却，避免下一轮 scanCycle 又重试 → 循环空转
+					e.executor.AddBlacklist(c.symbol, 3*time.Minute)
+					e.addLog(fmt.Sprintf("[余额不足] %s 重试仍失败: %v，已冷却 3 分钟", c.symbol, err2))
+				}
+			}
+			// 51004: 仓位超限，减半重试
+			if strings.Contains(err.Error(), "51004") {
+				lotSz := e.lotSzOf(c.symbol)
+				retrySize := size
+				for retry := 0; retry < 3; retry++ {
+					retrySize = alignOrderSize(retrySize/2, lotSz)
+					if retrySize < lotSz {
+						e.addLog(fmt.Sprintf("[仓位超限] %s 最小仓位也不够，跳过", c.symbol))
+						break
+					}
+					e.addLog(fmt.Sprintf("[重试] %s 仓位减半→%g张", c.symbol, retrySize))
+					out2, err2 := e.executor.OpenPosition(c.sig, lever, retrySize, c.sig.SLPct, c.sig.TPPct, c.price)
+					if err2 == nil {
+						e.addLog(fmt.Sprintf("[开仓成功] %s 减仓重试 张数=%g 杠杆=%dx", c.symbol, out2.Size, out2.Leverage))
+						openedThisCycle++
+						e.SyncBalance()
+						break
+					}
+					if !strings.Contains(err2.Error(), "51004") {
+						e.addLog(fmt.Sprintf("[重试失败] %s: %v", c.symbol, err2))
+						break
+					}
+				}
+			}
+		} else {
+			// 用 outcome 的真实值：size/lever 是「意图」，OpenPosition 内部会因
+			// 59102 降档同比缩小张数、按 lotSz 重新对齐、夹取止损。
+			// 旧代码打意图值，导致「日志 5.43 张 vs 实际 1.93 张」的 2.8 倍误导。
+			notional := outcome.Size * c.price * e.ctValOf(c.symbol)
+			// [2026-09-04 措辞修正] 此处是「限价单已提交」而非「已成交」——SPK 当日因此误导排查。
+			// 成交确认看后续 [OCO] 成交价= 行。
+			e.addLog(fmt.Sprintf("[下单成功] %s %s 信号价=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f (限价单, 成交与否见OCO确认)",
+				c.sig.Symbol, c.sig.Direction, c.sig.Price, outcome.Size,
+				outcome.Leverage, outcome.SLPct, notional,
+				notional/math.Max(float64(outcome.Leverage), 1)))
+			openedThisCycle++
+			e.lastOpenTime = time.Now()
+
+			// 记录启动后开过仓的币种，防止启动goroutine误杀保护单
+			e.openedSinceStartMu.Lock()
+			e.openedSinceStart[c.sig.Symbol] = true
+			e.openedSinceStartMu.Unlock()
+
+			// 开仓后立即同步余额（OKX预扣保证金后paperBal已变）
+			// 防止后续仓用旧余额计算导致分配偏大
+			e.SyncBalance()
+			// 用更新后的余额重新计算每仓预算
+			remainingSlots = e.getDynamicMaxPos() - len(e.executor.GetPositions())
+			if remainingSlots > 0 {
+				// [2026-08-17 修复] 用 totalEq 替代 paperBal 计算（满仓时 paperBal 极低会压低预算）
+				fixedMarginPerPos = targetPerPos
+				e.addLog(fmt.Sprintf("[余额更新] 剩余%d槽 每仓$%.2f",
+					remainingSlots, fixedMarginPerPos))
+			}
+		}
+	}
+	// [2026-09-16 冷却语义] Phase1 不再对「生成信号」写 900s 冷却。
+	// 此处对「本轮通过门控、进入候选、但未开成仓」的币写 60s 短冷却:
+	//   - 防止下一轮 scanCycle(2~50s) 对同一批候选重复 Evaluate/刷 [信号] 日志
+	//   - 60s ≈ 1~3 个扫描周期, 远短于原 900s, 被 TOPN 挤掉的币很快能再竞争槽位
+	// 真正开仓的币由 executor 的平仓冷却/黑名单管理, 与此无关。
+	if len(candidates) > 0 {
+		openedSyms := make(map[string]bool, openedThisCycle)
+		// openedThisCycle 只是计数; 用 positions 反查本轮新仓不可靠(异步)。
+		// 简化: 对所有候选统一 60s, 开仓成功者 executor 侧已有持仓跳过 Evaluate,
+		// 短冷却不产生副作用。
+		_ = openedSyms
+		until := time.Now().Unix() + 60
+		e.signalCooldownMu.Lock()
+		for _, c := range candidates {
+			e.signalCooldown[c.symbol] = until
+		}
+		e.signalCooldownMu.Unlock()
+	}
+}
+
+// calcDynamicLeverage 动态杠杆计算

@@ -1,0 +1,646 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"quant-engine/okx"
+	"quant-engine/signal"
+	"quant-engine/trade"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+
+func (e *Engine) addLog(msg string) {
+	logInfo("engine-api", "[引擎] %s", msg)
+	e.mu.Lock()
+	e.logs = append(e.logs, fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), msg))
+	if len(e.logs) > e.maxLogs {
+		e.logs = e.logs[len(e.logs)-e.maxLogs:]
+	}
+	e.mu.Unlock()
+	if e.onLog != nil {
+		go e.onLog(msg) // 异步推送，不阻塞scanCycle/主循环
+	}
+}
+
+// GetLogs 获取日志
+func (e *Engine) GetLogs() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	result := make([]string, len(e.logs))
+	copy(result, e.logs)
+	return result
+}
+
+// IsRunning 是否运行中
+func (e *Engine) IsRunning() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.running
+}
+
+// UpdateSymbols 更新币种列表
+// WSManager 返回WS管理器(诊断接口用)
+func (e *Engine) WSManager() *WSManager { return e.ws }
+
+// SymbolCount 返回当前扫描池币种数
+func (e *Engine) SymbolCount() int {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return len(e.symbols)
+}
+
+// SetScanTopN 设置扫描池上限(默认200取模型列表PF前200, 0=扫描全部)
+// [2026-09-03] 前端"全选"按钮将 scanTopN 置 0 以扫描全部模型合格币。
+func (e *Engine) SetScanTopN(n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.scanTopN = n
+}
+
+// IsDemo 返回是否模拟盘模式
+func (e *Engine) IsDemo() bool { return atomic.LoadInt32(&e.demoMode) == 1 }
+
+// GetSymbols 返回当前扫描池(白名单币种), 供HTTP接口读取
+func (e *Engine) GetSymbols() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]string, len(e.symbols))
+	copy(out, e.symbols)
+	return out
+}
+
+// GetAllSymbols 返回OKX全量可交易SWAP合约(实盘~453), 供前端"全选"扫描全部币
+func (e *Engine) GetAllSymbols() []string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := make([]string, len(e.allSymbols))
+	copy(out, e.allSymbols)
+	return out
+}
+
+func (e *Engine) UpdateSymbols(symbols []string, keepAll bool) {
+	// keepAll=true(前端"全选"): 扫描OKX全部可交易SWAP合约, 不受pf14白名单限制, 模型逐币自行判定
+	// keepAll=false(分类/默认): 前端传什么就扫什么 ——
+	//   默认路径 main.go 传 pf14前200; 分类路径传分类币列表.
+	//   [2026-09-06 v1.63 移除白名单裁剪] 原逻辑用 pf14 白名单过滤分类币, 导致
+	//   新增分类(z1_stable等)中不在 pf14 的币被静默丢弃, "点击分类只扫分类里的"失效.
+	//   扫描池语义由前端选择决定, 引擎不再二次裁剪(仍保留下方 OKX 可交易合约过滤).
+	// 按当前模式过滤掉本市场没上线的合约，否则前端一更新币种就会把
+	// 400+ 实盘合约灌进模拟盘扫描池，重新刷 51001。
+	//
+	// [2026-08-23 修复启动竞态 v2] 无条件用实盘合约列表过滤。
+	//
+	// v1 修法(按 e.client.IsDemo() 分支)无效: 启动时序是 client 先 demo=true、
+	// 约7秒后才切实盘(日志 06:41:26 过滤 vs 06:41:33 切实盘)。UpdateSymbols 在
+	// 该窗口执行时 IsDemo() 仍返回 true → 依旧走模拟盘分支 → 60币被砍到6币。
+	//
+	// v2: 直接用 GetTradableSymbolsLive()。实盘453合约是模拟盘172的超集，
+	// 这里只负责剔除"OKX 根本没这个合约"的脏数据；模拟盘缺失的合约若真去下单
+	// 会被 OKX 以 51001 拒绝并进黑名单，不需要在扫描池阶段预先砍掉。
+	// okx/client.go:408 的设计注释亦为此意("多选无害")。
+	tradable, terr := e.client.GetTradableSymbolsLive("SWAP")
+	if terr == nil && len(tradable) > 0 {
+		kept := make([]string, 0, len(symbols))
+		for _, s := range symbols {
+			if tradable[s] {
+				kept = append(kept, s)
+			}
+		}
+		if len(kept) > 0 {
+			if len(kept) < len(symbols) {
+				e.addLog(fmt.Sprintf("[可交易过滤] %d→%d个币种", len(symbols), len(kept)))
+			}
+			symbols = kept
+		}
+	}
+	e.mu.Lock()
+	e.symbols = symbols
+	e.mu.Unlock()
+	e.addLog(fmt.Sprintf("更新扫描币种: %d个", len(symbols)))
+	// 重启WS以订阅新币种(无条件执行: 不依赖e.running, 避免与引擎启动竞态导致重订阅被跳过)
+	// 实测: 全选423后scan_pool=423但WS仍订阅20(启动时的config值), 因e.running竞态跳过本段
+	if len(symbols) > 0 {
+		e.ws.Stop()
+		var wsSymbols []string
+		for _, s := range symbols {
+			if strings.Contains(s, "SWAP") {
+				wsSymbols = append(wsSymbols, s)
+			} else if strings.Contains(s, "-USDT") {
+				wsSymbols = append(wsSymbols, s+"-SWAP")
+			} else {
+				wsSymbols = append(wsSymbols, s)
+			}
+		}
+		e.addLog(fmt.Sprintf("[WS重订阅] 用%d个币种重启WS(前扫描池%d)", len(wsSymbols), len(symbols)))
+		e.ws.Start(wsSymbols, func(sym string, md *MarketData) {
+			// 【根治】移除WS回调的持仓平仓检查
+			_ = sym
+			_ = md
+		})
+	}
+}
+
+// minBars5mForLong 做多(LGB)特征要求的最短 5m K线根数。
+// 来源: internal/strategies/lgb_long/feat.go 顶部 `if n < 1200 { return feats, false }`
+//
+//	—— 特征列 ret1152 需要回看 1152 根, 再加预热余量 = 1200。
+//
+// 5m 缓存深度低于此值时, 做多侧整侧静默失效(不推理、无日志、无信号),
+// 曾导致 2026-09-25 全天「做多不开仓」被误判为阈值/口径问题。
+const minBars5mForLong = 1200
+
+// refreshCacheGeneric 通用K线缓存刷新（5m/1H/4H共用，避免3份重复代码）
+func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle, mu *sync.RWMutex, ts *int64) {
+	defer func() {
+		if r := recover(); r != nil {
+			logError("engine-api", "[%s缓存刷新PANIC] %v", bar, r)
+		}
+	}()
+	// [2026-09-26 P0] 4H 初始预热期间 5m/1H 让路 —— 4H 独占公开限速桶, 拉得快的往前排。
+	//   主循环每分钟触发的 5m/1H 刷新也走这里, 同一闸门拦住, 不会与 4H 抢令牌。
+	if bar == "5m" || bar == "1H" {
+		if atomic.LoadInt32(&e._warmup4HPending) == 1 {
+			logDebug("engine-api", "[%s缓存刷新] 4H初始预热进行中, 本轮让路", bar)
+			return
+		}
+	}
+	count := 0
+	var wg sync.WaitGroup
+	var muCount sync.Mutex
+	temp := make(map[string][]okx.Candle)
+
+	// [P1-3 Fix] 根据 bar 类型选独立信号量，避免 5m/1H/15m 叠加时抢光共享桶
+	var sem chan struct{}
+	switch bar {
+	case "5m":
+		sem = e.apiSem5m
+	case "1H":
+		sem = e.apiSem1H
+	case "15m":
+		sem = e.apiSem15m
+	case "4H":
+		sem = e.apiSem4H
+	default:
+		sem = e.apiSem
+	}
+
+	// [2026-08-19 Fix] 一次性快照 e.symbols，避免 range 和 len 读到不同版本
+	e.mu.RLock()
+	syms := make([]string, len(e.symbols))
+	copy(syms, e.symbols)
+	e.mu.RUnlock()
+
+	for _, sym := range syms {
+		wg.Add(1)
+		go func(s string) {
+			defer wg.Done()
+			sem <- struct{}{} // [P1-3 Fix] 独立信号量，单类型限流 6 并发
+			defer func() { <-sem }()
+			// 先取已有深度, 再决定本轮拉多少根
+			var prev []okx.Candle
+			if bar == "5m" {
+				e._cache5mMu.RLock()
+				prev = e.cache5m[s]
+				e._cache5mMu.RUnlock()
+			}
+			nBars := 300
+			if bar == "5m" {
+				// [2026-09-25 P0 根因修复] 做多(LGB)特征要 1200 根5m K线(要算 ret1152),
+				//   而刷新每轮只拉 300 根 = 25 小时 —— 与已有缓存几乎完全重叠,
+				//   合并后长度恒定在 ~335 根, **永远长不到 1200**。
+				//   上面那句老注释「历史靠多次合并累到1200+」是错的: 每轮新数据的时间窗
+				//   都落在已有窗口内部, 并集不增长, 300 根永远只能是 300 根。
+				//   实测 cache_5m.gob(2026-09-25 11:41): 419 币 中位335/最大336,
+				//   ≥1200 的币 = **0 个** ⇒ lgb_long.Strategy.Evaluate 在
+				//   internal/strategies/lgb_long/strategy.go 的 len(C5m)<1200 处直接
+				//   return nil ⇒ RecordScanProb 从不被调用 ⇒ 日志「0 次ML推理」
+				//   ⇒ 做多侧自上线起一次推理都没发生过。与阈值/行情/截面口径全部无关。
+				//   改法: 缓存浅于 1200 时一次性拉满 1500(GetCandles 支持 5 页并行),
+				//         补齐后自动回到 300 根增量(合并上限1600, 深度得以维持)。
+				if len(prev) < minBars5mForLong {
+					nBars = 1500
+				}
+			}
+			candles, err := e.client.GetCandles(s, bar, nBars)
+			if err == nil && len(candles) > 0 {
+				if bar == "5m" {
+					if len(prev) > 0 && len(candles) < 1200 {
+						merged := append([]okx.Candle{}, prev...)
+						cut := 0
+						for i := range merged {
+							if merged[i].Ts >= candles[0].Ts {
+								cut = i
+								break
+							}
+							cut = i + 1
+						}
+						merged = append(merged[:cut], candles...)
+						if len(merged) > 1600 {
+							merged = merged[len(merged)-1600:]
+						}
+						candles = merged
+					}
+				}
+				muCount.Lock()
+				temp[s] = candles
+				count++
+				nDone := count
+				muCount.Unlock()
+				// [2026-09-26] 增量发布+落盘: 冷启动 5m 要 ~2095 请求(~4 分钟),
+				//   旧逻辑只在 wg.Wait 后一次性写 target+落盘, 中途杀进程全丢。
+				//   每 50 币把 temp 快照发布到 target 并持久化, 中断后已拉部分不丢。
+				if bar == "5m" || bar == "1H" || bar == "4H" {
+					if nDone%50 == 0 {
+						muCount.Lock()
+						snapshot := make(map[string][]okx.Candle, len(temp))
+						for k, v := range temp {
+							snapshot[k] = v
+						}
+						muCount.Unlock()
+						mu.Lock()
+						for k, v := range snapshot {
+							target[k] = v
+						}
+						mu.Unlock()
+						e.saveCacheToDisk(bar)
+					}
+				}
+			}
+		}(sym)
+	}
+	wg.Wait()
+
+	mu.Lock()
+	for sym, candles := range temp {
+		target[sym] = candles
+	}
+	mu.Unlock()
+	*ts = time.Now().Unix()
+	logDebug("engine-api", "[%s缓存刷新] 完成: %d/%d个币种", bar, count, len(syms))
+	// [2026-09-25 P0] 做多侧的深度体检: 低于 minBars5mForLong 的币在做多侧会被
+	//   整侧静默跳过(不推理/无日志)。没有这行, "做多0信号"在日志上与
+	//   "主循环卡死"/"模型不认可"完全无法区分 —— 2026-09-25 就是这么排查了好几天。
+	if bar == "5m" && len(temp) > 0 {
+		deep, shallow := 0, 0
+		minLen, maxLen := 1<<30, 0
+		for _, cs := range temp {
+			if len(cs) >= minBars5mForLong {
+				deep++
+			} else {
+				shallow++
+			}
+			if len(cs) < minLen {
+				minLen = len(cs)
+			}
+			if len(cs) > maxLen {
+				maxLen = len(cs)
+			}
+		}
+		if shallow > 0 {
+			logInfo("engine-api", "[5m缓存刷新][深度告警] %d/%d 个币 < %d 根(min=%d max=%d) —— 这些币做多侧不会推理",
+				shallow, len(temp), minBars5mForLong, minLen, maxLen)
+		} else {
+			logInfo("engine-api", "[5m缓存刷新][深度] %d/%d 个币 ≥ %d 根(min=%d max=%d), 做多侧可推理",
+				deep, len(temp), minBars5mForLong, minLen, maxLen)
+		}
+	}
+	// [加速] 刷新后落盘，下次重启免冷启动
+	if bar == "5m" || bar == "1H" || bar == "4H" {
+		e.saveCacheToDisk(bar)
+	}
+	// [2026-09-05] z1 截面/市场背景特征(34维模型): 1H 刷新后喂入截面注册表
+	if bar == "1H" && len(temp) > 0 {
+		signal.UpdateUniverse1H(temp)
+		// [2026-09-16] 独立喂等权市场指数(空单门控), 不依赖 evaluateML 是否执行.
+		// 扫描池 1H 刷新是 CS universe 之外的第二条 Feed 路径, 满仓时仍会跑.
+		if e.strategyRouter != nil {
+			for sym, cs := range temp {
+				e.strategyRouter.FeedMarketIndex(sym, cs)
+			}
+		}
+	}
+}
+
+// refreshWarmupCache 刷新K线缓存（先收集数据，最后一次性写入，不阻塞scanCycle）
+func (e *Engine) refreshWarmupCache() {
+	defer func() {
+		if r := recover(); r != nil {
+			logError("engine-api", "[缓存刷新PANIC] %v", r)
+		}
+	}()
+	e.addLog("[4H缓存刷新] 开始更新K线缓存...")
+	count := 0
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var failMu sync.Mutex
+	failCnt := 0
+
+	// 先收集到临时map，不碰warmupCache
+	tempCache := make(map[string][]okx.Candle)
+
+	// [2026-09-13 P0-6 审计修复] e.symbols 快照读
+	e.mu.RLock()
+	syms := make([]string, len(e.symbols))
+	copy(syms, e.symbols)
+	e.mu.RUnlock()
+	for _, sym := range syms {
+		wg.Add(1)
+		go func(s string) {
+			defer wg.Done()
+			e.apiSem <- struct{}{} // 共享全局信号量
+			defer func() { <-e.apiSem }()
+			// [2026-09-09 修复] 偶发失败(网络抖动/限速)不重试 -> 该币4H维永久缺失,
+			// 实测导致刷新完成度跌到360/473, 34维特征H4族退化, 过线信号从12轮/天掉到1轮
+			var candles []okx.Candle
+			var err error
+			for attempt := 0; attempt < 3; attempt++ {
+				candles, err = e.client.GetCandles(s, "4H", 300)
+				if err == nil && len(candles) > 0 {
+					break
+				}
+				time.Sleep(time.Duration(150*(attempt+1)) * time.Millisecond)
+			}
+			if err == nil && len(candles) > 0 {
+				mu.Lock()
+				tempCache[s] = candles
+				count++
+				mu.Unlock()
+			} else {
+				failMu.Lock()
+				failCnt++
+				failMu.Unlock()
+			}
+		}(sym)
+	}
+	wg.Wait()
+
+	// 最后一次性写入warmupCache（短暂持锁，不阻塞scanCycle）
+	e._warmupCacheMu.Lock()
+	for sym, candles := range tempCache {
+		e.warmupCache[sym] = candles
+	}
+	e._warmupCacheMu.Unlock()
+
+	e._warmupCacheTs = time.Now().Unix()
+	e.addLog(fmt.Sprintf("[4H缓存刷新] 完成: %d/%d个币种 (失败重试后仍缺%d)", count, len(e.symbols), failCnt))
+	// [2026-09-13] 打印真实扫描覆盖率。scanCycle 里 `if !hasCache { return }` 会静默跳过
+	// 没有4H缓存的币 —— 覆盖率不足时"信号少"但没有任何报错, 极难排查(09/13 踩过)。
+	{
+		e._warmupCacheMu.RLock()
+		_cov := len(e.warmupCache)
+		e._warmupCacheMu.RUnlock()
+		e.mu.RLock()
+		_pool := len(e.symbols)
+		e.mu.RUnlock()
+		if _pool > 0 && _cov*10 < _pool*9 {
+			e.addLog(fmt.Sprintf("[扫描覆盖] ⚠ 4H缓存 %d/%d 币(%.0f%%), 本周期有 %d 个币会被静默跳过",
+				_cov, _pool, 100*float64(_cov)/float64(_pool), _pool-_cov))
+		}
+	}
+
+	// 刷新后更新所有币种的市场状态分类
+	e.ClassifyAll()
+}
+
+// SyncBalance 同步余额
+func (e *Engine) SyncBalance() {
+	bal, err := e.client.GetBalance()
+	if err != nil { // [非关键] degrade
+		e.addLog(fmt.Sprintf("余额同步失败: %v", err))
+		return
+	}
+	for _, d := range bal.Details {
+		if d.Ccy == "USDT" {
+			e.setPaperBal(d.AvailBal)
+			// 用USDT权益(可用+已锁保证金)，不用全币种总权益
+			// 模拟盘有BTC/ETH等测试币，全币种总权益会虚高到$74k
+			e.setTotalEq(d.Eq)
+		}
+	}
+	// 更新peakEquity（滚动7天窗口：超过7天重置到当前总权益, 否则只增不减）
+	// 【P0修复】必须用 totalEq（总权益=可用+已锁保证金），不能用 paperBal（可用余额）。
+	// 旧逻辑用 paperBal → 满仓时可用余额天然暴跌（钱被锁进保证金），系统误判为"回撤"，
+	// 把后续每仓无辜缩到 60%。账户一分钱没亏却判定回撤 60%，正反馈越开越砍。
+	// 改用 totalEq 后：钱只是从"可用"挪到"已锁"，总权益不变，peak 不被压低。
+	currentEq := e.getTotalEq()
+	if currentEq <= 0 {
+		currentEq = e.getPaperBal() // fallback: 未同步时用可用余额
+	}
+	now := time.Now().Unix()
+	resetAt := atomic.LoadInt64(&e.peakResetBits)
+	if now-resetAt > 7*86400 {
+		atomic.StoreUint64(&e.peakEquity, math.Float64bits(currentEq))
+		atomic.StoreInt64(&e.peakResetBits, now)
+	} else {
+		for {
+			old := atomic.LoadUint64(&e.peakEquity)
+			if math.Float64frombits(old) >= currentEq {
+				break
+			}
+			if atomic.CompareAndSwapUint64(&e.peakEquity, old, math.Float64bits(currentEq)) {
+				break
+			}
+		}
+	}
+	e.addLog(fmt.Sprintf("余额已同步: $%.2f (总权益 $%.2f)", e.getPaperBal(), e.getTotalEq()))
+}
+
+// SetLeverage 设置杠杆倍数
+func (e *Engine) SetLeverage(lever string) {
+	var l int
+	fmt.Sscanf(lever, "%d", &l)
+	if l >= 1 && l <= 125 {
+		e.mu.Lock()
+		e.leverage = l
+		e.mu.Unlock()
+		e.addLog(fmt.Sprintf("杠杆设置: %dx", l))
+	}
+}
+
+// SetClient 设置OKX客户端（模式切换用）
+func (e *Engine) SetClient(c *okx.Client) {
+	e.mu.Lock()
+	e.client = c
+	e.mu.Unlock()
+	// 同步更新executor的client
+	e.executor.SetClient(c)
+}
+
+// GetExecutor 获取交易执行器
+func (e *Engine) GetExecutor() *trade.Executor {
+	return e.executor
+}
+
+// GetMonitor 获取监控器
+func (e *Engine) GetMonitor() *Monitor {
+	return e.monitor
+}
+
+// GetFrontendWS 获取前端WS
+func (e *Engine) GetFrontendWS() *FrontendWSServer {
+	return e.frontendWS
+}
+
+// SetFrontendWS 设置前端服务器
+func (e *Engine) SetFrontendWS(ws *FrontendWSServer) {
+	e.frontendWS = ws
+}
+
+// SetOnLog 设置日志回调
+func (e *Engine) SetOnLog(fn func(string)) {
+	e.onLog = fn
+}
+
+// SetMLEngine 注入ML引擎, 把策略路由切到ML决策路径 (main.go 启动时调用)
+func (e *Engine) SetMLEngine(ml *signal.MLEngine) {
+	if ml == nil {
+		return
+	}
+	// [2026-09-14] 把 thresholds_go.json 的实际决策阈值注入扫描摘要统计, 使"[过阈值 N 次]"
+	//   的统计口径与真实开仓判定同源。此前统计写死 0.50, 与决策口径脱节(改 0.51 后看不出来)。
+	if lt, st := ml.GetThresholds(); lt > 0 || st > 0 {
+		signal.SetScanThresholds(lt, st)
+	}
+	e.strategyRouter = signal.NewStrategyRouterML(e.sigEngine, ml)
+	// 注入实时数据回调
+	e.strategyRouter.SetRealtimeDataProvider(e.GetRealtimeData)
+	// [2026-09-10] 注入BTC regime回调(BTC_BEAR暂停多用)
+	e.strategyRouter.SetBtcRegimeProvider(func() string { return e.GetRegime("BTC-USDT-SWAP").State })
+	e.addLog(fmt.Sprintf("[ML] 模型已注入策略路由 (%d特征/%d分类)", ml.FeatureCount(), ml.NumClass()))
+}
+
+// SetCfgHash 设置配置指纹(模型+阈值+risk段的 sha256 前12位), 转发给 executor 写入 trades.db。
+// [2026-09-14] 由 main.go 在加载完 model/thresholds/config 后调用并打印。
+// 为什么需要它: Version 只等于 git describe(纯代码), 而本项目"模型/阈值运行时读, 换模型只需重启",
+// 所以换模型、改 thresholds_go.json、改 config.json 的 risk 段都不会改变 Version。
+// 分析交易表现时必须按 (Version, CfgHash) 双键分组, 否则会把不同配置的交易混成一组。
+func (e *Engine) SetCfgHash(h string) {
+	e.cfgHash = h
+	if e.executor != nil {
+		e.executor.SetCfgHash(h)
+	}
+}
+
+// GetRealtimeData 获取指定币种的实时数据 (funding rate + OBI)
+func (e *Engine) GetRealtimeData(symbol string) (fundingRate float64, obi float64) {
+	e.realtimeDataMu.RLock()
+	defer e.realtimeDataMu.RUnlock()
+	if data, ok := e.realtimeData[symbol]; ok {
+		return data.fundingRate, data.obi
+	}
+	return 0, 0
+}
+
+// SetRealtimeData 设置实时数据
+func (e *Engine) SetRealtimeData(symbol string, fundingRate float64, obi float64) {
+	e.realtimeDataMu.Lock()
+	defer e.realtimeDataMu.Unlock()
+	e.realtimeData[symbol] = struct {
+		fundingRate float64
+		obi         float64
+	}{fundingRate, obi}
+}
+
+// fundingRefreshLoop 每30分钟批量刷新全量币种的funding rate。
+// funding每8h结算一次，30min TTL绰绰有余。
+// 替代原逐币REST（每扫描800+次 → 每30min 470次，27/s → 0.26/s）。
+func (e *Engine) fundingRefreshLoop() {
+	ticker := time.NewTicker(30 * time.Minute)
+	defer ticker.Stop()
+	e.refreshAllFunding() // 启动即刷一轮
+	for range ticker.C {
+		e.refreshAllFunding()
+	}
+}
+
+// refreshAllFunding 批量刷新全部币种的funding rate + OBI。
+func (e *Engine) refreshAllFunding() {
+	// [2026-09-25 3-5] 快照读：range e.symbols 期间 SetSymbols 若被调用即 data race
+	e.mu.RLock()
+	syms := make([]string, len(e.symbols))
+	copy(syms, e.symbols)
+	e.mu.RUnlock()
+	for _, sym := range syms {
+		e.FetchRealtimeData(sym)
+		time.Sleep(50 * time.Millisecond) // 20/s，在OKX限流内
+	}
+}
+
+// FetchRealtimeData 从OKX获取funding rate和OBI
+func (e *Engine) FetchRealtimeData(symbol string) {
+	// funding rate
+	funding, err := e.client.GetFundingRate(symbol)
+	if err == nil && funding != nil {
+		// 同时获取OBI
+		bids, asks, err := e.client.GetOrderBook(symbol, 5)
+		var obi float64
+		if err == nil && len(bids) > 0 && len(asks) > 0 {
+			bidVol, askVol := 0.0, 0.0
+			for _, b := range bids {
+				bidVol += b
+			}
+			for _, a := range asks {
+				askVol += a
+			}
+			if bidVol+askVol > 0 {
+				obi = (bidVol - askVol) / (bidVol + askVol)
+			}
+		}
+		fundingRate, _ := strconv.ParseFloat(funding.Rate, 64)
+		e.SetRealtimeData(symbol, fundingRate, obi)
+	}
+}
+func (e *Engine) GetMLEngine() *signal.MLEngine {
+	if e.strategyRouter == nil {
+		return nil
+	}
+	return e.strategyRouter.MLEngine()
+}
+
+// SetDemoMode 记录当前下单账户环境（main.go 切 Key 时调用）
+func (e *Engine) SetDemoMode(demo bool) {
+	var v int32
+	if demo {
+		v = 1
+	}
+	atomic.StoreInt32(&e.demoMode, v)
+	// 同步到WS管理器：否则wsManager.demo永远false→连实盘WS端点(ws.okx.com)，
+	// 但账户是模拟盘→推流异常(冻价/不对)→B方案持续假阳性触发重连风暴。
+	// 必须在每次切模式时同步，确保wsEndpoint()返回正确的模拟盘/实盘地址。
+	if e.ws != nil {
+		e.ws.SetDemo(demo)
+	}
+}
+
+// GetStatus 获取引擎状态
+func (e *Engine) GetStatus() map[string]interface{} {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	// mode 必须反映真实下单账户：旧代码写死 "live"，模拟盘余额被当成实盘看，
+	// 前端显示 $69 而实盘只有 $9.68。
+	mode := "live"
+	if atomic.LoadInt32(&e.demoMode) == 1 {
+		mode = "demo"
+	}
+	return map[string]interface{}{
+		"running":    e.running,
+		"mode":       mode,
+		"tradeType":  "contract",
+		"leverage":   fmt.Sprintf("%d", e.leverage),
+		"marginMode": "isolated",
+		"balance":    e.getPaperBal(),
+		"totalEq":    e.getTotalEq(),
+		"positions":  len(e.executor.GetPositions()),
+		"symbols":    len(e.symbols),
+		"goroutines": runtime.NumGoroutine(),
+		"logs":       e.logs,
+	}
+}
+
+// priceStr 通用价格格式化（根据价格大小自动选择精度）

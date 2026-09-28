@@ -1,0 +1,134 @@
+// Package risk — 可组合风控门 (architecture-flex S2.3)
+// 顺序固定; 配置只许关不许插队; 新门默认 OFF 直至 A/B 回测净增益为正.
+package risk
+
+import "quant-engine/internal/contract"
+
+// PortfolioState 门决策所需持仓快照
+type PortfolioState struct {
+	OpenCount     int
+	MaxPos        int
+	Held          map[string]bool
+	CdUntil       map[string]int64
+	LossStreak    map[string]int
+	BtcDayOpen    float64
+	BtcPrice      float64
+	CurDay        int64
+	Equity        float64
+	PaperBal      float64
+	MinMargin     float64
+	MinNotional   float64
+	NsPerDayBar   int64
+	BtcVolRatio   float64 // BTC 1h 振幅/ATR%; 0=无数据
+	Conflict      bool    // 本 bar 多空同响 (conflictGate 读取)
+}
+
+// Gate 纯函数门: 不做 IO
+type Gate interface {
+	Name() string
+	Enabled() bool
+	Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string)
+}
+
+// Config 门开关 (来自 config.flex.yaml)。false=关闭该门(跳过/放行), 与 Pipeline 语义一致.
+type Config struct {
+	SideLock           bool    `json:"side_lock"` // false=跳过侧锁(不全拒); 默认 true
+	ConflictDrop       bool    `json:"conflict_drop"`
+	Session            bool    `json:"session"`
+	SessionBuy         string  `json:"session_buy"`   // "6-23"
+	SessionSell        string  `json:"session_sell"`  // "0-24"
+	BtcUpPauseShort    bool    `json:"btc_up_pause_short"`
+	BtcUpPausePct      float64 `json:"btc_up_pause_pct"`
+	LossCooldown       bool    `json:"loss_cooldown"`
+	LossN              int     `json:"loss_n"`
+	LossBars           int     `json:"loss_bars"`
+	VolGateK           float64 `json:"vol_gate_k"` // 0=off
+	ChaseShort         bool    `json:"chase_short"`
+	ChaseShortPct      float64 `json:"chase_short_pct"`
+}
+
+// Default 现役对齐默认: G4/G5 ON, G3/G6/G7 OFF (回测证据见 spec)
+func Default() Config {
+	return Config{
+		SideLock: true, ConflictDrop: true,
+		Session: false, SessionBuy: "6-23", SessionSell: "0-24",
+		BtcUpPauseShort: true, BtcUpPausePct: 2.0,
+		LossCooldown: true, LossN: 2, LossBars: 288,
+		VolGateK: 0, ChaseShort: false, ChaseShortPct: 1.5,
+	}
+}
+
+// Pipeline 固定顺序
+type Pipeline struct {
+	cfg   Config
+	gates []Gate
+}
+
+func NewPipeline(cfg Config) *Pipeline {
+	p := &Pipeline{cfg: cfg}
+	p.gates = []Gate{
+		sideLockGate{on: cfg.SideLock},
+		conflictGate{on: cfg.ConflictDrop},
+		sessionGate{on: cfg.Session, buy: cfg.SessionBuy, sell: cfg.SessionSell},
+		btcUpPauseShortGate{on: cfg.BtcUpPauseShort, pct: cfg.BtcUpPausePct},
+		lossCooldownGate{on: cfg.LossCooldown, n: cfg.LossN, bars: cfg.LossBars},
+		// vol/chase 默认配置控制, 实现见 gate_optional.go
+		volGateKGate{k: cfg.VolGateK},
+		chaseShortGate{on: cfg.ChaseShort, pct: cfg.ChaseShortPct},
+	}
+	return p
+}
+
+// Check 依次过门; 返回 (allow, first-block-reason)
+// 任一门 Enabled()=false 时跳过该门(放行), 与 side_lock=false 语义一致.
+func (p *Pipeline) Check(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx, conflict bool) (bool, string) {
+	if sig == nil {
+		return false, "nil"
+	}
+	if st == nil {
+		st = &PortfolioState{}
+	}
+	// conflictGate 需要外部告知是否多空同响; 经 st.Conflict 走 Allow(), 不做类型断言旁路
+	stc := *st
+	stc.Conflict = conflict
+	for _, g := range p.gates {
+		if !g.Enabled() {
+			continue
+		}
+		ok, reason := g.Allow(sig, &stc, ctx)
+		if !ok {
+			return false, g.Name() + ": " + reason
+		}
+	}
+	return true, ""
+}
+
+type sideLockGate struct{ on bool }
+
+func (g sideLockGate) Name() string  { return "side_lock" }
+func (g sideLockGate) Enabled() bool { return g.on }
+func (g sideLockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	// NewSignal 已锁; 此处再拦一次
+	switch sig.Strategy {
+	case "lr_short":
+		if sig.Side != contract.SideSell {
+			return false, "lr_short cannot buy"
+		}
+	case "lgb_long", "lgb_long_r12":
+		if sig.Side != contract.SideBuy {
+			return false, sig.Strategy + " cannot sell"
+		}
+	}
+	return true, ""
+}
+
+type conflictGate struct{ on bool }
+
+func (g conflictGate) Name() string  { return "conflict_drop" }
+func (g conflictGate) Enabled() bool { return g.on }
+func (g conflictGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if st != nil && st.Conflict {
+		return false, "long+short same symbol"
+	}
+	return true, ""
+}

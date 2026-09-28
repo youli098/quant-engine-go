@@ -1,0 +1,496 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"quant-engine/okx"
+	"runtime"
+	"strings"
+	"time"
+)
+
+func handleBalance(w http.ResponseWriter, r *http.Request) {
+	bal, err := realClient.GetBalance()
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	writeJSON(w, bal)
+}
+
+func handleBalanceFull(w http.ResponseWriter, r *http.Request) {
+	bal, err := realClient.GetBalance()
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	// 返回和Python版兼容的格式（前端直接读totalEq和details）
+	writeJSON(w, map[string]interface{}{
+		"totalEq": fmt.Sprintf("%.2f", bal.TotalEq),
+		"details": bal.Details,
+	})
+}
+
+func handlePositions(w http.ResponseWriter, r *http.Request) {
+	c := realClient
+	if c == nil {
+		c = client
+	}
+	positions, err := c.GetPositions("SWAP")
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	var active []okx.Position
+	for _, p := range positions {
+		if p.Size != 0 {
+			active = append(active, p)
+		}
+	}
+	writeJSON(w, map[string]interface{}{"data": active})
+}
+
+func handleFunding(w http.ResponseWriter, r *http.Request) {
+	// 获取资金账户余额
+	bal, err := realClient.GetBalance()
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	var fundingDetails []map[string]interface{}
+	for _, d := range bal.Details {
+		if d.Eq > 0.01 {
+			fundingDetails = append(fundingDetails, map[string]interface{}{
+				"ccy": d.Ccy, "eq": d.Eq, "availBal": d.AvailBal,
+			})
+		}
+	}
+	writeJSON(w, map[string]interface{}{"balances": fundingDetails})
+}
+
+func handleOrders(w http.ResponseWriter, r *http.Request) {
+	orders, err := client.GetPendingLimitOrders("")
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"data": orders})
+}
+
+func handleTrades(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]interface{}{"data": []interface{}{}})
+}
+
+func handleResync(w http.ResponseWriter, r *http.Request) {
+	eng.SyncBalance()
+	writeJSON(w, map[string]interface{}{"status": "ok"})
+}
+
+// === 数据 ===
+
+func handleSymbols(w http.ResponseWriter, r *http.Request) {
+	// 用实盘列表：实盘 421 个 vs 模拟盘 141 个。启动时 client 先 demo=true，
+	// 7 秒后才切实盘，前端此刻拉列表只会拿到模拟盘那份 —— 用户点「全选」
+	// 得到 140 个，看着像 bug 实则池子本身错了。
+	// 选中后引擎 [可交易过滤] 会按当前模式再筛一遍，多选无害。
+	instruments, err := client.GetInstrumentsLive("SWAP")
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	// 只返回 state=live 的可交易合约，避免前端选中下架合约后被引擎过滤掉
+	tradable, _ := client.GetTradableSymbolsLive("SWAP")
+	var syms []string
+	for _, inst := range instruments {
+		if tradable[inst.InstID] {
+			syms = append(syms, inst.InstID)
+		}
+	}
+	writeJSON(w, map[string]interface{}{"symbols": syms})
+}
+
+func handleSymbolsSpot(w http.ResponseWriter, r *http.Request) {
+	instruments, err := client.GetInstruments("SPOT")
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	var syms []string
+	for _, inst := range instruments {
+		syms = append(syms, inst.InstID)
+	}
+	writeJSON(w, map[string]interface{}{"symbols": syms})
+}
+
+func handleSymbolsContract(w http.ResponseWriter, r *http.Request) {
+	// [2026-08-26 修复] 之前返回OKX全量live合约(分页修复后达5560个),
+	// 前端用它替换autoTrade.symbols -> UpdateSymbols(5560) -> WS订阅5560 -> 前端卡死
+	// 应返回引擎实际扫描池(白名单, 278个PF>=1.4), 而非OKX全量
+	syms := eng.GetSymbols()
+	if len(syms) == 0 {
+		// 兜底: 引擎未就绪时返回模型筛选的PF>=1.4币种
+		syms = loadModelPf14Symbols()
+		if len(syms) == 0 && cfg != nil {
+			syms = cfg.Symbols
+		}
+	}
+	writeJSON(w, map[string]interface{}{"symbols": syms})
+}
+
+// handleSymbolsAll 返回OKX全量可交易SWAP合约(实盘~453), 前端"全选"扫描全部币用
+// 注意: 与 /api/symbols/contract(返回引擎扫描池)不同, 这里不经pf14白名单, 是OKX全量live合约
+func handleSymbolsAll(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]interface{}{"symbols": eng.GetAllSymbols()})
+}
+
+func handleTickers(w http.ResponseWriter, r *http.Request) {
+	allPrices := wsManager.GetAllPrices()
+	// 只返回SWAP合约数据，排除现货
+	tickers := make(map[string]interface{}, len(allPrices))
+	for sym, md := range allPrices {
+		if !strings.Contains(sym, "SWAP") {
+			continue
+		}
+		tickers[sym] = map[string]interface{}{
+			"instId":     sym,
+			"last":       fmt.Sprintf("%.4f", md.Price),
+			"price":      md.Price,
+			"open":       md.Open24h,
+			"high":       md.High24h,
+			"low":        md.Low24h,
+			"volume":     md.Vol24h,
+			"change_pct": md.ChangePct,
+			"ts":         fmt.Sprintf("%d", md.Timestamp.UnixMilli()),
+		}
+	}
+	writeJSON(w, map[string]interface{}{"data": tickers})
+}
+
+func handleRealtime(w http.ResponseWriter, r *http.Request) {
+	sym := strings.TrimPrefix(r.URL.Path, "/api/data/realtime/")
+	md := wsManager.GetPrice(sym)
+	if md == nil {
+		writeJSON(w, map[string]interface{}{"error": "no data"})
+		return
+	}
+	writeJSON(w, map[string]interface{}{
+		"symbol": sym,
+		"price":  md.Price,
+		"high":   md.High24h,
+		"low":    md.Low24h,
+		"vol":    md.Vol24h,
+		"ts":     md.Timestamp.UnixMilli(),
+	})
+}
+
+func handleHistorical(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/data/historical/"), "?")
+	sym := parts[0]
+	interval := r.URL.Query().Get("interval")
+	if interval == "" {
+		interval = "1D"
+	}
+	candles, err := client.GetCandles(sym, interval, 300)
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	// 转换为前端期望的格式
+	result := make([]map[string]interface{}, 0, len(candles))
+	for _, c := range candles {
+		result = append(result, map[string]interface{}{
+			"timestamp": c.Ts,
+			"open":      c.Open,
+			"high":      c.High,
+			"low":       c.Low,
+			"close":     c.Close,
+			"volume":    c.Volume,
+		})
+	}
+	writeJSON(w, map[string]interface{}{"data": result, "count": len(result)})
+}
+
+// === 组合/监控 ===
+
+func handlePortfolio(w http.ResponseWriter, r *http.Request) {
+	// 获取余额（始终用实盘）
+	tradingEq := 0.0
+	bal, err := realClient.GetBalance()
+	if err == nil {
+		for _, d := range bal.Details {
+			if d.Ccy == "USDT" {
+				tradingEq = d.Eq
+			}
+		}
+	}
+	// 获取持仓
+	positions, _ := client.GetPositions("SWAP")
+	var items []map[string]interface{}
+	for _, p := range positions {
+		if p.Size == 0 {
+			continue
+		}
+		items = append(items, map[string]interface{}{
+			"symbol":   p.Symbol,
+			"side":     p.Side,
+			"size":     p.Size,
+			"avgPrice": p.AvgPrice,
+			"upl":      p.UnrealizedPnl,
+			"lever":    p.Leverage,
+		})
+	}
+	writeJSON(w, map[string]interface{}{
+		"total_equity":   tradingEq,
+		"trading_equity": tradingEq,
+		"funding_equity": 0,
+		"positions":      items,
+		"holdings":       []interface{}{},
+	})
+}
+
+func handleMonitorStats(w http.ResponseWriter, r *http.Request) {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+
+	// 获取WS状态
+	wsConns := 0
+	wsClients := 0
+	if frontendWS != nil {
+		wsClients = frontendWS.ClientCount()
+	}
+	cachedSymbols := 0
+	if wsManager != nil {
+		wsConns = wsManager.GetConnectionCount()
+		cachedSymbols = wsManager.GetCachedSymbolCount()
+	}
+
+	// 获取引擎状态
+	running := false
+	positions := 0
+	if eng != nil {
+		running = eng.IsRunning()
+		positions = len(eng.GetExecutor().GetPositions())
+	}
+
+	writeJSON(w, map[string]interface{}{
+		"memory_mb":  float64(m.Alloc) / 1024 / 1024,
+		"goroutines": runtime.NumGoroutine(),
+		"uptime":     time.Since(startTime).String(),
+		"ws": map[string]interface{}{
+			"connections":    wsConns,
+			"clients":        wsClients,
+			"cached_symbols": cachedSymbols,
+		},
+		"engine": map[string]interface{}{
+			"running":            running,
+			"signals":            0,
+			"contract_positions": positions,
+			"ws_history_symbols": 0,
+		},
+		"cache": map[string]interface{}{
+			"okx_cache": cachedSymbols,
+		},
+	})
+}
+
+func handleMLStats(w http.ResponseWriter, r *http.Request) {
+	if eng == nil {
+		writeJSON(w, map[string]interface{}{"ml_enabled": false, "model": "none"})
+		return
+	}
+	// ML引擎统计
+	ml := eng.GetMLEngine()
+	if ml == nil {
+		writeJSON(w, map[string]interface{}{"ml_enabled": false, "model": "none"})
+		return
+	}
+	stats := ml.Stats()
+	// 叠加实盘交易统计(胜率/PF/笔数)
+	total, wins, losses, pnl := eng.GetExecutor().GetTradeStats()
+	wr := 0.0
+	if total > 0 {
+		wr = float64(wins) / float64(total) * 100
+	}
+	stats["trade_total"] = total
+	stats["trade_wins"] = wins
+	stats["trade_losses"] = losses
+	stats["trade_win_rate"] = fmt.Sprintf("%.1f", wr)
+	stats["trade_pnl_pct"] = fmt.Sprintf("%.2f", pnl)
+	writeJSON(w, stats)
+}
+
+func handleAlerts(w http.ResponseWriter, r *http.Request) {
+	if eng == nil || eng.GetMonitor() == nil {
+		writeJSON(w, map[string]interface{}{"alerts": []interface{}{}, "stats": map[string]interface{}{}})
+		return
+	}
+	mon := eng.GetMonitor()
+	limit := 50
+	if l := r.URL.Query().Get("limit"); l != "" {
+		fmt.Sscanf(l, "%d", &limit)
+	}
+	writeJSON(w, map[string]interface{}{
+		"alerts": mon.GetRecentAlerts(limit),
+		"stats":  mon.GetStats(),
+	})
+}
+
+func handleTradeHistory(w http.ResponseWriter, r *http.Request) {
+	trades := eng.GetExecutor().GetRecentTrades(50)
+	if trades == nil {
+		trades = []map[string]interface{}{}
+	}
+	writeJSON(w, map[string]interface{}{"trades": trades})
+}
+
+func handleTradeStats(w http.ResponseWriter, r *http.Request) {
+	total, wins, losses, pnl := eng.GetExecutor().GetTradeStats()
+	wr := 0.0
+	if total > 0 {
+		wr = float64(wins) / float64(total) * 100
+	}
+	writeJSON(w, map[string]interface{}{
+		"total": total, "wins": wins, "losses": losses,
+		"pnl": fmt.Sprintf("%.4f", pnl), "win_rate": fmt.Sprintf("%.1f", wr),
+	})
+}
+
+func handleTradeAnalysis(w http.ResponseWriter, r *http.Request) {
+	stats := eng.GetExecutor().GetAdvancedStats()
+	if stats == nil {
+		writeJSON(w, map[string]interface{}{"error": "数据库未初始化"})
+		return
+	}
+	writeJSON(w, stats)
+}
+
+// === 合约 ===
+
+func handleContractInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]interface{}{})
+}
+
+func handleFundingRate(w http.ResponseWriter, r *http.Request) {
+	sym := r.URL.Query().Get("symbol")
+	if sym == "" {
+		writeJSON(w, map[string]interface{}{"error": "missing symbol"})
+		return
+	}
+	fr, err := client.GetFundingRate(sym)
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"rate": fr.Rate, "nextRate": fr.NextRate})
+}
+
+// === 交易 ===
+
+func handleTrade(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]interface{}{"error": "use /api/trade/contract"})
+}
+
+func handleTradeContract(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Symbol   string  `json:"symbol"`
+		Side     string  `json:"side"` // buy/sell
+		Size     float64 `json:"size"`
+		Leverage int     `json:"leverage"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	// 设置杠杆
+	if body.Leverage > 0 {
+		client.SetLeverage(body.Symbol, fmt.Sprintf("%d", body.Leverage), "isolated")
+	}
+	// 下单
+	szStr := fmt.Sprintf("%.0f", body.Size)
+	result, err := client.PlaceOrder(body.Symbol, body.Side, "", "market", szStr, "")
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"status": "ok", "orderId": result.OrderID})
+}
+
+// handleTransfer 资金划转
+func handleTransfer(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Amount    string `json:"amount"`
+		Direction string `json:"direction"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	from, to := "18", "6"
+	if body.Direction == "trading_to_funding" {
+		from, to = "6", "18"
+	}
+	err := client.Transfer("USDT", body.Amount, from, to)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"success": true})
+}
+
+// handleSellAll 一键平仓
+func handleSellAll(w http.ResponseWriter, r *http.Request) {
+	var results []map[string]interface{}
+	for sym, pos := range eng.GetExecutor().GetPositions() {
+		err := eng.GetExecutor().ClosePosition(sym, "一键清仓")
+		status := "ok"
+		if err != nil {
+			status = "error"
+		}
+		results = append(results, map[string]interface{}{"symbol": sym, "side": pos.Side, "status": status})
+	}
+	writeJSON(w, map[string]interface{}{"success": true, "results": results})
+}
+
+// handleSetupStatus 检查是否已配置API Key
+func handleTradeCancel(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Symbol string `json:"symbol"`
+		OrdId  string `json:"ordId"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	result, err := client.CancelOrder(body.Symbol, body.OrdId)
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"status": "ok", "orderId": result.OrderID})
+}
+
+func handleTradeContractClose(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Symbol  string `json:"symbol"`
+		PosSide string `json:"posSide"` // long/short
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	err := client.ClosePosition(body.Symbol, "isolated", body.PosSide)
+	if err != nil {
+		writeJSON(w, map[string]interface{}{"error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]interface{}{"status": "ok"})
+}
+
+// === 工具函数 ===
+
+// sanitizeStackString [P2-5 Fix] 过滤堆栈中的敏感字符串（API Key/Secret/密码），防泄露到日志/stdout

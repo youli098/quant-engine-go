@@ -1,0 +1,411 @@
+// engine/v2_bridge.go — 把 internal/strategies + risk.Pipeline 接到生产扫描主循环。
+// 出口仍是 signal.Signal，executor/仓位/日志零改动。[架构接线]
+package engine
+
+import (
+	"fmt"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"quant-engine/internal/config"
+	"quant-engine/internal/contract"
+	"quant-engine/internal/risk"
+	"quant-engine/internal/strategies/lgb_long"
+	"quant-engine/internal/strategies/lgb_long_r12"
+	"quant-engine/internal/strategies/lr_short"
+	"quant-engine/okx"
+	"quant-engine/signal"
+)
+
+// V2Bridge 生产侧 v2 策略桥: 可插拔策略 → risk.Pipeline → signal.Signal
+type V2Bridge struct {
+	lgb  *lgb_long.Strategy
+	r12  *lgb_long_r12.Strategy
+	lr   *lr_short.Strategy
+	pipe *risk.Pipeline
+
+	// [2026-09-25 3-16] 风控门输入。此前 Pipeline.Check 拿到的是写死快照，
+	//   loss_cooldown / btc_up_pause_short 两道 config 里开着的门形同虚设。
+	stateFn     func() risk.PortfolioState
+	stateMu     sync.Mutex
+	stateCache  *risk.PortfolioState
+	stateCached time.Time
+}
+
+// SetPortfolioStateProvider 注入组合快照供给器（引擎侧实现，见 portfolioStateForGates）。
+func (b *V2Bridge) SetPortfolioStateProvider(fn func() risk.PortfolioState) {
+	b.stateFn = fn
+}
+
+// portfolioState 取组合快照，1 秒 TTL 缓存。
+//
+// 为什么要缓存：Evaluate 对 419 个币逐个调用，每次都去 executor 加锁复制
+// 持仓表+冷却表会把扫描拖慢一个量级，而门控只需要"当前这一刻"的状态，
+// 1 秒的陈旧度对"是否已持有/是否在冷却"这类判断毫无影响。
+func (b *V2Bridge) portfolioState() *risk.PortfolioState {
+	b.stateMu.Lock()
+	defer b.stateMu.Unlock()
+	if b.stateFn == nil {
+		return &risk.PortfolioState{Held: map[string]bool{}, CdUntil: map[string]int64{}}
+	}
+	if b.stateCache != nil && time.Since(b.stateCached) < time.Second {
+		return b.stateCache
+	}
+	s := b.stateFn()
+	b.stateCache = &s
+	b.stateCached = time.Now()
+	return b.stateCache
+}
+
+// NewV2BridgeFromFlex 从 config.flex.json 加载策略与风控门。
+// model 路径相对 baseDir（通常为 exe 目录）解析。
+// 任一策略加载失败则该侧关闭；两边都关返回 err。
+func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
+	cfg, err := config.Load(flexPath)
+	if err != nil { // [非关键] degrade
+		return nil, err
+	}
+	// 模型路径相对 config 所在目录的上级（configs/ → 项目根）或 exe 目录
+	baseDir := filepath.Dir(flexPath)
+	if filepath.Base(baseDir) == "configs" {
+		baseDir = filepath.Dir(baseDir)
+	}
+	resolve := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(baseDir, p)
+	}
+	b := &V2Bridge{pipe: risk.NewPipeline(cfg.Risk())}
+
+	if s := cfg.Strategies["lr_short"]; s.Enabled {
+		e := contract.ExecParams{
+			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
+			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
+		}
+		st, err := lr_short.New(resolve(s.Model), s.Thr, e)
+		if err != nil { // [非关键] degrade
+			logError("v2-bridge", "[v2桥] lr_short 加载失败(该侧关闭): %v", err)
+		} else {
+			b.lr = st
+			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f", len(st.CoinList()), st.Threshold())
+		}
+	}
+	if s := cfg.Strategies["lgb_long"]; s.Enabled {
+		e := contract.ExecParams{
+			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
+			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
+		}
+		st, err := lgb_long.New(resolve(s.Model), s.Thr, e)
+		if err != nil { // [非关键] degrade
+			logError("v2-bridge", "[v2桥] lgb_long 加载失败(该侧关闭): %v", err)
+		} else {
+			b.lgb = st
+			logInfo("v2-bridge", "[v2桥] lgb_long 就绪 thr=%.2f", st.Threshold())
+		}
+	}
+	// [2026-09-27] rel12 多头 (1h标签折外模型 + 滚动分位门) — 与 lgb_long 互斥启用:
+	//   flex 里 lgb_long.enabled=false 时 r12 接管多头; 两者同开会双信号冲突.
+	if s := cfg.Strategies["lgb_long_r12"]; s.Enabled {
+		e := contract.ExecParams{
+			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
+			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
+		}
+		st, err := lgb_long_r12.New(resolve(s.Model), e)
+		if err != nil { // [非关键] degrade
+			logError("v2-bridge", "[v2桥] lgb_long_r12 加载失败(该侧关闭): %v", err)
+		} else {
+			b.r12 = st
+			b.lgb = nil // 互斥: r12 优先, 旧聋门停用
+			ep := st.Exec()
+			logInfo("v2-bridge", "[v2桥] lgb_long_r12 就绪 — 生效参数表: score_floor=%.2f SL=%.1f×ATR(sl_cap=%.0f%%) TP=%.1f×ATR hold=%dmin stake=%.1f%%",
+				lgb_long_r12.ScoreFloor(), ep.SLAtr, ep.SLCapPct, ep.TPAtr, ep.MaxHoldMin, ep.StakePct*100)
+		}
+	}
+	if b.lr == nil && b.lgb == nil && b.r12 == nil {
+		return nil, fmt.Errorf("v2桥: 无可用策略")
+	}
+	return b, nil
+}
+
+// Active 是否已接通
+func (b *V2Bridge) Active() bool { return b != nil && (b.lr != nil || b.lgb != nil || b.r12 != nil) }
+
+// Thresholds 返回两侧实际决策阈值, 供扫描摘要统计注入(保持"统计口径 = 决策口径")。
+//
+// [2026-09-25 修复] v2 桥接管后, 唯一会调 signal.SetScanThresholds 的地方
+//   (main.go 旧 LGB 分支) 被 `if v2On` 跳过, 而 LR 模式又不加载 v6、SetMLEngine 也不执行
+//   ⇒ 统计阈值恒为 0.00 ⇒ RecordScanProb 里 `lp >= lt || sp >= st` 对任何值都成立
+//   ⇒ [扫描摘要] 打出「过阈值 2 次」是假的, 误导排查方向(让人以为模型够到了阈值)。
+//   日志实证: 2026-09-25 11:25:19 「实际阈值 long=0.00/short=0.00」。
+func (b *V2Bridge) Thresholds() (long, short float64) {
+	if b == nil {
+		return 0, 0
+	}
+	if b.lgb != nil {
+		long = b.lgb.Threshold()
+	}
+	if b.r12 != nil {
+		long = b.r12.Threshold()
+	}
+	if b.lr != nil {
+		short = b.lr.Threshold()
+	}
+	return long, short
+}
+
+// v2NowMs 从 5m K 线推 nowMs（与旧路径同口径: 已收盘最后一根）
+func (e *Engine) v2NowMs(c5m []okx.Candle) int64 {
+	const barMs5m = 300000
+	n := len(c5m)
+	if n == 0 {
+		return time.Now().UnixMilli()
+	}
+	if c5m[n-1].Ts+barMs5m > time.Now().UnixMilli() && n >= 2 {
+		return c5m[n-2].Ts
+	}
+	return c5m[n-1].Ts
+}
+
+// SetV2Bridge 注入 v2 策略桥（main 启动时调用）
+func (e *Engine) SetV2Bridge(b *V2Bridge) {
+	e.v2Bridge = b
+	// [2026-09-25 3-16] 把真实组合状态喂给风控门。
+	//   此前 Pipeline.Check 收到的是写死的 {Held:{}, CdUntil:{}, Equity:10}
+	//   → lossCooldownGate 的 "already held"/"in cooldown" 永远不成立,
+	//     btcUpPauseShortGate 因为 BtcDayOpen/BtcPrice=0 直接 fail-open 返回 true。
+	//   config.flex.json 里这两个门都是 enabled=true, 实际一个都没生效过。
+	b.SetPortfolioStateProvider(e.portfolioStateForGates)
+	if b.Active() {
+		e.addLog("[v2桥] internal/strategies + risk.Pipeline 已接入生产扫描")
+	}
+}
+
+// portfolioStateForGates 组装 risk.Pipeline 各门所需的组合快照。
+//
+// 调用频率：扫描一轮要对 419 个币逐个 Evaluate，每个都现算快照等于把
+// 持仓表+冷却表复制 419 遍。故在 V2Bridge 内按 1 秒 TTL 缓存（见 portfolioState）。
+func (e *Engine) portfolioStateForGates() risk.PortfolioState {
+	st := risk.PortfolioState{
+		Held:       map[string]bool{},
+		CdUntil:    map[string]int64{},
+		LossStreak: map[string]int{},
+	}
+	if e.executor != nil {
+		st.Held, st.CdUntil, st.LossStreak, st.OpenCount = e.executor.RiskStateSnapshot()
+	}
+	st.MaxPos = e.getDynamicMaxPos()
+	st.Equity = e.getTotalEq()
+	st.PaperBal = e.getPaperBal()
+	// BTC 日内涨幅门: 与 internal/sim 同口径 —— 日界取 ts/86400000 (UTC 日),
+	//   日内首个可见 bar 的开盘价作 day open。
+	st.BtcDayOpen, st.BtcPrice = e.btcDayOpenLast()
+	if r, _, _, ok := e.btcVolRatio(); ok {
+		st.BtcVolRatio = r
+	}
+	return st
+}
+
+// btcDayOpenLast BTC 当日开盘价与最新价。数据不足返回 (0,0) —— 门会 fail-open。
+func (e *Engine) btcDayOpenLast() (dayOpen, last float64) {
+	const sym = "BTC-USDT-SWAP"
+	e._cache5mMu.RLock()
+	cs := e.cache5m[sym]
+	e._cache5mMu.RUnlock()
+	if len(cs) == 0 {
+		return 0, 0
+	}
+	last = cs[len(cs)-1].Close
+	if last <= 0 {
+		return 0, 0
+	}
+	dayStart := (cs[len(cs)-1].Ts / 86400000) * 86400000
+	for i := range cs {
+		if cs[i].Ts >= dayStart && cs[i].Open > 0 {
+			dayOpen = cs[i].Open
+			break
+		}
+	}
+	if dayOpen <= 0 {
+		return 0, last
+	}
+	return dayOpen, last
+}
+
+func candlesToOHLC(cs []okx.Candle) []contract.OHLC {
+	out := make([]contract.OHLC, len(cs))
+	for i, c := range cs {
+		out[i] = contract.OHLC{Ts: c.Ts, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume}
+	}
+	return out
+}
+
+// SaveGates 落盘 lgb_long_r12 滚动门状态 (Stop 时调用, 重启免重攒)
+func (b *V2Bridge) SaveGates() {
+	if b != nil && b.r12 != nil {
+		b.r12.SaveGates()
+	}
+}
+
+// BootstrapGates 用历史 K 线缓存灌入 r12 滚动门缓冲, 启动后立即可用。
+func (b *V2Bridge) BootstrapGates(c5m, c1H, c4H map[string][]okx.Candle) (int, int) {
+	if b == nil || b.r12 == nil {
+		return 0, 0
+	}
+	m5 := make(map[string][]contract.OHLC, len(c5m))
+	for s, cs := range c5m {
+		m5[s] = candlesToOHLC(cs)
+	}
+	m1 := make(map[string][]contract.OHLC, len(c1H))
+	for s, cs := range c1H {
+		m1[s] = candlesToOHLC(cs)
+	}
+	m4 := make(map[string][]contract.OHLC, len(c4H))
+	for s, cs := range c4H {
+		m4[s] = candlesToOHLC(cs)
+	}
+	return b.r12.BootstrapGates(m5, m1, m4)
+}
+
+// Evaluate 走 v2 策略 + Pipeline，返回 executor 可用的 signal.Signal。
+// 分侧锁: lr 只 sell / lgb 只 buy; 同币双命中 → 弃单。
+func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H []okx.Candle, poolMom [3]float64) *signal.Signal {
+	if b == nil {
+		return nil
+	}
+	// 与旧路径一致: 丢弃未收盘最后一根
+	const barMs5m = 300000
+	eval := c5m
+	n := len(eval)
+	if n > 0 && eval[n-1].Ts+barMs5m > time.Now().UnixMilli() {
+		eval = eval[:n-1]
+	}
+	if len(eval) < 120 {
+		return nil
+	}
+	nowMs := eval[len(eval)-1].Ts
+	ctx := contract.MarketCtx{
+		Symbol:  symbol,
+		NowMs:   nowMs,
+		C5m:     candlesToOHLC(eval),
+		C1H:     candlesToOHLC(c1H),
+		C4H:     candlesToOHLC(c4H),
+		PoolMom: poolMom,
+		Price:   currentPrice,
+	}
+
+	var sigS, sigL *contract.Signal
+	if b.lr != nil {
+		sigS = b.lr.Evaluate(ctx)
+	}
+	if b.r12 != nil {
+		sigL = b.r12.Evaluate(ctx)
+	} else if b.lgb != nil {
+		sigL = b.lgb.Evaluate(ctx)
+	}
+	// 同币双命中 → 弃单（与旧 multi_strategy 一致）
+	if sigS != nil && sigL != nil {
+		return nil
+	}
+	cs := sigS
+	if cs == nil {
+		cs = sigL
+	}
+	if cs == nil {
+		return nil
+	}
+
+	// 扫描摘要已由 strategies 在 Predict 后直接 RecordScanProb（P1-6），
+	// 此处不再重复计数（避免双倍）。
+
+	// risk.Pipeline 门（串侧/冲突/BTC/冷却/波动）
+	// [2026-09-25 3-16] 真实组合快照(1秒TTL缓存) 取代写死的 {Held:{}, Equity:10}
+	st := b.portfolioState()
+	ok, reason := b.pipe.Check(cs, st, contract.MarketCtx{Symbol: symbol, NowMs: nowMs, Price: currentPrice}, false)
+	if !ok {
+		logInfo("v2-bridge", "[v2桥][gate] %s %s BLOCK %s", symbol, cs.Side, reason)
+		return nil
+	}
+
+	// 转 signal.Signal: SL/TP 需 ATR%
+	atrPct := atrPctFromOHLC(ctx.C5m)
+	if atrPct <= 0 {
+		return nil
+	}
+	ex := cs.Exec
+	sl := ex.SLAtr * atrPct
+	if ex.SLCapPct > 0 && sl > ex.SLCapPct {
+		sl = ex.SLCapPct
+	}
+	// [P0-3] 死水日 ATR≈0.04% 时 SL 会被 tick 对齐吃掉 → 下限 0.2%
+	if sl < 0.2 {
+		sl = 0.2
+	}
+	tp := ex.TPAtr * atrPct
+	if tp > 0 && tp < 0.2 {
+		tp = 0.2
+	}
+
+	direction := "buy"
+	strategyName := "LGB_long"
+	seq := 0
+	// [P1-3] Deviation = 相对已收盘 Close 的原始 % 偏离。
+	// 禁止预先 /AtrPct：normDeviation 排序时会再除一次，预除会破坏候选排序量纲。
+	dev := 0.0
+	refPx := 0.0
+	if n := len(ctx.C5m); n > 0 {
+		closed := ctx.C5m[n-1].Close
+		if closed > 0 {
+			dev = (currentPrice - closed) / closed * 100
+			refPx = closed
+		}
+	}
+	if cs.Side == contract.SideSell {
+		direction = "sell"
+		strategyName = signal.LRStrategyName
+		if b.lr != nil {
+			seq = b.lr.SeqOf(symbol)
+		}
+	}
+
+	return &signal.Signal{
+		Direction: direction,
+		Score:     cs.Score,
+		Reason:    fmt.Sprintf("[v2] %s", cs.Reason),
+		Price:     currentPrice,
+		Symbol:    symbol,
+		Deviation: dev,
+		AtrPct:    atrPct,
+		Strength:  1.0,
+		SLPct:     sl,
+		TPPct:     tp,
+		Strategy:  strategyName,
+		Seq:       seq,
+		RefPx:     refPx,
+	}
+}
+
+// atrPctFromOHLC Wilder ATR14 / price * 100 — 与特征/回测同源:
+// 种子 tr[0]，Wilder k=1/n（委托 lgb_long.AtrPct，禁止 SMA 种子的第二套 ATR）。
+func atrPctFromOHLC(cs []contract.OHLC) float64 {
+	m := len(cs)
+	const n = 14
+	if m < n+1 {
+		return 0
+	}
+	h := make([]float64, m)
+	l := make([]float64, m)
+	c := make([]float64, m)
+	for i := 0; i < m; i++ {
+		h[i], l[i], c[i] = cs[i].High, cs[i].Low, cs[i].Close
+	}
+	return lgb_long.AtrPct(h, l, c, n)
+}
+
+func absf(x float64) float64 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}

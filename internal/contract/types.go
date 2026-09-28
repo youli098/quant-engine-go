@@ -1,0 +1,113 @@
+// Package contract — 统一信号与策略契约 (architecture-flex S2.2)
+package contract
+
+import (
+	"fmt"
+	"strings"
+)
+
+type Side string
+
+const (
+	SideBuy  Side = "buy"
+	SideSell Side = "sell"
+)
+
+// ExecParams 本策略执行意图 (由策略声明, Portfolio/Executor 采用)
+type ExecParams struct {
+	SLAtr      float64 `json:"sl_atr"`
+	SLCapPct   float64 `json:"sl_cap_pct"`
+	TPAtr      float64 `json:"tp_atr"`
+	MaxHoldMin int     `json:"max_hold_min"`
+	StakePct   float64 `json:"stake_pct"`
+	MaxPosHint int     `json:"max_pos_hint"` // 0=用全局槽
+}
+
+// Signal 统一出口; Side 在构造时锁死
+type Signal struct {
+	Symbol   string
+	Side     Side
+	Score    float64
+	Exec     ExecParams
+	Strategy string
+	Reason   string
+	Ts       int64
+	Price    float64
+}
+
+// strategySideOf 按 strategy 名固定合法侧 (分侧铁律).
+// 显式表优先, 其后按命名约定 *_long→buy / *_short→sell; 未知策略返回 ok=false.
+func strategySideOf(strategy string) (Side, bool) {
+	switch strategy {
+	case "lgb_long", "lgb_long_r12":
+		return SideBuy, true
+	case "lr_short":
+		return SideSell, true
+	}
+	if strings.HasSuffix(strategy, "_long") {
+		return SideBuy, true
+	}
+	if strings.HasSuffix(strategy, "_short") {
+		return SideSell, true
+	}
+	return "", false
+}
+
+// NewSignal 串侧锁: 合法侧由 strategy 名决定, 不信任调用方传入的 strategySide.
+// [审计#12] 原实现只比对 side==strategySide, 调用方谎报 strategySide 即可绕过。
+func NewSignal(strategy string, strategySide Side, symbol string, side Side, score float64, exec ExecParams, reason string, ts int64, price float64) (*Signal, error) {
+	if side != SideBuy && side != SideSell {
+		return nil, fmt.Errorf("invalid side %q", side)
+	}
+	if locked, ok := strategySideOf(strategy); ok {
+		// 策略名锁死合法侧: side 必须吻合, 调用方声明的 strategySide 也不得与之矛盾
+		if side != locked {
+			return nil, fmt.Errorf("side-lock: strategy %s may only %s, got %s", strategy, locked, side)
+		}
+		if strategySide != "" && strategySide != locked {
+			return nil, fmt.Errorf("side-lock: strategy %s declared %s but name locks %s", strategy, strategySide, locked)
+		}
+	} else if side != strategySide {
+		return nil, fmt.Errorf("side-lock: strategy %s may only %s, got %s", strategy, strategySide, side)
+	}
+	if symbol == "" {
+		return nil, fmt.Errorf("empty symbol")
+	}
+	if score < 0 || score > 1 {
+		return nil, fmt.Errorf("score out of range: %v", score)
+	}
+	return &Signal{
+		Symbol: symbol, Side: side, Score: score,
+		Exec: exec, Strategy: strategy, Reason: reason, Ts: ts, Price: price,
+	}, nil
+}
+
+// MarketCtx 策略评估上下文 (只读)
+type MarketCtx struct {
+	Symbol  string
+	NowMs   int64
+	C5m     []OHLC
+	C1H     []OHLC
+	C4H     []OHLC
+	PoolMom [3]float64
+	Price   float64
+}
+
+// OHLC 与 okx.Candle 字段对齐 (避免 internal 依赖 okx 包)
+type OHLC struct {
+	Ts     int64
+	Open   float64
+	High   float64
+	Low    float64
+	Close  float64
+	Volume float64
+}
+
+// Strategy 可插拔策略
+type Strategy interface {
+	Name() string
+	Side() Side
+	Enabled() bool
+	Evaluate(ctx MarketCtx) *Signal // nil=无信号; 禁止发出对侧
+	Exec() ExecParams
+}

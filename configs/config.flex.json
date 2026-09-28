@@ -1,0 +1,60 @@
+{
+ "account": {
+  "max_pos": 5,
+  "leverage": 10,
+  "stake_pct": 0.1,
+  "cost_bp": 21.32,
+  "min_margin": 0.1,
+  "min_notional": 5.0
+ },
+ "strategies": {
+  "lr_short": {
+   "enabled": true,
+   "model": "model_pack_mtf7b.json",
+   "side": "sell",
+   "thr": 0.3,
+   "exec": {
+    "sl_atr": 8,
+    "sl_cap_pct": 8,
+    "tp_atr": 12,
+    "hold_min": 240
+   }
+  },
+  "lgb_long": {
+   "enabled": false,
+   "model": "model_pack_lgb_long.json",
+   "side": "buy",
+   "thr": 0.74,
+   "exec": {
+    "sl_atr": 8,
+    "sl_cap_pct": 8,
+    "tp_atr": 24,
+    "hold_min": 240
+   }
+  },
+  "lgb_long_r12": {
+   "enabled": true,
+   "model": "model_pack_lgb_long_rel12.json",
+   "side": "buy",
+   "exec": {
+    "sl_atr": 8,
+    "sl_cap_pct": 8,
+    "tp_atr": 8,
+    "hold_min": 240
+   }
+  }
+ },
+ "gates": {
+  "side_lock": true,
+  "conflict_drop": true,
+  "session": false,
+  "btc_up_pause_short_on": true,
+  "btc_up_pause_pct": 2.0,
+  "loss_cooldown_on": true,
+  "loss_n": 2,
+  "loss_bars": 288,
+  "vol_gate_k": 0,
+  "chase_short_on": false,
+  "chase_short_pct": 1.5
+ }
+}

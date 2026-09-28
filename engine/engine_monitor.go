@@ -1,0 +1,346 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"quant-engine/signal"
+	"quant-engine/trade"
+	"runtime"
+	"sort"
+	"sync/atomic"
+	"time"
+)
+
+
+func priceStr(p float64) string {
+	if p >= 1000 {
+		return fmt.Sprintf("%.1f", p)
+	} else if p >= 1 {
+		return fmt.Sprintf("%.4f", p)
+	} else if p >= 0.01 {
+		return fmt.Sprintf("%.6f", p)
+	} else if p >= 0.0001 {
+		return fmt.Sprintf("%.8f", p)
+	}
+	return fmt.Sprintf("%.10f", p)
+}
+
+// watchdog 看门狗
+func (e *Engine) watchdog() {
+	for {
+		time.Sleep(30 * time.Second)
+		e.mu.RLock()
+		if !e.running {
+			e.mu.RUnlock()
+			return
+		}
+		e.mu.RUnlock()
+		lastBeat := atomic.LoadInt64(&e._lastMainLoopBeat)
+		if lastBeat > 0 && time.Since(time.Unix(lastBeat, 0)) > 2*time.Minute {
+			e.addLog("[看门狗] 主循环可能卡住，重新同步持仓")
+			e.executor.SyncFromOKX()
+		}
+	}
+}
+
+// memoryMonitor 内存监控
+func (e *Engine) memoryMonitor() {
+	for {
+		time.Sleep(5 * time.Minute)
+		e.mu.RLock()
+		if !e.running {
+			e.mu.RUnlock()
+			return
+		}
+		e.mu.RUnlock()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		memMB := float64(m.Alloc) / 1024 / 1024
+		if memMB > 200 {
+			e.addLog(fmt.Sprintf("[内存警告] %.0fMB > 200MB", memMB))
+		}
+		runtime.GC()
+	}
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// checkPositionPrice 检查单个持仓的价格（WS回调驱动，毫秒级）
+func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
+	pnl := 0.0
+	if pos.Side == "buy" {
+		pnl = (price/pos.EntryPrice - 1)
+	} else {
+		pnl = (1 - price/pos.EntryPrice)
+	}
+
+	// 正在平仓中的持仓不重复触发止损/止盈（防止并发goroutine重复调用ClosePosition）
+	// [Fix10] 用executor.IsClosing()读原始position的Closing标志，而非副本（副本可能过时）
+	if e.executor.IsClosing(pos.Symbol) {
+		return
+	}
+	// 冷却中的持仓不触发（51115平仓失败后5分钟冷却，防止疯狂重试）
+	if e.executor.IsInCooldown(pos.Symbol) {
+		return
+	}
+
+	// [2026-09-21 评分器已删] CheckProfitProtection(评分平仓+盈利回撤保护)整体移除(用户决策;
+	//   quant-v2 判死清单含盈利回撤保护, exp179 后出场口径回归回测三条)。
+	// 出场只剩: SL(OKX OCO服务端+插针放行) / TP(OCO+L1兜底) / 超时(CheckPositions兜底, 已补读 MAX_HOLD_MIN)。
+	// HighestPnl 保留: 持仓明细日志(engine.go)用它展示峰值浮盈。
+	e.executor.UpdatePositionField(pos.Symbol, func(p *trade.Position) {
+		pnlPct := pnl * 100
+		if pnlPct > p.HighestPnl {
+			p.HighestPnl = pnlPct
+		}
+	})
+
+	// 插针保护：暂停止损以躲过影线。
+	// 但价格已经越过止损线时必须放行 —— 否则连续急变会让计数器反复续期，
+	// 止损被永久豁免直到强平（07-30 ACH 实亏 -3.21 就是这么来的）。
+	if pos.PinProtectedCount > 0 {
+		crossed := pos.StopLoss > 0 &&
+			((pos.Side == "buy" && price <= pos.StopLoss) ||
+				(pos.Side == "sell" && price >= pos.StopLoss))
+		if !crossed {
+			return
+		}
+		e.addLog(fmt.Sprintf("[插针保护] %s 价格已越过止损线 %.6f，放行止损",
+			pos.Symbol, pos.StopLoss))
+	}
+
+	// 【v1.35.2】L1本地止损检查去掉 —— 实盘由OKX OCO保护单服务端触发，本地不再重复检查
+	// 回测器通过 hitSL 判定模拟OCO效果，保持对齐
+
+	// 止盈（零值防护：TakeProfit=0时跳过）
+	// [P1-5 Fix] 止盈前先检查 OCO 是否已触发：若 OCO 已触发则仓位已不存在，ClosePosition 会报 51023
+	// [2026-09-13] 加 30 秒节流。原实现【每个 tick】都对同一仓位调一次 REST(GetPendingProtectAlgos)
+	//   并打一条 log, PONS 那笔因此刷了几十条/秒 —— 既淹没引擎日志(排查全靠它)、又白耗 API 配额。
+	//   同时: 确认 OCO 已触发后触发一次 SyncFromOKX, 让该仓位走"OKX端已被平(补记)"流程清掉,
+	//   否则它会一直挂在内存里被反复检查。
+	if pos.TakeProfit > 0 && pos.Side == "buy" && price >= pos.TakeProfit {
+		if time.Since(pos.LastPPLog) <= 30*time.Second {
+			return // 节流窗口内: 不重复查REST/不刷屏, 也不本地平仓(避免51023)
+		}
+		e.executor.UpdateLastPPLog(pos.Symbol)
+		// 检查 OCO 状态：若已无保护单，说明 OCO 已触发，跳过本地平仓
+		if algos, err := e.client.GetPendingProtectAlgos(pos.Symbol); err == nil && len(algos) == 0 && pos.AlgoID != "" {
+			logWarn("engine-monitor", "[L1止盈] %s OCO已触发(无保护单)，跳过本地止盈并触发对账清理", pos.Symbol)
+			go e.executor.SyncFromOKX()
+			return
+		}
+		e.addLog(fmt.Sprintf("[L1止盈] %s price=%.4f tp=%.4f pnl=%.2f%%", pos.Symbol, price, pos.TakeProfit, pnl*100))
+		go e.executor.ClosePosition(pos.Symbol, "L1止盈")
+		return
+	}
+	if pos.TakeProfit > 0 && pos.Side == "sell" && price <= pos.TakeProfit {
+		if time.Since(pos.LastPPLog) <= 30*time.Second {
+			return // [2026-09-13] 同上节流
+		}
+		e.executor.UpdateLastPPLog(pos.Symbol)
+		if algos, err := e.client.GetPendingProtectAlgos(pos.Symbol); err == nil && len(algos) == 0 && pos.AlgoID != "" {
+			logWarn("engine-monitor", "[L1止盈] %s OCO已触发(无保护单)，跳过本地止盈并触发对账清理", pos.Symbol)
+			go e.executor.SyncFromOKX()
+			return
+		}
+		e.addLog(fmt.Sprintf("[L1止盈] %s price=%.4f tp=%.4f pnl=%.2f%%", pos.Symbol, price, pos.TakeProfit, pnl*100))
+		go e.executor.ClosePosition(pos.Symbol, "L1止盈")
+		return
+	}
+}
+
+// normDeviation 标准化异常度 = |偏离度|/ATR%（相对自身波动越反常越优先）。
+// ATR 取不到(atrPct==0)时回退原始偏离度绝对值，避免除零。供 scanCycle 排序复用。
+func normDeviation(sig *signal.Signal) float64 {
+	if sig == nil {
+		return 0
+	}
+	abs := sig.Deviation
+	if abs < 0 {
+		abs = -abs
+	}
+	if sig.AtrPct > 0 {
+		abs /= sig.AtrPct
+	}
+	return abs
+}
+
+// indexOfSymbol 返回symbol在slice中的下标，找不到返回-1
+func indexOfSymbol(syms []string, sym string) int {
+	for i, s := range syms {
+		if s == sym {
+			return i
+		}
+	}
+	return -1
+}
+
+// cleanExpiredCooldowns 清理已过期的信号冷却条目（防map无限膨胀）
+func (e *Engine) cleanExpiredCooldowns() {
+	e.signalCooldownMu.Lock()
+	defer e.signalCooldownMu.Unlock()
+	now := time.Now().Unix()
+	for sym, until := range e.signalCooldown {
+		if now >= until {
+			delete(e.signalCooldown, sym)
+		}
+	}
+}
+
+// loadModelPf14SymbolsFromEngine 读取模型筛选产出的 PF>=1.4 币种列表
+// [2026-08-31 修复] 引擎白名单改用模型348币, 不再用e.symbols(config 200币, 与模型交集仅151)
+func loadModelPf14SymbolsFromEngine() []string {
+	exePath, err := os.Executable()
+	if err != nil { // [非关键] degrade
+		return nil
+	}
+	base := filepath.Dir(exePath) // quant-engine-go/
+	candidates := []string{
+		filepath.Join(base, "scripts", "ml_v6_results", "symbols_v6.json"),
+		filepath.Join(base, "ml_v6_results", "symbols_v6.json"),
+	}
+	var data []byte
+	for _, p := range candidates {
+		if d, e := os.ReadFile(p); e == nil {
+			data = d
+			break
+		}
+	}
+	if data == nil {
+		return nil
+	}
+	var parsed struct {
+		Pf14 []string `json:"pf14"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil { // [非关键] degrade
+		return nil
+	}
+	// [2026-09-05] 并入 z1_pf14 分类(34维无泄漏模型 OOS 达标币, 来自 frontend/smart_coins.json):
+	// 否则前端选 Z1精选 时被旧 pf14 白名单过滤到只剩交集(~33币)
+	z1 := loadZ1Pf14Symbols()
+	if len(z1) > 0 {
+		seen := make(map[string]bool, len(parsed.Pf14)+len(z1))
+		for _, s := range parsed.Pf14 {
+			seen[s] = true
+		}
+		for _, s := range z1 {
+			if !seen[s] {
+				parsed.Pf14 = append(parsed.Pf14, s)
+				seen[s] = true
+			}
+		}
+	}
+	return parsed.Pf14
+}
+
+// loadZ1Pf14Symbols 读取 frontend/smart_coins.json 的 z1_pf14 分类币种 (z1 模型 OOS 达标)
+func loadZ1Pf14Symbols() []string {
+	exePath, err := os.Executable()
+	if err != nil { // [非关键] degrade
+		return nil
+	}
+	base := filepath.Dir(exePath)
+	candidates := []string{
+		filepath.Join(base, "frontend", "smart_coins.json"),
+		filepath.Join(base, "smart_coins.json"),
+	}
+	var data []byte
+	for _, p := range candidates {
+		if d, e := os.ReadFile(p); e == nil {
+			data = d
+			break
+		}
+	}
+	if data == nil {
+		return nil
+	}
+	var parsed struct {
+		Categories map[string]struct {
+			Coins []struct {
+				Symbol string `json:"symbol"`
+			} `json:"coins"`
+		} `json:"categories"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil { // [非关键] degrade
+		return nil
+	}
+	cat, ok := parsed.Categories["z1_pf14"]
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(cat.Coins))
+	for _, c := range cat.Coins {
+		if c.Symbol != "" {
+			out = append(out, c.Symbol)
+		}
+	}
+	return out
+}
+
+// btcVolRatio [2026-09-12 波动率异常门] BTC 当前小时"已实现振幅" / 近20个完整小时的平均小时振幅。
+// 返回 (比值, 当前小时振幅%, ATR1H%, 是否有效)。仅用已收盘的5m数据, 无前视。
+func (e *Engine) btcVolRatio() (float64, float64, float64, bool) {
+	const sym = "BTC-USDT-SWAP"
+	e._cache5mMu.RLock()
+	cs := e.cache5m[sym]
+	e._cache5mMu.RUnlock()
+	if len(cs) < 240 {
+		return 0, 0, 0, false
+	}
+	type hourAgg struct {
+		hi, lo, open float64
+	}
+	hours := make(map[int64]*hourAgg)
+	var keys []int64
+	for _, c := range cs {
+		h := c.Ts / 3600000
+		v, ok := hours[h]
+		if !ok {
+			v = &hourAgg{hi: c.High, lo: c.Low, open: c.Open}
+			hours[h] = v
+			keys = append(keys, h)
+			continue
+		}
+		if c.High > v.hi {
+			v.hi = c.High
+		}
+		if c.Low < v.lo {
+			v.lo = c.Low
+		}
+	}
+	if len(keys) < 22 {
+		return 0, 0, 0, false
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	start := len(keys) - 21
+	if start < 0 {
+		start = 0
+	}
+	sum, cnt := 0.0, 0
+	for _, k := range keys[start : len(keys)-1] {
+		v := hours[k]
+		if v.open <= 0 {
+			continue
+		}
+		sum += (v.hi - v.lo) / v.open * 100
+		cnt++
+	}
+	if cnt == 0 {
+		return 0, 0, 0, false
+	}
+	atr := sum / float64(cnt)
+	cur := hours[keys[len(keys)-1]]
+	if atr <= 0 || cur.open <= 0 {
+		return 0, 0, 0, false
+	}
+	curR := (cur.hi - cur.lo) / cur.open * 100
+	return curR / atr, curR, atr, true
+}
+

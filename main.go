@@ -1,0 +1,645 @@
+package main
+
+import (
+	osSignal "os/signal"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"quant-engine/config"
+	"quant-engine/engine"
+	"quant-engine/okx"
+	"quant-engine/signal"
+	"quant-engine/trade"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// 日志辅助函数
+func logInfo(module, format string, args ...interface{}) {
+	log.Printf("[INFO ] [%s] %s", module, fmt.Sprintf(format, args...))
+}
+func logWarn(module, format string, args ...interface{}) {
+	log.Printf("[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
+}
+func logError(module, format string, args ...interface{}) {
+	log.Printf("[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
+}
+
+func main() {
+	// 崩溃日志：捕获所有panic写入文件
+	logFile, _ := os.OpenFile(exeRelative("engine.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if logFile != nil {
+		log.SetOutput(io.MultiWriter(os.Stdout, logFile))
+		defer logFile.Close()
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			buf := make([]byte, 4096)
+			n := runtime.Stack(buf, false)
+			// [P2-5 Fix] 过滤堆栈中的敏感字符串（API Key/Secret/密码），防泄露到日志/stdout
+			sanitized := sanitizeStackString(string(buf[:n]))
+			errMsg := fmt.Sprintf("[PANIC] %v\n%s\n", r, sanitized)
+			logInfo("main", errMsg)
+			if logFile != nil {
+				logFile.WriteString(errMsg)
+			}
+			fmt.Println(errMsg)
+		}
+	}()
+
+	// 信号处理：优雅退出（不直接os.Exit,让defer执行）
+	sigCh := make(chan os.Signal, 1)
+	quitCh := make(chan struct{})
+	osSignal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		logInfo("main", "[信号] 收到退出信号，正在停止...")
+		if eng != nil {
+			eng.Stop()
+		}
+		close(quitCh)
+	}()
+	// main函数结束时quitCh被读取,defer正常执行
+
+	logInfo("main", "[启动] 引擎启动中...")
+	// [2026-09-11] 启动配置dump: 让"双击exe是否生效"可直接从日志核对
+	//   (今晚为找 TB_CAP_MIN 考古2小时, 根因就是模型/参数无 provenance)
+	//
+	// ⚠️⚠️ [2026-09-14 重要] 本行是**注入前快照**, 不要拿它当"配置是否生效"的验收点!
+	//   它跑在 applyRiskConfig(第98行) 与 signal.ReloadRiskParams(第103行) **之前**, 所以:
+	//     - SHORT_COIN_MOM 等包级变量显示的是 signal 包的**默认值**(-6.0), 不是 config.json 的 -8
+	//     - VOL_GATE_K 等 env 类参数显示的是 env 未设置时的占位默认值(0), 不是 config.json 的 2.5
+	//   实证 2026-09-14 18:33:28 启动日志: 本行 SHORT_COIN_MOM=-6.0 / VOL_GATE_K=0,
+	//   而紧接着的 "[配置] risk 段生效 17 项" 行是 -8 / 2.5 —— 两者并不矛盾, 后者才是注入结果。
+	//   真正的验收点请看: ReloadRiskParams 之后打印的 "[启动] 参数复核(注入后)" 那一行。
+	{
+		or := func(v, d string) string {
+			if v == "" {
+				return d
+			}
+			return v
+		}
+		logInfo("main", "[启动] 生效参数(注入前快照, 勿据此判断生效): HOLD_SCALE=%s TP_ATR=%s MIN_DEV_ATR=%.2f SHORT_COIN_MOM=%.1f LONG_GATE_R24=%.0f TRADE_HOURS=%s ALLOW_SHORT=%v SHORT_REGIME_PCT=%.1f VETO_H4_MOM_PCT=%.1f VOL_GATE_K=%s",
+			or(os.Getenv("HOLD_SCALE"), "0.75"), or(os.Getenv("TP_ATR"), "1"),
+			signal.MinDevAtr, signal.ShortCoinMom, signal.LongGateR24,
+			or(os.Getenv("TRADE_HOURS"), "6-23"), signal.ShortEnabled, signal.ShortRegimePct, signal.VetoH4MomPct,
+			or(os.Getenv("VOL_GATE_K"), "0"))
+	}
+
+	var err error
+	cfg, err = config.Load(exeRelative("config.json"))
+	if err == nil {
+		applyRiskConfig(cfg) // [P0-4] 先注入 risk 默认值, 后续所有 env 读取才会拿到正确参数
+		// [2026-09-14 修复] signal 包有 14 个参数在**包初始化**时读 env, 早于上面这行注入,
+		// 因此它们只会拿到默认值(config.json 对它们无效)。这里注入完成后重新读一遍。
+		// 实证: SHORT_COIN_MOM 配置 -8 但进程内一直是 -6 —— 四窗回测支持的改动没上线。
+		// 必须在 applyRiskConfig 之后调用, 顺序不能调换。
+		signal.ReloadRiskParams()
+		// [2026-09-14] 注入+重载之后的**唯一可信验收点**。
+		//   上面那行是注入前快照, 会永远显示默认值(-6.0 / 0), 曾被我误当成验收标准。
+		//   这里在 ReloadRiskParams 之后重新打印包级变量的实际值 + env 值, 两者应一致。
+		logInfo("main", "[启动] 参数复核(注入后·以此为准): SHORT_COIN_MOM=%.1f SHORT_REGIME_PCT=%.1f "+
+			"VETO_H4_MOM_PCT=%.1f MIN_DEV_ATR=%.2f SL_ABS_CAP=%.1f ALLOW_SHORT=%v | "+
+			"env: SHORT_COIN_MOM=%s VOL_GATE_K=%s MAX_RISK_PCT=%s TRADE_HOURS_BUY=%s TRADE_HOURS_SELL=%s",
+			signal.ShortCoinMom, signal.ShortRegimePct, signal.VetoH4MomPct, signal.MinDevAtr,
+			signal.SLAbsCap, signal.ShortEnabled,
+			os.Getenv("SHORT_COIN_MOM"), os.Getenv("VOL_GATE_K"), os.Getenv("MAX_RISK_PCT"),
+			os.Getenv("TRADE_HOURS_BUY"), os.Getenv("TRADE_HOURS_SELL"))
+	}
+	if err != nil {
+		log.Fatalf("配置加载失败: %v", err)
+	}
+
+	// [2026-09-25 P0 实盘恢复] 原来启动恒 SetDemo(true): 前端保存 API Key 的实盘切换
+	//   只活在内存里, 重启静默弹回模拟盘 —— 用户以为实盘在跑, 实际在 demo 上交易。
+	//   实证 15:59: demo 资金被 OKX 回收, 余额 $6.93→$0.00, 而实盘 key 一直躺在 config 的
+	//   okx_real 段(demo=false, 前端保存实盘时写入)却从不被启动路径加载。
+	//   改为: okx_real 有 key 且 demo=false → 启动即恢复实盘(与运行时切换 handleSaveAPIKey
+	//   同一套凭据); 其余情况维持 demo 安全默认。当前模式打显眼日志, 不再静默。
+	useReal := cfg.OKXReal.APIKey != "" && !cfg.OKXReal.Demo
+	if useReal {
+		client = okx.NewClient(cfg.OKXReal.APIKey, cfg.OKXReal.SecretKey, cfg.OKXReal.Passphrase, cfg.Proxy)
+		client.SetDemo(false)
+		realClient = client
+		logWarn("main", "[模式] ★★★ 实盘模式(恢复自上次保存: okx_real.demo=false) —— 真实资金, 下单即真单 ★★★")
+	} else {
+		client = okx.NewClient(cfg.OKX.APIKey, cfg.OKX.SecretKey, cfg.OKX.Passphrase, cfg.Proxy)
+		client.SetDemo(true) // 默认模拟盘，防止初始化时查到实盘持仓
+		if cfg.OKXReal.APIKey != "" {
+			realClient = okx.NewClient(cfg.OKXReal.APIKey, cfg.OKXReal.SecretKey, cfg.OKXReal.Passphrase, cfg.Proxy)
+			realClient.SetDemo(false)
+		} else {
+			realClient = client
+		}
+		logWarn("main", "[模式] 模拟盘模式(okx_real.demo=%v; 在前端保存实盘API Key并重启后自动恢复实盘)", cfg.OKXReal.Demo)
+	}
+	wsManager = engine.NewWSManager(cfg.Proxy)
+	sigEngine := signal.NewEngine(cfg.MRDevThreshold, cfg.MRSLPct, cfg.MRTPPct, cfg.MRFee,
+		cfg.SlAtrMult, cfg.SlAtrMultLong, cfg.TpAtrMult, cfg.DevAtrMult, cfg.DevAtrMultShort,
+		cfg.AtrFloorLong, cfg.AtrFloorShort, cfg.SlFloorPct)
+	sigEngine.SetClient(client)   // [2026-08-13 B2] 注入 OKX client 供 OBI 实时因子使用(默认 LONG_OBI_MIN=0 关闭)
+	sigEngine.SetOIClient(client) // [2026-08-13 测量期] 注入 OKX client 供 OI/多空比因子(仅打日志不拦截)
+	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
+
+	// === [2026-09-21 LR接线] QUANT_SIGNAL=lr → mtf7b 策略接管 (exp077_pool 冠军落地) ===
+	// 加载必须在 engine.New 之前: 币池替换(117→419)要在预热/WS 订阅启动前生效,
+	// 避免 UpdateSymbols 的 Stop/Restart 竞态 (UpdateSymbols 注释里的启动竞态教训)。
+	// [2026-09-21 P0-1] 默认 lr: 双击 exe 不再需要手动设 QUANT_SIGNAL 环境变量。
+	//   审查根因: 环境变量门槛使冠军包在双击启动时静默失效, 走回 zbt60-zero34 旧线。
+	//   显式设置 QUANT_SIGNAL=ml 可回旧 v6 线 (兼容保留)。
+	// [2026-09-21 P0-2] lrEng 用包级变量 (var 块), 此处不再局部声明——
+	//   局部声明会 shadow 包级, handleStart/handleUpdateSymbols 看到的恒为 nil。
+	signalMode := strings.ToLower(strings.TrimSpace(os.Getenv("QUANT_SIGNAL")))
+	if signalMode == "" {
+		signalMode = "lr"
+	}
+	// [加速] v2 开启时跳过旧路 LGB 22MB 重复加载 (v2 桥自己会载)
+	v2On := strings.ToLower(os.Getenv("QUANT_V2")) != "0"
+	if signalMode == "lr" {
+		pack, lerr := signal.LoadLRPack(exeRelative("model_pack_mtf7b.json"))
+		if lerr != nil {
+			log.Fatalf("[LR] 模型包加载失败: %v", lerr)
+		}
+		lrEng = signal.NewLREngine(pack)
+		// [2026-09-24 分侧] LGB 多头通道; 缺包则只做空 (fail-closed longs)
+		if v2On {
+			// v2 桥负责多头，旧 LGB 包不必载入（省 22MB JSON 解析）
+			logWarn("main", "[LGB多头] v2桥接管，跳过旧包重复加载")
+		} else if lgbPack, gerr := signal.LoadLGBLongPack(exeRelative("model_pack_lgb_long.json")); gerr != nil {
+			logError("main", "[LGB多头] 包加载失败(仅做空): %v", gerr)
+		} else {
+			lgbLongEng = signal.NewLGBLongEngine(lgbPack)
+			signal.SetScanThresholds(lgbPack.LongP(), pack.Thresholds.ShortPLong)
+			logInfo("main", "[LGB多头] 接线: %s feat=%d thr>=%.2f (只做多)",
+				lgbPack.VersionStr(), lgbPack.FeatureCount(), lgbPack.LongP())
+		}
+		// 持仓上限对齐训练端: hold 240min; HOLD_SCALE=1 (训练端无此缩放,
+		// 0.75 默认会把空单超时缩到 180min ≠ 训练 240min = 训练-服务偏斜)
+		// [2026-09-21 P0-3] 改为无条件覆盖: applyRiskConfig(main.go L106) 先把
+		//   config.risk 全段 Setenv(含 HOLD_SCALE=0.75), 原先 `if os.Getenv(...)==""`
+		//   守卫永远不成立 → executor.go:2149 拿到 0.75 → 空单兜底 240×0.75=180min
+		//   ≠ 训练 240min。LR 模式下训练参数优先级最高, 必须压过 risk 段注入值。
+		os.Setenv("MAX_HOLD_MIN", fmt.Sprintf("%d", pack.Execution.MaxHoldMin))
+		os.Setenv("HOLD_SCALE", "1.0")
+		// 币池 117 → pack 全量 (排序后的 419 币; Phase-2 币序排序同源)
+		cfg.Symbols = pack.CoinList()
+		logInfo("main", "[LR] mtf7b 接线: %d 币 | 门槛 多p>=%.2f / 空p<%.2f | SL%.0f×ATR(cap%.0f%%) TP%.0f×ATR | hold %dmin",
+			pack.CoinCount(), pack.Thresholds.LongP, pack.Thresholds.ShortPLong,
+			pack.Execution.SLAtr, pack.Execution.SLCapPct, pack.Execution.TPAtr,
+			pack.Execution.MaxHoldMin)
+	}
+
+	// 初始化交易记录数据库
+	logInfo("main", "[启动] 打开 trades.db ...")
+	tradeDB, err := trade.NewTradeDB(exeRelative("trades.db"))
+	if err != nil {
+		logError("main", "[警告] trades.db初始化失败: %v", err)
+	} else {
+		executor.SetDB(tradeDB)
+		defer tradeDB.Close()
+	}
+	logInfo("main", "[启动] 创建引擎(拉取合约列表)...")
+	eng = engine.New(client, wsManager, sigEngine, executor, cfg.Symbols, cfg.MaxPositions, 10, cfg.MRFee,
+		cfg.MarginPerPosPct, cfg.MaxAccountLeverage, int(cfg.WSCandidateLimit))
+	// [2026-09-25 实盘恢复] 与上方 client 的启动模式保持一致:
+	//   okx_real.demo=false 时恢复实盘(SetDemoMode 内部会联动 WS 行情源切实盘端点)
+	eng.SetDemoMode(!useReal)
+
+	// === [架构接线] v2 可插拔策略桥 (internal/strategies + risk.Pipeline) ===
+	if v2On {
+		logInfo("main", "[v2桥] 加载策略包...")
+		if v2, verr := engine.NewV2BridgeFromFlex(exeRelative("configs/config.flex.json")); verr != nil {
+			logError("main", "[v2桥] 加载失败, 回退旧路径: %v", verr)
+		} else {
+			eng.SetV2Bridge(v2)
+			// [2026-09-25 修复] v2 路径此前从不注入扫描摘要阈值(旧分支被 if v2On 跳过),
+			//   统计门槛停在 0.00 ⇒ [扫描摘要] 的「过阈值 N 次」恒真、纯属噪音。
+			//   这里补上, 使摘要的统计口径与实际开仓判定同源。
+			//   注: lr_short 侧语义是 p < 阈值才做空, 而 scanstats 用 sp >= st 判"过阈值",
+			//   该侧计数口径仍不准 —— 只影响诊断计数, 不影响任何交易决策, 暂不改动。
+			//   lt<0 = 滚动分位门哨兵 (lgb_long_r12), 必须注入让 scanstats 跳过该侧比较;
+			//   若用 lt>0 做守卫, 哨兵永远注不进去 → 长侧退回 0.00/0.50 假统计。
+			if lt, st := v2.Thresholds(); lt != 0 || st != 0 {
+				signal.SetScanThresholds(lt, st)
+				logInfo("main", "[v2桥] 扫描摘要阈值已注入 long=%.4f short=%.4f (long<0=滚动门)", lt, st)
+			}
+			logInfo("main", "[v2桥] 生产扫描走 internal/strategies (lr=%v lgb=%v)", v2.Active(), true)
+		}
+	}
+
+	if lrEng != nil {
+		eng.SetLREngine(lrEng) // 路由分流 + 全池中位动量 provider
+		// [2026-09-21 LR模式] 关闭扫描池截断: scanTopN 默认 200 会把 419 币池砍到前 200
+		//   (engine.go scanCycle syms[:scanTopN]), 后 219 币静默不评估 → 实盘与回测池不一致。
+		//   LR 冠军回测扫的是全部 419 币, 这里必须 0=全部扫描。
+		eng.SetScanTopN(0)
+		if lgbLongEng != nil {
+			eng.SetLGBLongEngine(lgbLongEng)
+		}
+	}
+
+	// === [2026-08-26] 回退到 v6 模型 (35特征/3分类) ===
+	// 严谨OOS对比: v38 全面不如 v6 (in-sample 全输; OOS v38 PF=3.01/76.2%/53币 vs v6 PF=4.74/83.0%/278币)
+	// [2026-09-21 P2-7] 两处修复:
+	//   ① 路径 exeRelative 化 — 原裸相对路径依赖工作目录, 双击 exe 时 cwd 可能是任意目录
+	//     (重试 10 次最长 ~100s 全白等)。exeRelative exe 目录优先, 与 config.json 同源。
+	//   ② LR 模式跳过整个加载循环 — LR 不依赖 v6, 白等毫无意义。
+	mlModelPath := exeRelative("scripts/ml_v6_results/model_v6.json")
+	mlThreshPath := exeRelative("scripts/ml_v6_results/thresholds_go.json")
+	const mlMaxRetry = 10
+	var mlEng *signal.MLEngine
+	if signalMode == "lr" {
+		// [2026-09-21 P2-7] LR 模式不加载 v6: MR 兜底路径将无 ML (LR 独占决策, 无影响)
+		logWarn("main", "[ML] LR 模式: 跳过 v6 模型加载 (LR 不依赖 v6)")
+	} else {
+		for attempt := 1; attempt <= mlMaxRetry; attempt++ {
+			loaded, err := signal.LoadMLEngine(mlModelPath)
+			if err != nil {
+				logError("main", "[ML] 模型加载失败 (第%d/%d次): %v", attempt, mlMaxRetry, err)
+			} else if terr := loaded.LoadPerCoinThresholds(mlThreshPath); terr != nil {
+				logError("main", "[ML] per-coin阈值加载失败 (第%d/%d次): %v", attempt, mlMaxRetry, terr)
+			} else {
+				mlEng = loaded
+				break
+			}
+			backoff := time.Duration(attempt) * time.Second
+			if backoff > 10*time.Second {
+				backoff = 10 * time.Second
+			}
+			logWarn("main", "[ML] %v 后重试...", backoff)
+			time.Sleep(backoff)
+		}
+		if mlEng == nil {
+			log.Fatalf("[ML] 致命错误: 重试%d次仍无法加载v6模型, 拒绝以旧MR策略启动。\n"+
+				"  请检查文件是否存在且完整:\n    %s\n    %s",
+				mlMaxRetry, mlModelPath, mlThreshPath)
+		}
+	}
+	if mlEng != nil {
+		eng.SetMLEngine(mlEng)
+	}
+
+	// [2026-09-14] 配置指纹: 写入 trades.db 的 cfg_hash 列。
+	// 动机: Version 只等于 git describe(纯代码), 而本项目"模型/阈值运行时读, 换模型只需重启",
+	//   所以换 model_v6.json、改 thresholds_go.json、改 config.json 的 risk 段, 都不会改变 Version。
+	//   实测 82 个 version 值里只有 21 个含 live 交易, 且同一 version 内混过多种口径
+	//   => "拉最后一个版本号看 PF"不可行, 必须按 (version, cfg_hash) 双键分组。
+	// [2026-09-21 LR接线] LR 模式下 pack 文件纳入指纹
+	var extraHash []string
+	if lrEng != nil {
+		extraHash = append(extraHash, exeRelative("model_pack_mtf7b.json"))
+	}
+	cfgHash := computeCfgHash(mlModelPath, mlThreshPath, cfg, extraHash...)
+	eng.SetCfgHash(cfgHash)
+	logInfo("main", "[配置指纹] cfg_hash=%s (模型+阈值+risk段 sha256前12位, 写入trades.db)", cfgHash)
+	if mlEng != nil {
+		logInfo("main", "[ML] %s模型加载成功: %d特征 → 策略路由已切到ML决策", mlEng.Version(), mlEng.FeatureCount())
+	}
+
+	// [2026-09-12 P0-6修复] 特征维度路由的启动期硬性断言。
+	//   隐患: Go 只有 34维(feat_zero) 与 46维(mom46) 两条特征提取路由。
+	//   若载入 62维趋势模型 -> 走 else 分支只提取 46 列 -> Predict 判维度不足
+	//   -> 返回中性值 -> 永不出信号 = "引擎在跑但永不开仓"的静默停机(只打一条日志后永久安静)。
+	//   趋势线已证伪(v4前视 / v5 PF<1 / 五分类公平口径差5.4倍), 相关模型已隔离到 trend_model/_dead/。
+	//   此处做启动断言: 任何无路由的维数一律拒绝启动, 不再给"静默停机"的机会。
+	//   [2026-09-21 LR接线] LR 模式下 v6 可缺失, 断言仅对实际加载的 mlEng 生效。
+	if mlEng != nil {
+		if n := mlEng.FeatureCount(); n != 34 && n != 46 {
+			log.Fatalf("[ML] 致命错误: 模型特征维数=%d, 但引擎只有 34(feat_zero) 与 46(mom46) 两条路由。\n"+
+				"  装载此模型将导致: 提取维度不匹配 -> 全部返回中性值 -> 永不出信号(静默停机)。\n"+
+				"  请改用 34/46 维模型, 或先为该维数实现特征路由。模型文件: %s", n, mlModelPath)
+		}
+	}
+
+	// 启动前端WebSocket（挂到主mux上，同一个端口8081）
+	frontendWS = engine.NewFrontendWSServer("")
+	eng.SetFrontendWS(frontendWS)
+
+	// 设置日志回调：日志实时推送到前端WS
+	eng.SetOnLog(func(msg string) {
+		frontendWS.BroadcastLog(msg)
+	})
+
+	// 启动价格广播到前端WS（独立于引擎）
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logError("main", "[广播PANIC] %v", r)
+			}
+		}()
+		for {
+			select {
+			case <-quitCh:
+				return
+			default:
+			}
+			time.Sleep(1 * time.Second)
+			allPrices := wsManager.GetAllPrices()
+			if len(allPrices) > 0 {
+				ticks := make(map[string]interface{}, len(allPrices))
+				for sym, md := range allPrices {
+					ticks[sym] = map[string]interface{}{
+						"symbol":       sym,
+						"price":        md.Price,
+						"open_24h":     md.Open24h,
+						"high_24h":     md.High24h,
+						"low_24h":      md.Low24h,
+						"volume_24h":   md.Vol24h,
+						"change_pct":   md.ChangePct,
+						"turnover_24h": md.Turnover24h,
+						"timestamp":    md.Timestamp.UnixMilli(),
+					}
+				}
+				frontendWS.BroadcastTick(ticks)
+			}
+		}
+	}()
+
+	mux := http.NewServeMux()
+
+	// 引擎控制
+	mux.HandleFunc("/api/autotrade/status", handleStatus)
+	mux.HandleFunc("/api/autotrade/start", handleStart)
+	mux.HandleFunc("/api/autotrade/stop", handleStop)
+	mux.HandleFunc("/api/autotrade/log", handleLog)
+	mux.HandleFunc("/api/autotrade/scan", handleScan)
+	mux.HandleFunc("/api/autotrade/signals", handleSignals)
+	mux.HandleFunc("/api/autotrade/update-symbols", handleUpdateSymbols)
+	mux.HandleFunc("/api/autotrade/switch-mode", handleSwitchMode)
+	// 诊断接口: 暴露WS价格缓存币数 + 引擎扫描池币数(验证推送完整性用, 常驻)
+	mux.HandleFunc("/api/debug/cache-count", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]interface{}{
+			"price_cache_count": eng.WSManager().GetCachedSymbolCount(),
+			"scan_pool_count":   eng.SymbolCount(),
+			"mode":              map[bool]string{true: "demo", false: "live"}[eng.IsDemo()],
+		})
+	})
+
+	// 账户
+	mux.HandleFunc("/api/account/balance", handleBalance)
+	mux.HandleFunc("/api/account/balance/full", handleBalanceFull)
+	mux.HandleFunc("/api/account/positions", handlePositions)
+	mux.HandleFunc("/api/account/funding", handleFunding)
+	mux.HandleFunc("/api/account/orders", handleOrders)
+	mux.HandleFunc("/api/account/trades", handleTrades)
+	mux.HandleFunc("/api/account/resync", handleResync)
+
+	// 数据
+	mux.HandleFunc("/api/symbols", handleSymbols)
+	mux.HandleFunc("/api/symbols/spot", handleSymbolsSpot)
+	mux.HandleFunc("/api/symbols/contract", handleSymbolsContract)
+	mux.HandleFunc("/api/data/tickers", handleTickers)
+	mux.HandleFunc("/api/data/realtime/", handleRealtime)
+	mux.HandleFunc("/api/data/historical/", handleHistorical)
+
+	// 组合/监控/ML
+	mux.HandleFunc("/api/portfolio", handlePortfolio)
+	mux.HandleFunc("/api/monitor/stats", handleMonitorStats)
+	mux.HandleFunc("/api/ml/stats", handleMLStats)
+	mux.HandleFunc("/api/model/symbols", handleModelSymbols) // [2026-09-03] 暴露模型PF>=1.4权威名单(=symbols_v6.json pf14, 200币), 前端分类取top200用
+	mux.HandleFunc("/api/symbols/all", handleSymbolsAll)     // [2026-09-03] OKX全量可交易SWAP合约(~453), 前端"全选"扫描全部币
+	mux.HandleFunc("/api/alerts", handleAlerts)
+	mux.HandleFunc("/api/trades", handleTradeHistory)
+	mux.HandleFunc("/api/trades/stats", handleTradeStats)
+	mux.HandleFunc("/api/trades/analysis", handleTradeAnalysis)
+
+	// 合约
+	mux.HandleFunc("/api/contract/info", handleContractInfo)
+	mux.HandleFunc("/api/contract/funding-rate", handleFundingRate)
+
+	// 交易
+	mux.HandleFunc("/api/trade", handleTrade)
+	mux.HandleFunc("/api/trade/contract", handleTradeContract)
+	mux.HandleFunc("/api/setup/status", handleSetupStatus)
+	mux.HandleFunc("/api/setup/keys", handleSetupKeys)
+	mux.HandleFunc("/api/trade/cancel", handleTradeCancel)
+	mux.HandleFunc("/api/trade/contract/close", handleTradeContractClose)
+	mux.HandleFunc("/api/account/transfer", handleTransfer)
+	mux.HandleFunc("/api/account/sell-all", handleSellAll)
+
+	// 静态文件（禁用缓存）
+	// [2026-09-21 P2-8] exeRelative: 双击 exe 时 cwd 可能是任意目录, ./frontend 会 404
+	fs := http.FileServer(http.Dir(exeRelative("frontend")))
+	mux.HandleFunc("/ws", frontendWS.Handler())
+	mux.Handle("/", noCacheMiddleware(fs))
+
+	addr := ":8081"
+	logInfo("main", "HTTP服务器启动 %s", addr)
+	logInfo("main", "前端页面: http://localhost:8081")
+	logInfo("main", "WebSocket: ws://localhost:8081/ws")
+
+	// 自动打开浏览器
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		openBrowser("http://localhost:8081")
+	}()
+	if err := http.ListenAndServe(addr, originGuard(mux)); err != nil {
+		log.Fatalf("HTTP服务器失败: %v", err)
+	}
+}
+
+// openBrowser 自动打开浏览器
+func openBrowser(url string) {
+	var cmd string
+	var args []string
+	cmd = "cmd"
+	args = []string{"/c", "start", url}
+	exec.Command(cmd, args...).Start()
+}
+
+// originGuard 阻断跨源浏览器请求。[2026-09-13 P0-1 安全加固]
+// 此前控制面(含下单接口)零鉴权且无源校验: 任意网页都能借用户浏览器向
+// localhost:8081 发 POST 下单(CSRF/DNS-rebinding 类攻击)。
+// 浏览器跨源请求必带 Origin 头 —— 非同源(本机 8081)一律 403;
+// 非浏览器客户端(curl/脚本)无 Origin 头, 不受影响; 本机前端页面同源, 不受影响。
+func originGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Get("Origin"); o != "" {
+			// [2026-09-13 P0-2 审计二改] 精确同源比对: 剥掉 scheme 后必须与 Host 完全一致。
+			// 原实现 HasSuffix(o, r.Host) 在 DNS rebinding 下(Origin与Host同为攻击者域名)可绕过。
+			h := o
+			if strings.HasPrefix(h, "https://") {
+				h = strings.TrimPrefix(h, "https://")
+			} else if strings.HasPrefix(h, "http://") {
+				h = strings.TrimPrefix(h, "http://")
+			}
+			if i := strings.Index(h, "/"); i >= 0 {
+				h = h[:i]
+			}
+			if h != r.Host && h != "localhost:8081" && h != "127.0.0.1:8081" {
+				http.Error(w, "cross-origin request blocked", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// === 引擎控制 ===
+
+func exeRelative(name string) string {
+	base := ""
+	if exe, err := os.Executable(); err == nil {
+		base = filepath.Dir(exe)
+	}
+	if base != "" {
+		if p := filepath.Join(base, name); func() bool { _, e := os.Stat(p); return e == nil }() {
+			return p
+		}
+	}
+	if _, err := os.Stat(name); err == nil {
+		return name
+	}
+	if base != "" {
+		return filepath.Join(base, name)
+	}
+	return name
+}
+
+var startTime = time.Now()
+
+// applyRiskConfig [2026-09-12 P0-4修复] 把 config.json 的 risk 段注入为环境变量默认值。
+// 语义: env 已设置 -> 不覆盖(bat 优先级更高); env 为空 -> 用 config 值。
+// 动机: 此前 VOL_GATE_K / TRADE_HOURS / ALLOW_SHORT 等只写在 start_veto.bat 里,
+//
+//	双击 exe 启动即静默回落默认值 —— 实测导致波动率门 VOL_GATE_K=0 被关闭(事件脉冲防护消失)
+//	而日志无任何提示。现在"跟钱有关的参数"以 config.json 为权威源。
+//
+// 注意: 仅对"调用时读 env"的参数生效(如 VOL_GATE_K/TRADE_HOURS/HOLD_SCALE/TP_ATR 等);
+//
+//	少数在包级 init 时读取的参数(如 signal.MinDevAtr / SlAbsCap)仍需 bat 或后续改造。
+func applyRiskConfig(cfg *config.Config) {
+	if cfg == nil || len(cfg.Risk) == 0 {
+		logInfo("main", "[配置] config.json 无 risk 段, 全部参数取 env/默认值")
+		return
+	}
+	keys := make([]string, 0, len(cfg.Risk))
+	for k := range cfg.Risk {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var applied, skipped []string
+	for _, k := range keys {
+		if os.Getenv(k) != "" {
+			skipped = append(skipped, fmt.Sprintf("%s=%s", k, os.Getenv(k)))
+			continue
+		}
+		var sv string
+		switch t := cfg.Risk[k].(type) {
+		case string:
+			sv = t
+		case bool:
+			sv = strconv.FormatBool(t)
+		case float64:
+			if t == math.Trunc(t) {
+				sv = strconv.FormatInt(int64(t), 10)
+			} else {
+				sv = strconv.FormatFloat(t, 'f', -1, 64)
+			}
+		default:
+			sv = fmt.Sprintf("%v", t)
+		}
+		os.Setenv(k, sv)
+		applied = append(applied, fmt.Sprintf("%s=%s", k, sv))
+	}
+	logInfo("main", "[配置] risk 段生效 %d 项: %s", len(applied), strings.Join(applied, " "))
+	if len(skipped) > 0 {
+		logInfo("main", "[配置] 被 env 覆盖(优先级更高): %s", strings.Join(skipped, " "))
+	}
+}
+
+// computeCfgHash 计算配置指纹: sha256(模型 + 阈值 + risk段) 的前 12 位十六进制。
+//
+// [2026-09-14] 用于 trades.db 的 cfg_hash 列。为什么不能只用 Version:
+//   Version = git describe, 纯代码版本; 而本项目模型/阈值/风控都是**运行时读文件**,
+//   换模型只需重启、改阈值改两个 json、改风控改 config.json —— 都不产生新提交。
+//   => 同一个 Version 下可能跑过好几种完全不同的系统(实证: v1.63.3-109-g516c28e 那 43 笔
+//      横跨 09-13~09-14, 把 VETO 修复前后的交易混在一组)。
+//
+// 实现要点:
+//   - 文件按字节哈希(不做 JSON 解析), 这样注释/格式变化也会体现出来 —— 宁可多分组不可漏分组。
+//   - 读不到时写入 "TAG:ERR" 占位, 保证 hash 仍然稳定可区分, 不会因读失败而全部撞成同一个值。
+//   - risk 段按键排序后序列化, 消除 map 迭代顺序带来的不确定性。
+func computeCfgHash(modelPath, threshPath string, cfg *config.Config, extra ...string) string {
+	h := sha256.New()
+	readInto := func(p, tag string) {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			h.Write([]byte(tag + ":ERR"))
+			return
+		}
+		h.Write([]byte(tag + ":"))
+		h.Write(b)
+	}
+	readInto(modelPath, "MODEL")
+	readInto(threshPath, "THR")
+	// [2026-09-21 LR接线] LR 模式下把 model_pack/meta_pack 纳入指纹
+	// (换 LR 系数或换 Meta 树 ⇒ cfg_hash 必变, 否则 (version, cfg_hash) 双键分组失真)
+	for i, p := range extra {
+		readInto(p, fmt.Sprintf("EXTRA%d", i))
+	}
+	if cfg != nil && len(cfg.Risk) > 0 {
+		keys := make([]string, 0, len(cfg.Risk))
+		for k := range cfg.Risk {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var sb strings.Builder
+		sb.WriteString("RISK:")
+		for _, k := range keys {
+			fmt.Fprintf(&sb, "%s=%v;", k, cfg.Risk[k])
+		}
+		h.Write([]byte(sb.String()))
+	} else {
+		h.Write([]byte("RISK:EMPTY"))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// loadModelPf14Symbols 读取模型筛选产出的 PF>=1.4 币种列表 (scripts/ml_v6_results/symbols_v6.json)
+// [2026-08-31 修复] 引擎白名单改用模型348币, 不再用config硬编码200币(与模型交集仅151导致砍币)
+func loadModelPf14Symbols() []string {
+	// 从可执行文件所在目录回溯到 scripts/ml_v6_results/symbols_v6.json
+	exePath, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	base := filepath.Dir(exePath) // quant-engine-go/
+	candidates := []string{
+		filepath.Join(base, "scripts", "ml_v6_results", "symbols_v6.json"),
+		filepath.Join(base, "ml_v6_results", "symbols_v6.json"),
+	}
+	var data []byte
+	for _, p := range candidates {
+		if d, e := os.ReadFile(p); e == nil {
+			data = d
+			break
+		}
+	}
+	if data == nil {
+		return nil
+	}
+	var parsed struct {
+		Pf14 []string `json:"pf14"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil
+	}
+	return parsed.Pf14
+}
+
+// handleModelSymbols 暴露模型筛选的 PF>=1.4 权威币种列表(=symbols_v6.json pf14, 当前200币)。
+// [2026-09-03] 前端"pf14/ML分类"从此拉取, 保证与后端扫描池一致(单一数据源), 不再读旧的 smart_coins.json(117币)。

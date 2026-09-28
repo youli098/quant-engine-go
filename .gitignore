@@ -1,0 +1,7 @@
+engine.exe
+*.gob
+*.db
+*.log
+*.tmp
+.cache_fng.json
+gate_r12.gob
