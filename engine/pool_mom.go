@@ -127,15 +127,6 @@ func (e *Engine) lrMode() bool {
 	return e.strategyRouter != nil && e.strategyRouter.LRActive()
 }
 
-// SetLGBLongEngine 注入 LGB 多头引擎
-func (e *Engine) SetLGBLongEngine(eng *signal.LGBLongEngine) {
-	if e.strategyRouter == nil {
-		e.addLog("[LGB多头] strategyRouter 未初始化, 无法注入")
-		return
-	}
-	e.strategyRouter.SetLGBLongEngine(eng)
-}
-
 // SetLREngine 注入 mtf7b LR 策略引擎
 func (e *Engine) SetLREngine(lr *signal.LREngine) {
 	if e.strategyRouter == nil {

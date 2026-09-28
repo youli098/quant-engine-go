@@ -178,14 +178,8 @@ func main() {
 		if v2On {
 			// v2 桥负责多头，旧 LGB 包不必载入（省 22MB JSON 解析）
 			logWarn("main", "[LGB多头] v2桥接管，跳过旧包重复加载")
-		} else if lgbPack, gerr := signal.LoadLGBLongPack(exeRelative("model_pack_lgb_long.json")); gerr != nil {
-			logError("main", "[LGB多头] 包加载失败(仅做空): %v", gerr)
-		} else {
-			lgbLongEng = signal.NewLGBLongEngine(lgbPack)
-			signal.SetScanThresholds(lgbPack.LongP(), pack.Thresholds.ShortPLong)
-			logInfo("main", "[LGB多头] 接线: %s feat=%d thr>=%.2f (只做多)",
-				lgbPack.VersionStr(), lgbPack.FeatureCount(), lgbPack.LongP())
 		}
+		// [合并] 旧 lgb_long 已移除, 由 lgb_long_r12 接管
 		// 持仓上限对齐训练端: hold 240min; HOLD_SCALE=1 (训练端无此缩放,
 		// 0.75 默认会把空单超时缩到 180min ≠ 训练 240min = 训练-服务偏斜)
 		// [2026-09-21 P0-3] 改为无条件覆盖: applyRiskConfig(main.go L106) 先把
@@ -246,9 +240,6 @@ func main() {
 		//   (engine.go scanCycle syms[:scanTopN]), 后 219 币静默不评估 → 实盘与回测池不一致。
 		//   LR 冠军回测扫的是全部 419 币, 这里必须 0=全部扫描。
 		eng.SetScanTopN(0)
-		if lgbLongEng != nil {
-			eng.SetLGBLongEngine(lgbLongEng)
-		}
 	}
 
 	// === [2026-08-26] 回退到 v6 模型 (35特征/3分类) ===

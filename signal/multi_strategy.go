@@ -142,7 +142,6 @@ type StrategyRouter struct {
 	// [2026-09-21 LR接线] mtf7b LR 策略引擎 (QUANT_SIGNAL=lr 时优先于 mlEngine)
 	lrEngine *LREngine
 	// [2026-09-24 分侧] LGB 多头引擎: 只出 buy; LR 只出 sell
-	lgbLongEngine *LGBLongEngine
 	// [2026-09-21 LR接线] 全池 4H 中位动量 provider (引擎聚合 419 币, 去β用)
 	poolMomFn func(nowMs int64) [3]float64
 }
@@ -154,14 +153,6 @@ func (r *StrategyRouter) LRActive() bool { return r.lrEngine != nil }
 func (r *StrategyRouter) SetLREngine(lr *LREngine) {
 	r.lrEngine = lr
 	logInfo("multi_strategy", "[LR路由] mtf7b LR 引擎已注入: 币数=%d", lr.pack.CoinCount())
-}
-
-// SetLGBLongEngine inject LGB long-only engine
-func (r *StrategyRouter) SetLGBLongEngine(eng *LGBLongEngine) {
-	r.lgbLongEngine = eng
-	if eng != nil && eng.pack != nil {
-		logInfo("multi_strategy", "[LGB多头] 已注入 ver=%s feat=%d thr=%.2f", eng.pack.VersionStr(), eng.pack.FeatureCount(), eng.pack.LongP())
-	}
 }
 
 // LREngine 返回 LR 引擎 (监控用)
@@ -242,16 +233,12 @@ func (r *StrategyRouter) Evaluate(
 	if r.lrEngine != nil {
 		// extra[0]=5m, extra[1]=1H, extra[3]=4H
 		// [2026-09-24 分侧铁律] LR 只空, LGB 只多; 同币同时命中则弃单.
-		c1Hlr := []okx.Candle{}
 		c4Hlr := []okx.Candle{}
-		if len(extra) > 1 {
-			c1Hlr = extra[1]
-		}
 		if len(extra) > 3 {
 			c4Hlr = extra[3]
 		}
 		shortSig := r.EvaluateLR(symbol, currentPrice, extra[0], c4Hlr)
-		longSig := r.EvaluateLGBLong(symbol, currentPrice, extra[0], c1Hlr, c4Hlr)
+		var longSig *Signal // [合并] 旧 lgb_long 已移除, 由 lgb_long_r12 接管
 		if shortSig != nil && longSig != nil {
 			return nil
 		}

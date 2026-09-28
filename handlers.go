@@ -23,7 +23,6 @@ var (
 	wsManager  *engine.WSManager
 	frontendWS *engine.FrontendWSServer
 	lrEng      *signal.LREngine
-	lgbLongEng *signal.LGBLongEngine
 	logBuffer  []string
 	logMu      sync.Mutex
 )
