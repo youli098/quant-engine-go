@@ -424,17 +424,29 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		return out, fmt.Errorf("黑名单: %s", sig.Symbol)
 	}
 
-	// 设置杠杆。失败时逐级降档重试：股票类合约在模拟盘的上限比实盘更低
-	// （MSFT 实盘20x/模拟盘5x），instruments 缓存拿的是实盘规格，只靠静态
-	// 上限截断不够。59102 之后不降档就必然下单失败。
-	if err := e.client.SetLeverage(sig.Symbol, fmt.Sprintf("%d", leverage), "isolated"); err != nil {
+	// 设置杠杆 — [2026-09-28] 加 5s 超时, 防止网络堵时卡死 OpenPosition
+	setLevWithTimeout := func(lever int) error {
+		var retErr error
+		done := make(chan struct{}, 1)
+		go func() {
+			defer func() { done <- struct{}{} }()
+			retErr = e.client.SetLeverage(sig.Symbol, fmt.Sprintf("%d", lever), "isolated")
+		}()
+		select {
+		case <-done:
+			return retErr
+		case <-time.After(5 * time.Second):
+			return fmt.Errorf("SetLeverage 5s 超时")
+		}
+	}
+	if err := setLevWithTimeout(leverage); err != nil {
 		if strings.Contains(err.Error(), "59102") {
 			ok := false
 			for _, lv := range []int{10, 5, 3} {
 				if lv >= leverage {
 					continue
 				}
-				if e.client.SetLeverage(sig.Symbol, fmt.Sprintf("%d", lv), "isolated") == nil {
+				if setLevWithTimeout(lv) == nil {
 					logInfo("executor", "[开仓] %s 杠杆超限，降档 %dx→%dx", sig.Symbol, leverage, lv)
 					// 杠杆降了，张数必须同比缩小，否则保证金不够(51008)
 					size = size * float64(lv) / float64(leverage)
@@ -452,7 +464,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			levErr := err
 			for attempt := 0; attempt < 2; attempt++ {
 				time.Sleep(time.Duration(attempt+1) * time.Second)
-				retryErr := e.client.SetLeverage(sig.Symbol, fmt.Sprintf("%d", leverage), "isolated")
+				retryErr := setLevWithTimeout(leverage)
 				if retryErr == nil {
 					levErr = nil
 					break
@@ -464,7 +476,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						if lv >= leverage {
 							continue
 						}
-						if e.client.SetLeverage(sig.Symbol, fmt.Sprintf("%d", lv), "isolated") == nil {
+						if setLevWithTimeout(lv) == nil {
 							logWarn("executor", "[开仓] %s 杠杆超限(重试), 降档 %dx→%dx", sig.Symbol, leverage, lv)
 							size = size * float64(lv) / float64(leverage)
 							leverage = lv
