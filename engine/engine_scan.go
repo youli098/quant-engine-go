@@ -6,6 +6,7 @@ import (
 	"os"
 	"quant-engine/okx"
 	"quant-engine/signal"
+	"quant-engine/trade"
 	"runtime"
 	"sort"
 	"strconv"
@@ -596,7 +597,22 @@ func (e *Engine) scanCycle() {
 			}
 		}
 
-		outcome, err := e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price)
+		// [2026-09-28 P0] OpenPosition 整体异步+超时: 内含 SetLeverage(4次重试)+GetBestBidAsk+
+		//   PlaceOrder(3次重试) 串行网络调用, 最坏 2+ 分钟, 主循环被饿死(监控/余额全停)。
+		//   改为 goroutine+60s 超时, 超时后放弃本轮开仓, 主循环继续。
+		var outcome trade.OpenOutcome
+		var err error
+		posDone := make(chan struct{}, 1)
+		go func() {
+			defer func() { posDone <- struct{}{} }()
+			outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price)
+		}()
+		select {
+		case <-posDone:
+		case <-time.After(60 * time.Second):
+			e.addLog(fmt.Sprintf("[开仓超时] %s: 60s 未返回, 放弃本轮开仓", c.symbol))
+			continue
+		}
 		if err != nil { // [关键] fail-fast
 			e.addLog(fmt.Sprintf("[开仓失败] %s: %v", c.symbol, err))
 			if strings.Contains(err.Error(), "51001") {

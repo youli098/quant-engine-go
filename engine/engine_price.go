@@ -83,7 +83,7 @@ func (e *Engine) checkL1Stops() {
 
 	// [2026-09-08 修复] 心跳节流改为每轮一次: 原实现循环内每打印一条就刷新全局_lastMonitorLog,
 	// 多持仓时每30秒周期只输出1条(轮流出现), N仓要N个周期才能看全状态
-	monitorDue := time.Since(e._lastMonitorLog) >= 30*time.Second
+	monitorDue := time.Since(e._lastMonitorLog) >= 10*time.Second
 	if monitorDue {
 		e._lastMonitorLog = time.Now()
 	}

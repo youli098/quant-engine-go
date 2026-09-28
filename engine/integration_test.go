@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"quant-engine/okx"
+	"quant-engine/trade"
 )
 
 // ===== 集成测试: 启动流程 =====
@@ -22,8 +23,9 @@ func TestEngineStartupAndShutdown(t *testing.T) {
 		recentCloses:     make(map[string]int64),
 		logs:        make([]string, 0),
 		maxLogs:     100,
+		ws:          &WSManager{}, // Stop() 需要
+		executor:    &trade.Executor{}, // Stop() 需要
 	}
-	// 验证初始状态
 	if e.IsRunning() {
 		t.Error("engine should not be running initially")
 	}
