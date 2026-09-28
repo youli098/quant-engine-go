@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"time"
 	"os"
 	"quant-engine/config"
 	"quant-engine/engine"
@@ -90,10 +91,19 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 		if body.Mode == "live" && cfg.OKXReal.APIKey != "" {
 			client = okx.NewClient(cfg.OKXReal.APIKey, cfg.OKXReal.SecretKey, cfg.OKXReal.Passphrase, cfg.Proxy)
 			client.SetDemo(false)
-			wsManager.SetDemo(false) // WS行情源必须和下单账户一致
+			wsManager.SetDemo(false)
 			eng.SetClient(client)
 			eng.SetDemoMode(false)
-			eng.SyncBalance()
+			// [2026-09-28] SyncBalance 加 5s 超时, 防止网络堵时卡死 handleStart
+			balDone := make(chan struct{}, 1)
+			go func() {
+				defer func() { balDone <- struct{}{} }()
+				eng.SyncBalance()
+			}()
+			select {
+			case <-balDone:
+			case <-time.After(5 * time.Second):
+			}
 			// 切换实盘key后重新过滤币种（实盘live合约远多于模拟盘，之前用模拟盘client过滤会误杀）
 			// [2026-09-05 修复] 优先用前端选择的币种(body.Symbols, 如Z1精选98):
 			//   之前这里强制重置为pf14的200币, 把前端的分类选择覆盖掉了
