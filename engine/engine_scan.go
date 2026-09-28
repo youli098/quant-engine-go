@@ -600,19 +600,22 @@ func (e *Engine) scanCycle() {
 		// [2026-09-28 P0] OpenPosition 整体异步+超时: 内含 SetLeverage(4次重试)+GetBestBidAsk+
 		//   PlaceOrder(3次重试) 串行网络调用, 最坏 2+ 分钟, 主循环被饿死(监控/余额全停)。
 		//   改为 goroutine+60s 超时, 超时后放弃本轮开仓, 主循环继续。
-		var outcome trade.OpenOutcome
-		var err error
-		posDone := make(chan struct{}, 1)
-		go func() {
-			defer func() { posDone <- struct{}{} }()
-			outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price)
-		}()
-		select {
-		case <-posDone:
-		case <-time.After(60 * time.Second):
-			e.addLog(fmt.Sprintf("[开仓超时] %s: 60s 未返回, 放弃本轮开仓", c.symbol))
-			continue
+		openWithTimeout := func(size float64) (trade.OpenOutcome, error, bool) {
+			var outcome trade.OpenOutcome
+			var err error
+			done := make(chan struct{}, 1)
+			go func() {
+				defer func() { done <- struct{}{} }()
+				outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price)
+			}()
+			select {
+			case <-done:
+				return outcome, err, true
+			case <-time.After(60 * time.Second):
+				return outcome, fmt.Errorf("开仓超时60s"), false
+			}
 		}
+		outcome, err, _ := openWithTimeout(size)
 		if err != nil { // [关键] fail-fast
 			e.addLog(fmt.Sprintf("[开仓失败] %s: %v", c.symbol, err))
 			if strings.Contains(err.Error(), "51001") {
@@ -670,8 +673,8 @@ func (e *Engine) scanCycle() {
 					break
 				}
 				e.addLog(fmt.Sprintf("[余额不足] %s 可用余额$%.2f, 按可用重算→%.4g张重试", c.symbol, avail, retrySize))
-				out2, err2 := e.executor.OpenPosition(c.sig, lever, retrySize, c.sig.SLPct, c.sig.TPPct, c.price)
-				if err2 == nil {
+				out2, err2, ok2 := openWithTimeout(retrySize)
+				if ok2 && err2 == nil {
 					e.addLog(fmt.Sprintf("[开仓成功] %s 按可用余额重试 张数=%g 杠杆=%dx", c.symbol, out2.Size, out2.Leverage))
 					openedThisCycle++
 					e.SyncBalance()
@@ -705,8 +708,8 @@ func (e *Engine) scanCycle() {
 						break
 					}
 					e.addLog(fmt.Sprintf("[重试] %s 仓位减半→%g张", c.symbol, retrySize))
-					out2, err2 := e.executor.OpenPosition(c.sig, lever, retrySize, c.sig.SLPct, c.sig.TPPct, c.price)
-					if err2 == nil {
+					out2, err2, ok2 := openWithTimeout(retrySize)
+					if ok2 && err2 == nil {
 						e.addLog(fmt.Sprintf("[开仓成功] %s 减仓重试 张数=%g 杠杆=%dx", c.symbol, out2.Size, out2.Leverage))
 						openedThisCycle++
 						e.SyncBalance()
