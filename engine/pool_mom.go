@@ -133,7 +133,9 @@ func (e *Engine) SetLREngine(lr *signal.LREngine) {
 		e.addLog("[LR] strategyRouter 未初始化, 无法注入 LR 引擎")
 		return
 	}
+	e.addLog("[LR诊断] strategyRouter 就绪, 调用 SetLREngine...")
 	e.strategyRouter.SetLREngine(lr)
+	e.addLog("[LR诊断] SetLREngine 完成, 调用 SetPoolMomProvider...")
 	e.strategyRouter.SetPoolMomProvider(e.PoolMomMedian)
 	e.addLog("[LR] LR 引擎 + 全池中位动量 provider 已接线")
 }

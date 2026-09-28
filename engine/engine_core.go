@@ -101,7 +101,8 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 
 // Start 启动引擎
 func (e *Engine) Start() error {
-	go e.fundingRefreshLoop() // [2026-09-18] 顶层启动，不随 mainLoop 重启
+	e.addLog("[启动诊断] Start() 已进入")
+	go e.fundingRefreshLoop()
 	e.mu.Lock()
 	if e.running {
 		e.mu.Unlock()
@@ -130,6 +131,7 @@ func (e *Engine) Start() error {
 
 	// [2026-09-07] CS Universe 全市场1H刷新: 截面排名universe对齐训练端(410币),
 	// 修复实盘只喂扫描池(108币)导致的概率上尾压平(回测0.742 vs 实盘0.523)
+	e.addLog("[启动诊断] git describe 完成, 启动 CS Universe...")
 	e.StartCSUniverseRefresher()
 
 	// 同步余额
@@ -358,7 +360,9 @@ func (e *Engine) Start() error {
 	}()
 
 	// [加速] 先同步恢复 5m/1H/4H 磁盘缓存, 再启动网络拉取 — 避免预热/刷新抢跑白拉
+	e.addLog("[启动诊断] 开始 loadAllCachesFromDisk...")
 	e.loadAllCachesFromDisk()
+	e.addLog("[启动诊断] loadAllCachesFromDisk 完成, 开始准备灌门数据...")
 
 	// [2026-09-28 P0] 用历史缓存灌 r12 滚动门, 解决 500 样本暖机 3.5 小时问题
 	if e.v2Bridge != nil {
@@ -378,15 +382,21 @@ func (e *Engine) Start() error {
 			c4[s] = cs
 		}
 		e._warmupCacheMu.RUnlock()
-		nBoot, nFull := e.v2Bridge.BootstrapGates(c5, c1, c4)
-		e.addLog(fmt.Sprintf("[r12门] 历史缓存灌入完成: %d 币种, 其中 %d 个已满 %d 样本",
-			nBoot, nFull, 300))
+		e.addLog("[启动诊断] 缓存数据已复制, 启动异步灌门...")
+		// [2026-09-28 P0] 异步灌门: 同步会阻塞启动 10+ 分钟(step=5 仍有 60×419 次推理)。
+		//   引擎先启动, 门在后台灌, 灌完前多单不出信号(observe 返回 false)。
+		go func(c5, c1, c4 map[string][]okx.Candle) {
+			nBoot, nFull := e.v2Bridge.BootstrapGates(c5, c1, c4)
+			e.addLog(fmt.Sprintf("[r12门] 历史缓存灌入完成: %d 币种, 其中 %d 个已满 300 样本",
+				nBoot, nFull))
+		}(c5, c1, c4)
 	}
 
 	// [2026-09-26 P0] 4H 优先预热: 4H 只需 ~369 请求(单页/币), 5m 冷启动 ~2095 请求(5页/币)。
 	//   旧逻辑 4H/5m/1H 同时抢 publicLimit(8.3 req/s) → 4H 排队尾 9 分钟才就绪。
 	//   改为 4H 独占公开限速桶先拉完(~44s), 完成后再放行 5m/1H —— 拉得快的往前排。
 	//   预热过程每 40 币增量落盘, 中途杀进程不丢进度。
+	e.addLog("[启动诊断] 灌门已异步启动, 开始 4H 预热...")
 	e.addLog(fmt.Sprintf("[预热] 4H优先: 开始拉取%d个币种4H K线(独占限速桶, 5m/1H排队等待)...", len(e.symbols)))
 	atomic.StoreInt32(&e._warmup4HPending, 1)
 	go func() {

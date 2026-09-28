@@ -234,12 +234,12 @@ func main() {
 		}
 	}
 
+	logInfo("main", "[启动诊断] lrEng=%v, 进入 SetLREngine...", lrEng != nil)
 	if lrEng != nil {
-		eng.SetLREngine(lrEng) // 路由分流 + 全池中位动量 provider
-		// [2026-09-21 LR模式] 关闭扫描池截断: scanTopN 默认 200 会把 419 币池砍到前 200
-		//   (engine.go scanCycle syms[:scanTopN]), 后 219 币静默不评估 → 实盘与回测池不一致。
-		//   LR 冠军回测扫的是全部 419 币, 这里必须 0=全部扫描。
+		eng.SetLREngine(lrEng)
+		logInfo("main", "[启动诊断] SetLREngine 完成")
 		eng.SetScanTopN(0)
+		logInfo("main", "[启动诊断] SetScanTopN 完成, 进入 v6 加载判断...")
 	}
 
 	// === [2026-08-26] 回退到 v6 模型 (35特征/3分类) ===

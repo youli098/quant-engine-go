@@ -121,7 +121,7 @@ func (s *Strategy) BootstrapGates(c5m, c1H, c4H map[string][]contract.OHLC) (tot
 	if s == nil || s.pack == nil {
 		return 0, 0
 	}
-	const step = 1 // 每根采一个 → 1500-1200=300 样本/币
+	const step = 5 // 每 5 根采一个 → 60 样本/币, 剩余由实时扫描补足(~30min)
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for sym, bars := range c5m {

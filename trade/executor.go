@@ -760,8 +760,9 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						// 部分成交后 placeOCO 已挂保护单(algoId已填), 此时订单可能因剩余量被撤而报 canceled,
 						// 但仓位真实存在且有OCO保护, 删记录会导致仓位裸奔(止盈/止损/超时全部失效)。
 						// 保留本地记录, 由 placeOCO / SyncFromOKX 继续管理。
-						logWarn("executor", "[maker超时] %s 订单canceled但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, p.AlgoID)
+						algoID := p.AlgoID
 						e.mu.Unlock()
+						logWarn("executor", "[maker超时] %s 订单canceled但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
 						return
 					}
 					delete(e.positions, sym)

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"quant-engine/okx"
 	"quant-engine/signal"
@@ -16,7 +17,7 @@ import (
 
 
 func (e *Engine) addLog(msg string) {
-	logInfo("engine-api", "[引擎] %s", msg)
+	log.Printf("[引擎] %s", msg) // 直接调 log.Printf, 不走 logf 的 _logMu (避免死锁)
 	e.mu.Lock()
 	e.logs = append(e.logs, fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), msg))
 	if len(e.logs) > e.maxLogs {

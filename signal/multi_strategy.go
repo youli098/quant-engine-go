@@ -152,7 +152,7 @@ func (r *StrategyRouter) LRActive() bool { return r.lrEngine != nil }
 
 func (r *StrategyRouter) SetLREngine(lr *LREngine) {
 	r.lrEngine = lr
-	logInfo("multi_strategy", "[LR路由] mtf7b LR 引擎已注入: 币数=%d", lr.pack.CoinCount())
+	fmt.Printf("[INFO ] [multi_strategy] [LR路由] mtf7b LR 引擎已注入: 币数=%d\n", lr.pack.CoinCount())
 }
 
 // LREngine 返回 LR 引擎 (监控用)
