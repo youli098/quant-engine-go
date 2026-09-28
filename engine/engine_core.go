@@ -112,19 +112,23 @@ func (e *Engine) Start() error {
 	e.mu.Unlock()
 
 	// [2026-08-14 版本标识] 启动时探测git tag写入trades.db, 区分不同版本交易数据
-	if out, err := exec.Command("git.exe", "describe", "--tags", "--always").Output(); err == nil {
-		v := strings.TrimSpace(string(out))
-		if v != "" {
-			e.Version = v
+	// [2026-09-28] git describe 加 3s 超时
+	gitCh := make(chan struct{}, 1)
+	go func() {
+		defer func() { gitCh <- struct{}{} }()
+		if out, gerr := exec.Command("git.exe", "describe", "--tags", "--always").Output(); gerr == nil {
+			v := strings.TrimSpace(string(out))
+			if v != "" {
+				e.Version = v
+			}
+		} else {
+			e.Version = "unknown"
 		}
-	} else if out, err2 := exec.Command("git", "describe", "--tags", "--always").Output(); err2 == nil {
-		v := strings.TrimSpace(string(out))
-		if v != "" {
-			e.Version = v
-		}
-	} else {
+	}()
+	select {
+	case <-gitCh:
+	case <-time.After(3 * time.Second):
 		e.Version = "unknown"
-		logError("engine-core", "[版本] git describe失败(err=%v), 版本标识设为unknown", err)
 	}
 	e.executor.SetVersion(e.Version)
 	logInfo("engine-core", "[版本] 引擎版本标识: %s (写入trades.db)", e.Version)
@@ -134,15 +138,26 @@ func (e *Engine) Start() error {
 	e.addLog("[启动诊断] git describe 完成, 启动 CS Universe...")
 	e.StartCSUniverseRefresher()
 
-	// 同步余额
-	bal, err := e.client.GetBalance()
-	if err != nil { // [非关键] degrade
-		logError("engine-core", "[引擎] 余额查询失败: %v", err)
-	} else {
+	// 同步余额 — [2026-09-28] 加 5s 超时
+	balCh := make(chan struct{}, 1)
+	var bal *okx.Balance
+	var balErr error
+	go func() {
+		defer func() { balCh <- struct{}{} }()
+		bal, balErr = e.client.GetBalance()
+	}()
+	select {
+	case <-balCh:
+	case <-time.After(5 * time.Second):
+		balErr = fmt.Errorf("GetBalance 5s 超时")
+	}
+	if balErr != nil { // [非关键] degrade
+		logError("engine-core", "[引擎] 余额查询失败: %v", balErr)
+	} else if bal != nil {
 		for _, d := range bal.Details {
 			if d.Ccy == "USDT" {
 				e.setPaperBal(d.AvailBal)
-				e.setTotalEq(d.Eq) // 用USDT权益，不用全币种总权益
+				e.setTotalEq(d.Eq)
 			}
 		}
 	}

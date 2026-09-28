@@ -92,7 +92,16 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 		logInfo("handlers", "[启动] 扫描池=%d币 scanTopN=%d (scanAll=%v)", len(pool), scanTopN, body.ScanAll)
 		// 更新杠杆
 		if body.Leverage != "" {
-			eng.SetLeverage(body.Leverage)
+			// [2026-09-28] 加 5s 超时: 网络调用可能堵
+			lvDone := make(chan struct{}, 1)
+			go func() {
+				defer func() { lvDone <- struct{}{} }()
+				eng.SetLeverage(body.Leverage)
+			}()
+			select {
+			case <-lvDone:
+			case <-time.After(5 * time.Second):
+			}
 		}
 		log.Printf("[启动] mode=%s leverage=%s marginMode=%s symbols=%d",
 			body.Mode, body.Leverage, body.MarginMode, len(body.Symbols))
@@ -129,7 +138,16 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			if lrEng != nil {
 				pool = cfg.Symbols
 			}
-			eng.UpdateSymbols(pool, false)
+			// [2026-09-28] 同样加 10s 超时
+			updDone2 := make(chan struct{}, 1)
+			go func() {
+				defer func() { updDone2 <- struct{}{} }()
+				eng.UpdateSymbols(pool, false)
+			}()
+			select {
+			case <-updDone2:
+			case <-time.After(10 * time.Second):
+			}
 			eng.SetScanTopN(scanTopN) // 应用相同扫描上限(全选=0扫全部)
 			logInfo("handlers", "[启动] 切换到实盘Key")
 		} else if body.Mode == "demo" {
@@ -146,7 +164,15 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			wsManager.SetDemo(true) // WS行情源必须和下单账户一致
 			eng.SetClient(client)
 			eng.SetDemoMode(true)
-			eng.SyncBalance()
+			balDone2 := make(chan struct{}, 1)
+			go func() {
+				defer func() { balDone2 <- struct{}{} }()
+				eng.SyncBalance()
+			}()
+			select {
+			case <-balDone2:
+			case <-time.After(5 * time.Second):
+			}
 		}
 	}
 	if err := eng.Start(); err != nil {
