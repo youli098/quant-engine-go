@@ -2802,6 +2802,13 @@ func (e *Executor) CheckPositions() {
 		if pos.Closing {
 			continue
 		} // [P0-1 Fix] 跳过已处于Close流程的持仓, 防重复强平
+		// [2026-09-29 UNH幽灵止盈修复] 未成交限价挂单不当持仓超时平仓:
+		//   挂单记录 Filled=false, 交易所无仓位, 超时平仓只会走"OKX仓位已不存在"
+		//   的清理路径刷垃圾日志(实测 UNH 12:12 [平仓]幽灵记录)。
+		//   未成交单由 maker 超时 goroutine 200s 撤单兜底, 不归超时平仓管。
+		if !pos.Filled {
+			continue
+		}
 		// 动态持仓：高ATR短持仓（快进快出），低ATR长持仓（让利润奔跑）
 		// [2026-09-17 P0 口径修复] 空单不做 ATR 分桶: 回测 aligned_rigid.py:571-574
 		//   对空单是【固定 90 * HOLD_SCALE】(不分桶), 而此处原先对空单也按 ATR 分桶,

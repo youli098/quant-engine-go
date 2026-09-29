@@ -93,6 +93,10 @@ func (e *Engine) checkL1Stops() {
 		}
 		// pos已经是深拷贝，直接用，不再调GetPosition()
 		posCopy := *pos
+		// [2026-09-29 UNH幽灵止盈修复] 未成交限价挂单不当持仓监控/打印（同 checkPositionPrice 拦截）
+		if !posCopy.Filled {
+			continue
+		}
 		var md *MarketData
 		if px, ok := markPxMap[sym]; ok && px > 0 {
 			md = &MarketData{Symbol: sym, Price: px, Timestamp: time.Now()}

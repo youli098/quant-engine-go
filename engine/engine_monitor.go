@@ -74,6 +74,15 @@ func max(a, b int) int {
 
 // checkPositionPrice 检查单个持仓的价格（WS回调驱动，毫秒级）
 func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
+	// [2026-09-29 UNH幽灵止盈修复] 未成交的限价挂单记录不是持仓, 一律不监控:
+	//   OpenPosition 挂单瞬间就写 positions 记录(Filled=false, 先占仓位数防重复开仓)。
+	//   若不拦截, 监控拿信号价当入场价算 pnl, TP 微距(UNH TP仅0.2%)被普通波动穿过
+	//   就触发 [L1止盈] → ClosePosition 查 OKX 发现根本没仓位 → "删除本地记录(不记账)"
+	//   的幽灵止盈/幽灵平仓 (实测 UNH 2026-09-29 12:12:01)。
+	//   成交后 placeOCO/看门狗会置 Filled=true, 从那一刻起才开始监控。
+	if !pos.Filled {
+		return
+	}
 	pnl := 0.0
 	if pos.Side == "buy" {
 		pnl = (price/pos.EntryPrice - 1)
