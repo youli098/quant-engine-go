@@ -13,3 +13,10 @@ __pycache__/
 *.pyc
 out.txt
 err.txt
+
+# [2026-09-29] 运行时产物不入库
+trades.db*
+*.gob
+engine.log
+alerts.log
+*.exe~
