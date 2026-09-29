@@ -48,7 +48,7 @@ ARMS = {
 }
 MAIN_ARMS = ['BASE', 'A_night', 'B_momhi3', 'C_AB', 'D_chase', 'E_Dnight']
 SENS_ARMS = ['B2h_momhi3', 'B24h_momhi3', 'D2h_chase', 'D_mom_only', 'D_drop_only']
-SENS_LIQ  = {'liq_mmr2': dict(lev=10.0, mmr=0.02), 'liq_lev15': dict(lev=15.0, mmr=0.01)}
+SENS_LIQ  = {'liq_mmr2': dict(lev=10.0, mmr=0.02), 'liq_lev15': dict(lev=15.0, mmr=0.01), 'liq_newcap': dict(lev=10.0, mmr=0.005, newcap=True)}
 ALL_KEYS  = MAIN_ARMS + SENS_ARMS + list(SENS_LIQ)
 
 def clamp_sl(sl, lev, mmr):
@@ -60,6 +60,14 @@ def clamp_sl(sl, lev, mmr):
     if target < mn:
         target = mn
     return min(sl, target)
+
+def clamp_sl_newcap(sl, liq, mmr):
+    """镜像 trade/sl_liq_assert.go slSafetyCap: SL<=0.85x(liqDist-max(2mmr,15%liqDist)), 只收紧"""
+    buf = max(mmr * 2 * 100, liq * 0.15)
+    cap = 0.85 * (liq - buf)
+    if cap < 0.2:
+        cap = 0.2
+    return min(sl, cap)
 
 def new_stats():
     return dict(pnls=[], d=[], n22=[], n23=[], mompos=[], momneg=[],
@@ -130,10 +138,14 @@ def run_chunk(task):
                     continue
                 if k in SENS_LIQ:
                     lev, mmr = SENS_LIQ[k]['lev'], SENS_LIQ[k]['mmr']
+                    newcap = SENS_LIQ[k].get('newcap', False)
                 else:
                     lev, mmr = LEV, MMR
+                    newcap = False
                 sl_pct = min(SL_ATR * atr_e, SL_CAP)
                 sl_pct = clamp_sl(sl_pct, lev, mmr)
+                if newcap:
+                    sl_pct = clamp_sl_newcap(sl_pct, (1.0 / lev - mmr) * 100.0, mmr)
                 tp_pct = TP_ATR * atr_e
                 sl_px = px * (1 + sl_pct / 100.0)
                 tp_px = px * (1 - tp_pct / 100.0)
