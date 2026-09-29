@@ -52,7 +52,7 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	lever := base * balFactor * sigFactor * posFactor * volFactor
 	// 杠杆优先，止损跟着杠杆走（不反过来用SL卡杠杆）。
 	// clampSLToLiquidation 会在开仓时根据实际杠杆自适应SL宽度。
-	const maxLeverHard = 15.0 // [2026-08-18] 30→15: 温和降杠杆扩SL缓冲
+	const maxLeverHard = 10.0 // [2026-09-30] 15→10: 用户硬约束"x10杠杆" + 09-28回测10x收益翻倍(净+549 vs 15x+280); 余额跨$30阈值曾把杠杆顶到15x
 	if lever > maxLeverHard {
 		lever = maxLeverHard
 	}
