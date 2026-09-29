@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-
 func pinGrantable(pos *trade.Position, price float64) bool {
 	if pos.PinProtectedTotal >= pinMaxGrants {
 		return false
@@ -73,12 +72,16 @@ func (e *Engine) checkL1Stops() {
 	//   避免持仓N个→N次REST调用(原错写: 循环内每币调一次)。持仓≤6币×每2秒1次REST << 限额。
 	// REST失败(极端: OKX异常)时, md仍nil, 下方fallback到WS缓存(allPrices[sym])。
 	markPxMap := make(map[string]float64)
-	if posData, err := e.client.GetPositions("SWAP"); err == nil {
+	if posData, posErr := e.client.GetPositions("SWAP"); posErr == nil {
 		for _, p := range posData {
 			if p.MarkPrice > 0 {
 				markPxMap[p.Symbol] = p.MarkPrice
 			}
 		}
+	} else {
+		// [P2-13] 原静默吞错: markPx 拿不到时退化用WS缓存价, 排查"盈亏对不上"时无从得知
+		logWarnThrottled("err-l1-markpx", 60*time.Second, "engine-price",
+			"[L1] GetPositions(markPx) REST失败, 本轮用WS缓存价兜底: %v", posErr)
 	}
 
 	// [2026-09-08 修复] 心跳节流改为每轮一次: 原实现循环内每打印一条就刷新全局_lastMonitorLog,
@@ -221,10 +224,13 @@ func (e *Engine) freshPrice(symbol string) *MarketData {
 	px, err := e.client.GetTickerPrice(symbol)
 	if err != nil || px <= 0 { // [非关键] degrade
 		// 兜底失败：保留原值（即使旧），不阻塞调用方
+		// [P2-13] 原静默吞错(`_ = err`): 补上下文, 每币60s节流防刷屏
+		oldPx := 0.0
 		if md != nil {
-			// 价格兜底失败: 静默(REST失败保留旧值, 不刷屏)
-			_ = err
+			oldPx = md.Price
 		}
+		logWarnThrottled("err-freshprice-"+symbol, 60*time.Second, "engine-price",
+			"[价格兜底] %s REST失败(err=%v px=%v), 保留旧价%v", symbol, err, px, oldPx)
 		return md
 	}
 	e.ws.UpdatePrice(symbol, px)
@@ -374,6 +380,10 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 			if px, err := e.client.GetTickerPrice(sym); err == nil && px > 0 {
 				e.ws.UpdatePrice(sym, px)
 				all[sym] = &MarketData{Symbol: sym, Price: px, Timestamp: time.Now()}
+			} else {
+				// [P2-13] 原静默吞错: 持仓币REST补价失败时监控继续用旧价, 必须留痕
+				logWarnThrottled("err-heldrest-"+sym, 60*time.Second, "engine-price",
+					"[价格兜底] 持仓币 %s REST补价失败(err=%v px=%v), 保留旧价", sym, err, px)
 			}
 		}
 	}
@@ -396,10 +406,17 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 	if limit > maxFallbackPerRound {
 		limit = maxFallbackPerRound
 	}
+	// [P2-13] 原逐币 `continue` 静默吞错: 补汇总日志(一条/轮, 不刷屏), 带首个错误上下文
+	fallbackFail := 0
+	var fallbackFirstErr error
 	for i := 0; i < limit; i++ {
 		sym := expired[i]
 		px, err := e.client.GetTickerPrice(sym)
 		if err != nil || px <= 0 { // [非关键] degrade
+			fallbackFail++
+			if fallbackFirstErr == nil {
+				fallbackFirstErr = fmt.Errorf("%s err=%v px=%v", sym, err, px)
+			}
 			continue
 		}
 		// 差异过滤：REST 价与 WS 旧价差异 < 0.3% 视为同一价格源（模拟盘 WS/REST 偶发不一致），
@@ -410,6 +427,10 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 			}
 		}
 		e.ws.UpdatePrice(sym, px)
+	}
+	if fallbackFail > 0 {
+		logWarnThrottled("err-batch-fallback", 60*time.Second, "engine-price",
+			"[价格兜底] 批量REST兜底 %d/%d 个失败(首例: %v)", fallbackFail, limit, fallbackFirstErr)
 	}
 	if limit < len(expired) {
 		// 静默: 价格兜底批量刷新已完成, 不刷屏(可通过REST心跳日志确认)

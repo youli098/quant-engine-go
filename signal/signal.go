@@ -155,12 +155,21 @@ func (e *Engine) getOI(symbol, dir string) {
 	}
 	oi, err := e.oiClient.GetOpenInterest(symbol)
 	if err != nil {
+		// [吞错清理] OI查询失败此前静默return, 补上下文(symbol/操作名), 测量逻辑不变
+		logWarn("signal", "[OI] %s GetOpenInterest失败: %v", symbol, err)
 		return
 	}
-	oiVal, _ := strconv.ParseFloat(oi.OI, 64)
+	oiVal, oiErr := strconv.ParseFloat(oi.OI, 64)
+	if oiErr != nil {
+		// [吞错清理] OI值解析失败此前静默按0, 补上下文(symbol/原始值)
+		logWarn("signal", "[OI] %s OI值解析失败(oi=%q): %v", symbol, oi.OI, oiErr)
+	}
 	lsr := 0.0
 	if r, err2 := e.oiClient.GetLongShortRatio(symbol, "5m"); err2 == nil {
 		lsr = r // 返回 float64 直接是比值
+	} else {
+		// [吞错清理] 多空比查询失败此前静默留0, 补上下文(symbol/操作名)
+		logWarn("signal", "[OI] %s GetLongShortRatio(5m)失败: %v", symbol, err2)
 	}
 	// 缓存: 与上一次采样比相邻增幅 + 窗口前(8次前)增幅
 	e.oiCacheMu.Lock()

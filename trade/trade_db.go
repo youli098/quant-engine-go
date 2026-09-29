@@ -133,7 +133,8 @@ func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, 
 	`, symbol, side, entryPrice, exitPrice, size, pnl, pnlPct, closeReason,
 		entryTime, time.Now(), leverage, fee, version, account, 1, cfgHash, time.Now())
 	if err != nil {
-		log.Printf("[DB] 插入交易记录失败: %v", err)
+		// [吞错清理] ①错误日志补上下文: symbol/side/close_reason/account
+		log.Printf("[DB] 插入交易记录失败 %s %s reason=%s account=%s entry=%s: %v", symbol, side, closeReason, account, entryTime.Format("2006-01-02 15:04:05"), err)
 	}
 	return err
 }
@@ -245,7 +246,11 @@ func (t *TradeDB) GetAdvancedStats(account string) (map[string]interface{}, erro
 	}
 
 	// 按平仓原因统计
-	reasonRows, _ := t.db.Query(`SELECT close_reason, COUNT(*), COALESCE(SUM(pnl),0), COALESCE(AVG(pnl),0) FROM trades`+filt+` GROUP BY close_reason ORDER BY SUM(pnl) DESC`, args...)
+	reasonRows, qErr := t.db.Query(`SELECT close_reason, COUNT(*), COALESCE(SUM(pnl),0), COALESCE(AVG(pnl),0) FROM trades`+filt+` GROUP BY close_reason ORDER BY SUM(pnl) DESC`, args...)
+	if qErr != nil {
+		// [吞错清理] 统计查询失败此前被静默丢弃(该节统计缺失无痕迹), 补上下文(操作名/账户)
+		logWarn("trade_db", "[DB] %s 查询失败(account=%q): %v", "按平仓原因统计", account, qErr)
+	}
 	if reasonRows != nil {
 		defer reasonRows.Close()
 		var reasons []map[string]interface{}
@@ -263,7 +268,11 @@ func (t *TradeDB) GetAdvancedStats(account string) (map[string]interface{}, erro
 	}
 
 	// 按方向统计
-	sideRows, _ := t.db.Query(`SELECT side, COUNT(*), COALESCE(SUM(pnl),0), COALESCE(AVG(pnl),0) FROM trades`+filt+` GROUP BY side`, args...)
+	sideRows, qErr := t.db.Query(`SELECT side, COUNT(*), COALESCE(SUM(pnl),0), COALESCE(AVG(pnl),0) FROM trades`+filt+` GROUP BY side`, args...)
+	if qErr != nil {
+		// [吞错清理] 统计查询失败此前被静默丢弃(该节统计缺失无痕迹), 补上下文(操作名/账户)
+		logWarn("trade_db", "[DB] %s 查询失败(account=%q): %v", "按方向统计", account, qErr)
+	}
 	if sideRows != nil {
 		defer sideRows.Close()
 		sides := map[string]interface{}{}
@@ -280,7 +289,11 @@ func (t *TradeDB) GetAdvancedStats(account string) (map[string]interface{}, erro
 	}
 
 	// 按币种统计 TOP10
-	symRows, _ := t.db.Query(`SELECT symbol, COUNT(*), COALESCE(SUM(pnl),0) FROM trades`+filt+` GROUP BY symbol ORDER BY SUM(pnl) DESC LIMIT 10`, args...)
+	symRows, qErr := t.db.Query(`SELECT symbol, COUNT(*), COALESCE(SUM(pnl),0) FROM trades`+filt+` GROUP BY symbol ORDER BY SUM(pnl) DESC LIMIT 10`, args...)
+	if qErr != nil {
+		// [吞错清理] 统计查询失败此前被静默丢弃(该节统计缺失无痕迹), 补上下文(操作名/账户)
+		logWarn("trade_db", "[DB] %s 查询失败(account=%q): %v", "按币种TOP10", account, qErr)
+	}
 	if symRows != nil {
 		defer symRows.Close()
 		var symbols []map[string]interface{}
@@ -297,7 +310,11 @@ func (t *TradeDB) GetAdvancedStats(account string) (map[string]interface{}, erro
 	}
 
 	// 累计收益曲线（按时间）
-	curveRows, _ := t.db.Query(`SELECT exit_time, pnl FROM trades`+filt+` ORDER BY id ASC`, args...)
+	curveRows, qErr := t.db.Query(`SELECT exit_time, pnl FROM trades`+filt+` ORDER BY id ASC`, args...)
+	if qErr != nil {
+		// [吞错清理] 统计查询失败此前被静默丢弃(该节统计缺失无痕迹), 补上下文(操作名/账户)
+		logWarn("trade_db", "[DB] %s 查询失败(account=%q): %v", "累计收益曲线", account, qErr)
+	}
 	if curveRows != nil {
 		defer curveRows.Close()
 		cumPnl := 0.0
@@ -315,7 +332,11 @@ func (t *TradeDB) GetAdvancedStats(account string) (map[string]interface{}, erro
 	}
 
 	// 最大连续亏损
-	rows3, _ := t.db.Query(`SELECT pnl FROM trades`+filt+` ORDER BY id ASC`, args...)
+	rows3, qErr := t.db.Query(`SELECT pnl FROM trades`+filt+` ORDER BY id ASC`, args...)
+	if qErr != nil {
+		// [吞错清理] 统计查询失败此前被静默丢弃(该节统计缺失无痕迹), 补上下文(操作名/账户)
+		logWarn("trade_db", "[DB] %s 查询失败(account=%q): %v", "最大连亏损", account, qErr)
+	}
 	if rows3 != nil {
 		defer rows3.Close()
 		maxStreak := 0

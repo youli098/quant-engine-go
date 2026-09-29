@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-
 func envFloat(key string, def float64) float64 {
 	if v := os.Getenv(key); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil {
@@ -105,9 +104,9 @@ type Engine struct {
 	// 公开限流桶(8.3 req/s) 上，实测一轮需 ~51 秒、三轮叠加 ~154 秒 >> 24 秒触发间隔。
 	// 结果每 24 秒净积压 ~1281 个 goroutine（实测 46/秒，30 分钟涨到 6.6 万、内存 728MB）。
 	// warmupCache(L398)本来就有 CAS 守卫，这三个是遗漏。
-	_refreshing5m    int32                 // 原子标志：5m缓存刷新是否正在运行
-	_refreshing1H    int32                 // 原子标志：1H缓存刷新是否正在运行
-	_refreshing15m   int32                 // 原子标志：15m缓存刷新是否正在运行
+	_refreshing5m  int32 // 原子标志：5m缓存刷新是否正在运行
+	_refreshing1H  int32 // 原子标志：1H缓存刷新是否正在运行
+	_refreshing15m int32 // 原子标志：15m缓存刷新是否正在运行
 	// [2026-09-26 P0] 4H 初始预热优先闸门: 置1期间 5m/1H 刷新让路, 4H 独占公开限速桶。
 	//   根因: 5m(冷启动~2095请求×5页/币)+1H(~419)+4H(~369) 同时抢 publicLimit(8.3 req/s),
 	//   4H 轻量请求被 5m 重请求饿死, 实测 9 分钟才就绪(4H 只需 ~44 秒)。
@@ -148,6 +147,15 @@ type Engine struct {
 		fundingRate float64
 		obi         float64
 	}
+	// [P2-10 告警埋点] 数据新鲜度/信号频率/单日亏损告警状态。只打日志, 绝不触发任何交易动作。
+	alertConfig  alertCfg   // [P2-14] vol_target_sizing 开关 + 日亏损告警阈值(config.json/env)
+	alertMu      sync.Mutex // 保护信号频率窗口状态(scan goroutine 与主循环并发)
+	sigHourStart time.Time  // 当前信号计数小时窗口起点
+	sigHourTick  time.Time  // 上次告警检查时间(用于停机空窗检测)
+	sigHourCount int        // 当前小时过线信号数
+	sigHourHist  []float64  // 滑动窗口: 最近24个整小时的信号数(自适应均值基准, 不硬编码)
+	sigZeroRun   int        // 连续0信号的完整小时数
+	alertLossChk time.Time  // 日亏损检查节流(60s一次 DB 查询)
 }
 
 const (

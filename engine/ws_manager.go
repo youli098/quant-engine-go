@@ -26,8 +26,8 @@ const (
 	// [2026-09-16] 原 100 次硬顶: 代理抖动下约 50 分钟内失败 100 次 → 整批 ~120 币永久断供。
 	// 存活>=5 分钟的断线已会重置计数, 但「从未连上」场景仍会撞顶自杀。改为 0=无限退避重连。
 	// 健康断线仍靠 5 分钟重置避免退避风暴; 连接失败侧靠 reconnectMax(30s) 封顶延迟。
-	pingInterval  = 25 * time.Second                                 // ping间隔
-	readTimeout   = 30 * time.Second                                 // 读超时
+	pingInterval = 25 * time.Second // ping间隔
+	readTimeout  = 30 * time.Second // 读超时
 )
 
 // MarketData 实时行情
@@ -492,6 +492,8 @@ func (w *WSManager) pingLoop(conn *websocket.Conn, batchID int, done chan struct
 			}
 			w.mu.RUnlock()
 			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil { // [非关键] degrade
+				// [P2-13] 原静默 return: ping 写失败=连接已坏, 留痕方便对齐断线时间线
+				logWarn("ws-manager", "[WS-%d] ping发送失败, 退出保活: %v", batchID, err)
 				return
 			}
 		}
@@ -670,6 +672,8 @@ func (w *WSManager) readMessages(conn *websocket.Conn, batchID int) {
 		conn.SetReadDeadline(time.Now().Add(readTimeout))
 		_, message, err := conn.ReadMessage()
 		if err != nil { // [非关键] degrade
+			// [P2-13] 原静默 return: 补断开原因上下文(batch/错误值)
+			logWarn("ws-manager", "[WS-%d] 读中断开: %v", batchID, err)
 			return // 连接断开
 		}
 
@@ -682,6 +686,9 @@ func (w *WSManager) readMessages(conn *websocket.Conn, batchID int) {
 			Data []json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(message, &msg); err != nil { // [非关键] degrade
+			// [P2-13] 原静默 continue: 非预期帧/解析失败要留痕(30s节流)
+			logWarnThrottled("err-ws-msg-unmarshal", 30*time.Second, "ws-manager",
+				"[WS-%d] 消息解析失败: %v (帧前80字节=%.80s)", batchID, err, message)
 			continue
 		}
 
@@ -702,6 +709,9 @@ func (w *WSManager) readMessages(conn *websocket.Conn, batchID int) {
 				Ts        string `json:"ts"`
 			}
 			if err := json.Unmarshal(raw, &ticker); err != nil { // [非关键] degrade
+				// [P2-13] 原静默 continue: ticker 帧解析失败要留痕(30s节流)
+				logWarnThrottled("err-ws-ticker-unmarshal", 30*time.Second, "ws-manager",
+					"[WS-%d] ticker解析失败: %v (instId=%.20s)", batchID, err, ticker.InstID)
 				continue
 			}
 
@@ -747,6 +757,9 @@ func (w *WSManager) readMessages(conn *websocket.Conn, batchID int) {
 					// 成功入队
 				default:
 					// channel满时丢弃，避免阻塞WS读取
+					// [P2-13] 原静默丢弃: 丢更新=回调路径积压, 必须留痕(30s节流)
+					logWarnThrottled("err-ws-updatech-full", 30*time.Second, "ws-manager",
+						"[WS-%d] 行情更新队列满, 丢弃 %s 更新(回调积压)", batchID, ticker.InstID)
 				}
 			}
 		}
@@ -828,7 +841,13 @@ func (w *WSManager) refreshTickersREST(gen int64) {
 		}
 		func() {
 			defer resp.Body.Close()
-			body, _ := io.ReadAll(resp.Body)
+			body, readErr := io.ReadAll(resp.Body)
+			if readErr != nil { // [P2-13] 原静默吞错(`body, _ :=`)
+				logWarnThrottled("err-rest-tickers-read", 30*time.Second, "ws-manager",
+					"[REST兜底] 响应体读取失败(第%d轮): %v", round, readErr)
+				time.Sleep(3 * time.Second) // 与原解析失败分支同节奏, 不改轮询频率
+				return
+			}
 			var jr struct {
 				Code string `json:"code"`
 				Data []struct {
@@ -842,7 +861,11 @@ func (w *WSManager) refreshTickersREST(gen int64) {
 					LastTime string `json:"ts"`
 				} `json:"data"`
 			}
-			if json.Unmarshal(body, &jr) != nil || jr.Code != "0" {
+			if uerr := json.Unmarshal(body, &jr); uerr != nil || jr.Code != "0" {
+				// [P2-13] 原静默吞错: REST兜底解析/业务码失败直接跳过本轮, 无任何上下文
+				logWarnThrottled("err-rest-tickers-parse", 30*time.Second, "ws-manager",
+					"[REST兜底] tickers解析失败(第%d轮): unmarshalErr=%v code=%q body前80字节=%.80s",
+					round, uerr, jr.Code, body)
 				time.Sleep(3 * time.Second)
 				return
 			}

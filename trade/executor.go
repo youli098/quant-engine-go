@@ -279,6 +279,8 @@ func clampSLTarget(liqDist, slPct float64) float64 {
 func (e *Executor) instOf(symbol string) *okx.Instrument {
 	insts, err := e.client.GetInstruments("SWAP")
 	if err != nil {
+		// [吞错清理] 查合约规格失败此前静默返回nil, 补上下文(symbol/操作名), 返回值不变
+		logWarn("executor", "[合约规格] %s GetInstruments(SWAP)查询失败, 返回nil由调用方退保守默认: %v", symbol, err)
 		return nil
 	}
 	for i := range insts {
@@ -643,6 +645,12 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	// 计算（14x→上限6%），降到 5x 后实际可容纳 16%，止损会被白白收紧。
 	slPct = e.clampSLToLiquidation(sig.Symbol, leverage, slPct)
 
+	// [P0-2 SL强平距断言·防线①] 估算侧保守强平距: liqDist−buffer(buffer=max(2×mmr, 15%×liqDist)),
+	// SL 距离必须 ≤ 0.85×保守强平距, 越界收紧并 logWarn("[SL收紧]")。
+	// 动机(ONE 强平事故): 估算强平距 6.11% vs 实际 5.52%, 旧 0.95×liqDist 把 SL 挂在
+	// 5.81% = 实际强平线外侧 → 先强平+罚款 1.73U。在 clampSLToLiquidation 之上只收紧不放宽。
+	slPct = e.clampSLConservative(sig.Symbol, leverage, slPct)
+
 	// 计算止损止盈（用当前价而非信号价）
 	sl, tp := calcStopsRef(currentPrice, sig.RefPx, sig.Direction, slPct, tpPct)
 
@@ -873,13 +881,13 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						size = maxSize
 						logWarn("executor", "[开仓] %s 51004降级重试成功, 新张数=%s ordId=%s", sig.Symbol, newSzStr, result2.OrderID)
 					} else {
-						return out, fmt.Errorf("51004降级重试仍失败: %v", err2)
+						return out, fmt.Errorf("51004降级重试仍失败 %s: %v", sig.Symbol, err2)
 					}
 				}
 			}
 		}
 		if err != nil {
-			return out, fmt.Errorf("下单失败: %v", err)
+			return out, fmt.Errorf("下单失败 %s: %v", sig.Symbol, err)
 		}
 	}
 	// [2026-08-19 P0修复] OKX偶发成功但OrderID为空，必须拦截：
@@ -937,6 +945,8 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			state, err := e.client.GetOrderState(sym, ordID)
 			if err != nil {
 				// 查询失败不撤单，继续等下一轮（网络抖动）
+				// [吞错清理] 查询失败此前静默continue, 补上下文(symbol/ordId/操作名)
+				logWarn("executor", "[maker超时] %s GetOrderState轮询失败(ordId=%s), 本轮跳过继续等: %v", sym, ordID, err)
 				continue
 			}
 			if state == "filled" || state == "partially_filled" {
@@ -1140,6 +1150,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 					e.mu.Unlock()
 					logWarn("executor", "[幽灵持仓修复] %s 仓位已易主，放弃处理", sig.Symbol)
 					return
+				}
+				if fErr != nil {
+					// [吞错清理] 查fills失败此前静默走兜底价, 补上下文(symbol/ordId), 逻辑不变
+					logWarn("executor", "[幽灵持仓修复] %s GetFills查询失败(ordId=%s): %v", sig.Symbol, result.OrderID, fErr)
 				}
 				if fErr == nil && len(fills) > 0 {
 					for _, f := range fills {
@@ -1346,6 +1360,10 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 
 		// 方式1：检查fills（优先，拿到准确成交价）
 		fills, err := e.client.GetFills(symbol)
+		if err != nil {
+			// [吞错清理] fills查询失败此前静默轮询, 补上下文(symbol/ordId/轮次), 轮询逻辑不变
+			logWarn("executor", "[OCO] %s GetFills查成交失败(ordId=%s 第%d/120轮): %v", symbol, ordID, i+1, err)
+		}
 		if err == nil && len(fills) > 0 {
 			now := time.Now().UnixMilli()
 			for _, f := range fills {
@@ -1358,7 +1376,10 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 
 		// 方式2：fills未返回时，用订单状态兜底（仅检测全部成交）
 		if !filled {
-			if state, stateErr := e.client.GetOrderState(symbol, ordID); stateErr == nil {
+			if state, stateErr := e.client.GetOrderState(symbol, ordID); stateErr != nil {
+				// [吞错清理] 订单状态查询失败此前静默, 补上下文(symbol/ordId/轮次), 轮询逻辑不变
+				logWarn("executor", "[OCO] %s GetOrderState兜底查询失败(ordId=%s 第%d/120轮): %v", symbol, ordID, i+1, stateErr)
+			} else {
 				// [2026-08-20 Fix] 只检测全部成交，部分成交继续等
 				if state == "filled" {
 					logInfo("executor", "[OCO] %s 成交检测兜底: 订单状态=%s", symbol, state)
@@ -1447,7 +1468,11 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 
 	matchedAny := false
 	for attempt := 0; attempt < 3; attempt++ {
-		fills, _ := e.client.GetFills(symbol)
+		// [吞错清理] fills查询失败此前被整体丢弃, 补上下文(symbol/ordId/次数), 重试逻辑不变
+		fills, fillsErr := e.client.GetFills(symbol)
+		if fillsErr != nil {
+			logWarn("executor", "[OCO] %s GetFills查成交失败(ordId=%s 第%d/3次): %v", symbol, ordID, attempt+1, fillsErr)
+		}
 		now := time.Now().UnixMilli()
 		var sumSz, sumNotional float64
 		found := false
@@ -1517,6 +1542,9 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 			tp = fillPrice * (1 - tpPct/100)
 		}
 	}
+	// [P0-2 SL强平距断言·防线②] 挂 OCO 前查 OKX 实际强平价(liqPx)复核 SL:
+	// SL 距强平价 <15%×强平距 → 收紧并 logWarn("[SL越界]")(sell 方向 SL/强平价都在上侧, 见纯函数注释)。
+	sl = e.tightenSLToExchangeLiqPx(symbol, direction, fillPrice, sl)
 	// #5 滑点检查：成交价vs挂单价
 	slippage := 0.0
 	e.mu.Lock()
@@ -1704,6 +1732,19 @@ func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl,
 			}
 		}
 	}
+	// [P0-2 SL强平距断言·防线②] 挂 OCO 前查 OKX 实际强平价(liqPx)复核 SL,
+	// SL 距强平价 <15%×强平距 → 收紧并 logWarn("[SL越界]")。锚取本地入场价(缺失退现价)。
+	ref := 0.0
+	e.mu.RLock()
+	if p := e.positions[symbol]; p != nil && p.EntryPrice > 0 {
+		ref = p.EntryPrice
+	}
+	e.mu.RUnlock()
+	if ref <= 0 {
+		ref = mkt
+	}
+	sl = e.tightenSLToExchangeLiqPx(symbol, direction, ref, sl)
+
 	// 确认没有已存在的OCO单（防重复挂单）。
 	// [2026-08-19 修复P3] 查询失败≠无单，失败时不挂（防双挂反向开仓），交看门狗。
 	existing, exErr := e.client.GetPendingProtectAlgos(symbol)
@@ -1899,7 +1940,10 @@ func (e *Executor) cancelOrdersForClose(symbol string, pos *Position) {
 			}
 		}
 	}
-	if algos, aerr := e.client.GetPendingProtectAlgos(symbol); aerr == nil {
+	if algos, aerr := e.client.GetPendingProtectAlgos(symbol); aerr != nil {
+		// [吞错清理] 查pending保护单失败此前静默跳过, 补上下文(symbol/操作名), 逻辑不变
+		logWarn("executor", "[平仓] 兜底查pending OCO失败 %s: %v(本轮跳过)", symbol, aerr)
+	} else {
 		for _, algo := range algos {
 			if id, ok := algo["algoId"].(string); ok && id != "" {
 				if err := e.client.CancelAlgos(id, symbol); err != nil {
@@ -1910,7 +1954,10 @@ func (e *Executor) cancelOrdersForClose(symbol string, pos *Position) {
 			}
 		}
 	}
-	if pendingOrders, err := e.client.GetPendingOrders(symbol); err == nil {
+	if pendingOrders, err := e.client.GetPendingOrders(symbol); err != nil {
+		// [吞错清理] 查pending挂单失败此前静默跳过, 补上下文(symbol/操作名), 逻辑不变
+		logWarn("executor", "[平仓] 兜底查pending挂单失败 %s: %v(本轮跳过)", symbol, err)
+	} else {
 		for _, ord := range pendingOrders {
 			if id, ok := ord["ordId"].(string); ok && id != "" {
 				if _, err := e.client.CancelOrder(symbol, id); err != nil {
@@ -2077,7 +2124,11 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 					logWarn("executor", "[平仓] %s 对账确认OKX已平仓（请求超时但已成交），删除本地记录", symbol)
 					// 查fills获取真实成交价记账（对齐51023分支）
 					time.Sleep(1 * time.Second)
-					fills, _ := e.client.GetFills(symbol)
+					// [吞错清理] fills查询失败此前静默(平仓价退0), 补上下文(symbol/操作名)
+					fills, fillsErr := e.client.GetFills(symbol)
+					if fillsErr != nil {
+						logWarn("executor", "[平仓] %s 查fills(51023对账平仓价)失败: %v", symbol, fillsErr)
+					}
 					exitPrice := 0.0
 					nowMs := time.Now().UnixMilli()
 					if len(fills) > 0 {
@@ -2149,7 +2200,10 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 		}
 	}
 	// 兜底: 查OKX该币所有pending OCO并撤(覆盖race中AlgoID为空但OCO已上链的情况)
-	if algos, aerr := e.client.GetPendingProtectAlgos(symbol); aerr == nil {
+	if algos, aerr := e.client.GetPendingProtectAlgos(symbol); aerr != nil {
+		// [吞错清理] 查pending OCO失败此前静默跳过, 补上下文(symbol/操作名), 逻辑不变
+		logWarn("executor", "[平仓] 最终兜底查pending OCO失败 %s: %v(本轮跳过, 延迟重试兜底)", symbol, aerr)
+	} else {
 		for _, algo := range algos {
 			if aid, ok := algo["algoId"].(string); ok && aid != "" {
 				if cerr := e.client.CancelAlgos(aid, symbol); cerr != nil {
@@ -2170,6 +2224,8 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 			time.Sleep(5 * time.Second)
 			algos, aerr := e.client.GetPendingProtectAlgos(symbol)
 			if aerr != nil {
+				// [吞错清理] 查询失败此前静默continue, 补上下文(symbol/次数), 重试逻辑不变
+				logWarn("executor", "[平仓] 延迟撤OCO查询失败 %s (第%d/12次): %v", symbol, attempt+1, aerr)
 				continue
 			}
 			cleaned := false
@@ -2203,7 +2259,11 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 
 	// 查fills获取成交价（只取最近60秒内的成交）
 	time.Sleep(1 * time.Second)
-	fills, _ := e.client.GetFills(symbol)
+	// [吞错清理] fills查询失败此前静默(平仓价退0), 补上下文(symbol/操作名)
+	fills, fillsErr := e.client.GetFills(symbol)
+	if fillsErr != nil {
+		logWarn("executor", "[平仓] %s 查fills(平仓成交价记账)失败: %v", symbol, fillsErr)
+	}
 	exitPrice := 0.0
 	now := time.Now().UnixMilli()
 	if len(fills) > 0 {
@@ -2319,7 +2379,11 @@ func (e *Executor) closePositionSplit(symbol, reason string) error {
 	logInfo("executor", "[平仓-拆单] %s 仓位%d张分%d批限价平仓(side=%s)", symbol, int(sz), batches, side)
 
 	// 获取当前价用于限价
-	px, _ := e.client.GetTickerPrice(symbol)
+	px, pxErr := e.client.GetTickerPrice(symbol)
+	if pxErr != nil {
+		// [吞错清理] 取价失败此前静默, 补上下文(symbol/操作名), 回退逻辑不变
+		logWarn("executor", "[平仓-拆单] %s GetTickerPrice取限价失败: %v, 回退入场价", symbol, pxErr)
+	}
 	if px <= 0 {
 		px = pos.EntryPrice
 	}
@@ -2384,7 +2448,10 @@ func (e *Executor) ClosePositionLimit(symbol, reason string) error {
 			}
 		}
 	}
-	if pendingOrders, err := e.client.GetPendingOrders(symbol); err == nil {
+	if pendingOrders, err := e.client.GetPendingOrders(symbol); err != nil {
+		// [吞错清理] 查pending挂单失败此前静默跳过, 补上下文(symbol/操作名), 逻辑不变
+		logWarn("executor", "[平仓-限价] 挂限价单前查pending挂单失败 %s: %v(本轮跳过)", symbol, err)
+	} else {
 		for _, ord := range pendingOrders {
 			if ordId, ok := ord["ordId"]; ok {
 				if id, ok := ordId.(string); ok && id != "" {
@@ -2418,7 +2485,11 @@ func (e *Executor) ClosePositionLimit(symbol, reason string) error {
 
 	// 3. 等15秒查成交(限价单需时间撮合, 开仓限价单实测最多80秒, 平仓流动性更好通常数秒)
 	time.Sleep(15 * time.Second)
-	fills, _ := e.client.GetFills(symbol)
+	// [吞错清理] fills查询失败此前静默(按未成交处理), 补上下文(symbol/操作名)
+	fills, fillsErr := e.client.GetFills(symbol)
+	if fillsErr != nil {
+		logWarn("executor", "[平仓-限价] %s 查fills(确认限价成交)失败: %v", symbol, fillsErr)
+	}
 	now := time.Now().UnixMilli()
 	filled := false
 	for _, f := range fills {
@@ -2433,11 +2504,17 @@ func (e *Executor) ClosePositionLimit(symbol, reason string) error {
 	}
 
 	// 4. 未成交: 撤限价单转市价兜底(市价单保证平仓成功, 自带完整销账)
-	if orders, err := e.client.GetPendingOrders(symbol); err == nil {
+	if orders, err := e.client.GetPendingOrders(symbol); err != nil {
+		// [吞错清理] 查pending挂单失败此前静默跳过, 补上下文(symbol/操作名), 逻辑不变
+		logWarn("executor", "[平仓-限价] 转市价前查pending挂单失败 %s: %v(本轮跳过)", symbol, err)
+	} else {
 		for _, ord := range orders {
 			if ordId, ok := ord["ordId"]; ok {
 				if id, ok := ordId.(string); ok && id != "" {
-					e.client.CancelOrder(symbol, id)
+					// [吞错清理] 撤单返回值此前被整体丢弃(连错误都没有), 补错误日志(symbol/ordId)
+					if _, cerr := e.client.CancelOrder(symbol, id); cerr != nil {
+						logWarn("executor", "[平仓-限价] 转市价前撤限价单失败 %s ordId=%s: %v", symbol, id, cerr)
+					}
 				}
 			}
 		}
@@ -2458,7 +2535,11 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 	e.mu.Unlock()
 
 	time.Sleep(1 * time.Second)
-	fills, _ := e.client.GetFills(symbol)
+	// [吞错清理] fills查询失败此前静默(平仓价退0), 补上下文(symbol/操作名)
+	fills, fillsErr := e.client.GetFills(symbol)
+	if fillsErr != nil {
+		logWarn("executor", "[平仓] %s 查fills(settleFilledClose平仓价)失败: %v", symbol, fillsErr)
+	}
 	exitPrice := 0.0
 	now := time.Now().UnixMilli()
 	if len(fills) > 0 {
@@ -3139,7 +3220,11 @@ func (e *Executor) GetTradeStats() (int, int, int, float64) {
 	if e.db == nil {
 		return 0, 0, 0, 0
 	}
-	total, wins, losses, pnl, _ := e.db.GetTradeStats(e.accountTag())
+	total, wins, losses, pnl, gerr := e.db.GetTradeStats(e.accountTag())
+	if gerr != nil {
+		// [吞错清理] DB读取失败此前静默返回0值, 补上下文(操作名/账户), 返回值不变
+		logWarn("executor", "[统计] GetTradeStats查询失败(account=%s): %v", e.accountTag(), gerr)
+	}
 	return total, wins, losses, pnl
 }
 
@@ -3148,7 +3233,11 @@ func (e *Executor) GetAdvancedStats() map[string]interface{} {
 	if e.db == nil {
 		return nil
 	}
-	stats, _ := e.db.GetAdvancedStats(e.accountTag())
+	stats, gerr := e.db.GetAdvancedStats(e.accountTag())
+	if gerr != nil {
+		// [吞错清理] DB读取失败此前静默返回nil, 补上下文(操作名/账户), 返回值不变
+		logWarn("executor", "[统计] GetAdvancedStats查询失败(account=%s): %v", e.accountTag(), gerr)
+	}
 	return stats
 }
 
@@ -3170,7 +3259,11 @@ func (e *Executor) GetRecentTrades(limit int) []map[string]interface{} {
 	if e.db == nil {
 		return nil
 	}
-	trades, _ := e.db.GetRecentTrades(limit, e.accountTag())
+	trades, gerr := e.db.GetRecentTrades(limit, e.accountTag())
+	if gerr != nil {
+		// [吞错清理] DB读取失败此前静默返回nil, 补上下文(操作名/账户/limit), 返回值不变
+		logWarn("executor", "[统计] GetRecentTrades查询失败(account=%s limit=%d): %v", e.accountTag(), limit, gerr)
+	}
 	return trades
 }
 
@@ -3510,6 +3603,15 @@ func (e *Executor) SyncFromOKX() error {
 			} else if existing.EntryPrice == 0 || math.Abs(existing.EntryPrice-p.AvgPrice)/p.AvgPrice > 0.01 {
 				existing.EntryPrice = p.AvgPrice
 			}
+			// [P0-2 SL强平距断言·防线②] 已有本地持仓对照 OKX 实际强平价(liqPx)复核 SL:
+			// SL 距强平价 <15%×强平距 → 异步撤旧OCO换挂收紧SL, logWarn("[SL越界]")。
+			// 纯数学预检在锁内完成, 命中越界才起 goroutine(内含网络)。
+			// placeOCO 链路仍在管理(OCOManaging)的仓位由 placeOCO 自身防线②负责, 不重复处理。
+			if p.LiquidPrice > 0 && existing.StopLoss > 0 && !existing.OCOManaging && !existing.Closing {
+				if _, bad := tightenSLToActualLiqPx(existing.Side, existing.EntryPrice, p.LiquidPrice, existing.StopLoss); bad {
+					go e.retightenSLAgainstLiq(p.Symbol, existing, p.LiquidPrice)
+				}
+			}
 			continue
 		}
 
@@ -3584,6 +3686,17 @@ func (e *Executor) SyncFromOKX() error {
 			}
 		}
 		sl, tp := calcStops(entry, side, slPct, tpPct)
+		// [P0-2 SL强平距断言·防线②] SyncFromOKX 恢复仓: OKX 返回了实际强平价 liqPx,
+		// SL 距强平价 <15%×强平距 → 收紧到 0.85×强平距并 logWarn("[SL越界]"),
+		// 随后本函数挂的 OCO 即用收紧后的 SL(只收紧不放宽; sell 方向强平价在上侧)。
+		if p.LiquidPrice > 0 {
+			if newSL, bad := tightenSLToActualLiqPx(side, entry, p.LiquidPrice, sl); bad {
+				logWarn("executor", "[SL越界] %s 恢复仓 SL=%s 距实际强平价%s 不足强平距15%%(强平距%.2f%%), 收紧SL→%s",
+					p.Symbol, formatPrice(sl), formatPrice(p.LiquidPrice),
+					math.Abs(p.LiquidPrice-entry)/entry*100, formatPrice(newSL))
+				sl = newSL
+			}
+		}
 		// [2026-08-24 修复] 同步回来的仓位价格可能已大幅移动:
 		// 做空仓若现价已跌破TP触发价(TP≥现价), OKX拒绝挂OCO(51277) → 仓位裸奔.
 		// 用当前ticker价校验, TP越过现价则降到现价下方0.1%(至少能挂上), 仍不合法则只挂SL.

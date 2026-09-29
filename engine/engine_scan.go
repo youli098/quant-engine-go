@@ -16,7 +16,6 @@ import (
 	"time"
 )
 
-
 func (e *Engine) scanCycle() {
 	// 分批扫描：每批100个币种
 	batchSize := 100
@@ -206,6 +205,7 @@ func (e *Engine) scanCycle() {
 			}
 			e._scanEval.Add(1)
 			e._scanSig.Add(1)
+			e.alertNoteSignal() // [P2-10②] 信号频率告警计数(只计数, 无副作用)
 
 			// 5m+1H策略：信号基于5m偏离+RSI触发，不再用4H偏离度二次过滤
 			// (旧4H过时检查已删除，与5m入场时间框架错配会误杀大量信号)
@@ -342,6 +342,19 @@ func (e *Engine) scanCycle() {
 
 	openedThisCycle := 0
 	allocatedThisCycle := 0.0 // 本轮已分配保证金累计(总杠杆刹车用)
+	// [P2-14] 同轮同向敞口计数(只告警不拦截) + vol_target_sizing 的 ATR 基准(本轮候选均值)
+	openedDirSyms := make(map[string][]string)
+	atrRef := 0.0
+	atrRefN := 0
+	for _, c := range candidates {
+		if c.sig.AtrPct > 0 {
+			atrRef += c.sig.AtrPct
+			atrRefN++
+		}
+	}
+	if atrRefN > 0 {
+		atrRef /= float64(atrRefN)
+	}
 	// [2026-09-12 波动率异常门] BTC当前小时已实现振幅/ATR1H > VOL_GATE_K -> 本轮不开新仓
 	//   动机: 9/11 美东8:30事件脉冲(BTC 21点+3.15%=5.6x ATR), 20:56开的3笔空单全被打止损
 	//   非过滤方向, 是过滤"事件脉冲"(多空都受益); K=0 关闭
@@ -402,6 +415,26 @@ func (e *Engine) scanCycle() {
 		if size <= 0 {
 			e.addLog(fmt.Sprintf("[跳过] %s size=0 (ctVal可能不在缓存中)", c.symbol))
 			continue
+		}
+
+		// [P2-14] vol_target_sizing(config开关, 默认false=零行为变化): 打开时按 ATR 反比缩放
+		// 张数(基准=当前量): scale = 本轮候选平均ATR% / 本信号ATR% —— 高波动币少开、低波动币
+		// 多开, 让单仓美元风险随波动率归一。缩放夹取[0.5, 2.0]防极端, 再按 lotSz 对齐。
+		// 开关关闭时整块跳过, size 与改造前逐字节一致(见行为不变性论证)。
+		if e.alertConfig.volTargetSizing && atrRef > 0 && c.sig.AtrPct > 0 {
+			volScale := atrRef / c.sig.AtrPct
+			if volScale < 0.5 {
+				volScale = 0.5
+			}
+			if volScale > 2.0 {
+				volScale = 2.0
+			}
+			if math.Abs(volScale-1) > 0.01 {
+				origSize := size
+				size = alignOrderSize(size*volScale, e.lotSzOf(c.symbol))
+				e.addLog(fmt.Sprintf("[波动率仓位] %s ATR=%.2f%% vs 本轮基准%.2f%% → 缩放%.2f %g→%g张 (vol_target_sizing)",
+					c.symbol, c.sig.AtrPct, atrRef, volScale, origSize, size))
+			}
 		}
 
 		// 名义价值下限：低于minNotional的仓不够覆盖手续费
@@ -620,6 +653,16 @@ func (e *Engine) scanCycle() {
 				return outcome, err, true
 			case <-time.After(60 * time.Second):
 				return outcome, fmt.Errorf("开仓超时60s"), false
+			}
+		}
+		// [P2-14] 同轮同向敞口告警: 本轮即将开第3个及以上同方向非主流币仓位时, 提示组合
+		// 相关性风险。只告警不拦截 —— 绝不拒单/减仓/熔断(用户明确禁止自动动作)。
+		if !isMainlineCoin(c.symbol) {
+			openedDirSyms[c.sig.Direction] = append(openedDirSyms[c.sig.Direction], c.symbol)
+			if nSame := len(openedDirSyms[c.sig.Direction]); nSame >= 3 {
+				logWarn("engine-scan",
+					"[告警][SIGNAL_ANOMALY] 同轮%d个同向敞口: %s %s 本轮同向非主流币=[%s] — 组合相关性风险, 仅告警不拦截",
+					nSame, c.symbol, c.sig.Direction, strings.Join(openedDirSyms[c.sig.Direction], ","))
 			}
 		}
 		outcome, err, _ := openWithTimeout(size)

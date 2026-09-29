@@ -46,12 +46,14 @@ func loadFundingOnce() {
 	} {
 		b, err := os.ReadFile(p)
 		if err != nil {
-			fundLoadErr = err
+			// [吞错清理] ①错误补文件路径上下文(os.ReadFile错误自带路径, Unmarshal错误没有)
+			fundLoadErr = fmt.Errorf("%s: %w", p, err)
 			continue
 		}
 		var raw map[string][][]float64
 		if err := json.Unmarshal(b, &raw); err != nil {
-			fundLoadErr = err
+			// [吞错清理] ①错误补文件路径上下文(os.ReadFile错误自带路径, Unmarshal错误没有)
+			fundLoadErr = fmt.Errorf("%s: %w", p, err)
 			continue // 尝试下一条路径, 不在此 return
 		}
 		fundData = make(map[string][][2]float64, len(raw))

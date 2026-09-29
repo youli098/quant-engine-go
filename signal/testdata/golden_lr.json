@@ -1,0 +1,96 @@
+{
+  "pack": "model_pack_mtf7b.json",
+  "pack_version": "mtf7b_export_20260922_C03",
+  "symbols": [
+    "BTC-USDT-SWAP",
+    "ETH-USDT-SWAP",
+    "ONE-USDT-SWAP"
+  ],
+  "cases": [
+    {
+      "name": "all_zeros",
+      "feats": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "preds": {
+        "BTC-USDT-SWAP": 0.5653613160848467,
+        "ETH-USDT-SWAP": 0.4728687382657345,
+        "ONE-USDT-SWAP": 0.36490697178805975
+      }
+    },
+    {
+      "name": "typical_mixed",
+      "feats": [
+        1.2,
+        -0.8,
+        55,
+        1.1,
+        0.3,
+        -0.5,
+        0.2
+      ],
+      "preds": {
+        "BTC-USDT-SWAP": 0.5042029335046704,
+        "ETH-USDT-SWAP": 0.5136689874818361,
+        "ONE-USDT-SWAP": 0.5258093022410056
+      }
+    },
+    {
+      "name": "extreme_down",
+      "feats": [
+        -2.5,
+        -3,
+        20,
+        0.7,
+        -1.2,
+        -1.5,
+        -0.9
+      ],
+      "preds": {
+        "BTC-USDT-SWAP": 0.5400858768828789,
+        "ETH-USDT-SWAP": 0.5484596935598299,
+        "ONE-USDT-SWAP": 0.5711167438183218
+      }
+    },
+    {
+      "name": "extreme_up",
+      "feats": [
+        3,
+        2.2,
+        85,
+        1.6,
+        1,
+        1.4,
+        2
+      ],
+      "preds": {
+        "BTC-USDT-SWAP": 0.4673780660223401,
+        "ETH-USDT-SWAP": 0.47055366588252046,
+        "ONE-USDT-SWAP": 0.47080946184357564
+      }
+    },
+    {
+      "name": "large_magnitude",
+      "feats": [
+        10,
+        -10,
+        100,
+        10,
+        -5,
+        5,
+        -5
+      ],
+      "preds": {
+        "BTC-USDT-SWAP": 0.8765787721306022,
+        "ETH-USDT-SWAP": 0.8038036926677387,
+        "ONE-USDT-SWAP": 0.982538378850823
+      }
+    }
+  ]
+}

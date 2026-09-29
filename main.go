@@ -323,6 +323,7 @@ func main() {
 	eng.SetOnLog(func(msg string) {
 		frontendWS.BroadcastLog(msg)
 	})
+	engine.StartReconcileHook(eng, tradeDB, exeRelative("config.json")) // [P0-1] 每24h自动对账(只读+只告警, 绝不自动动作)
 
 	// 启动价格广播到前端WS（独立于引擎）
 	go func() {

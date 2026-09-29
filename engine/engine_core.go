@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-
 func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *trade.Executor, symbols []string, maxPos, leverage int, fee float64, marginPerPosPct, maxAccountLeverage float64, wsCandidateLimit int) *Engine {
 	if marginPerPosPct <= 0 {
 		marginPerPosPct = 0.20
@@ -64,8 +63,12 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 			fundingRate float64
 			obi         float64
 		}),
-		Version: "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db
+		Version: "unknown", // [2026-08-14 版本标识] 启动后由git describe填充, 写入trades.db区分版本数据
 	}
+	// [P2-10/P2-14] 告警埋点与仓位开关配置(默认 vol_target_sizing=false 零行为变化)
+	e.alertConfig = loadAlertConfig()
+	logInfo("engine-alert", "[告警配置] vol_target_sizing=%v daily_loss_alert_u=%.1fU (告警只打日志, 不触发任何交易动作)",
+		e.alertConfig.volTargetSizing, e.alertConfig.dailyLossAlertU)
 	// [加速] 拉OKX全量SWAP合约改为异步, 不阻塞启动(同步网络调用曾卡开机数分钟)
 	go func() {
 		if insts, ierr := client.GetTradableSymbolsLive("SWAP"); ierr == nil && len(insts) > 0 {
@@ -263,6 +266,9 @@ func (e *Engine) Start() error {
 					livePosSyms[lp.Symbol] = true
 				}
 			}
+		} else {
+			// [P2-13] 原静默吞错: 启动对账拿不到真实持仓, 清理/补挂全部跳过
+			logWarn("engine-core", "[启动] GetPositions失败, 跳过残留清理/补挂对账: %v", lerr)
 		}
 		// 挂着的保护单
 		algoSyms := make(map[string]bool)
@@ -273,6 +279,9 @@ func (e *Engine) Start() error {
 					algoSyms[instId] = true
 				}
 			}
+		} else {
+			// [P2-13] 原静默吞错: 保护单列表拿不到, 无法判断谁有仓无保护
+			logWarn("engine-core", "[启动] GetAllPendingProtectAlgos失败(保护单对账跳过): %v", algErr)
 		}
 		// 无仓 → 清残留挂单 + 残留OCO
 		if pend, perr := e.client.GetPendingLimitOrders(""); perr == nil {
@@ -293,6 +302,9 @@ func (e *Engine) Start() error {
 			if cancelled > 0 {
 				e.addLog(fmt.Sprintf("[启动] 清理残留挂单 %d 个", cancelled))
 			}
+		} else {
+			// [P2-13] 原静默吞错: 残留挂单列表拿不到
+			logWarn("engine-core", "[启动] GetPendingLimitOrders失败(残留挂单清理跳过): %v", perr)
 		}
 		if allAlgos, algErr := e.client.GetAllPendingProtectAlgos(); algErr == nil {
 			algoCancelled := 0
@@ -639,6 +651,12 @@ func (e *Engine) mainLoop() {
 				go e.monitor.BroadcastAlerts(e.frontendWS, alerts)
 			}
 		}
+
+		// [P2-10 告警埋点] 数据新鲜度/信号频率/单日亏损检查(只打日志, 不触发任何交易动作;
+		//   内部自带 60s/hour 级节流与60s DB查询节流, 主循环每轮调用无负担)
+		e.checkDataFreshnessAlerts()
+		e.checkSignalRateAlert()
+		e.checkDailyLossAlert()
 
 		// 插针保护检查（异步，不阻塞主循环，CAS防重入）
 		go func() {

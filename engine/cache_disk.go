@@ -147,9 +147,13 @@ func (e *Engine) saveCacheToDisk(bar string) {
 	tmp := path + ".tmp"
 	f, err := os.Create(tmp)
 	if err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return: 落盘失败=重启要冷启动全量拉取, 必须留痕
+		logWarn("cache-disk", "[磁盘缓存] %s 落盘创建失败(%s): %v", bar, tmp, err)
 		return
 	}
 	if err := gob.NewEncoder(f).Encode(dump); err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return: 编码失败=缓存丢失, 必须留痕
+		logWarn("cache-disk", "[磁盘缓存] %s 落盘编码失败(%s): %v", bar, tmp, err)
 		f.Close()
 		os.Remove(tmp)
 		return

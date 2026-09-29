@@ -1,10 +1,14 @@
 package engine
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"quant-engine/okx"
+	"strconv"
+	"strings"
 	"time"
 )
-
 
 func emaLast(c []okx.Candle, p int) float64 {
 	n := len(c)
@@ -95,3 +99,297 @@ const (
 	max4HLagMs = 6 * 3600 * 1000
 )
 
+// ==================== [P2-10 告警埋点] (只打日志, 绝不触发任何交易动作) ====================
+//
+// 三类埋点: ①数据新鲜度 ②信号频率异常 ③单日已实现亏损。
+// 统一格式: logWarn("[告警][分类] ...", ...)。告警只打日志 —— 不停机、不熔断、
+// 不减仓、不拒单, 任何告警分支都不改变控制流。
+
+// 告警参数集中常量化 (节流/阈值), 便于父代理后续整合到 engine/alerts.go 聚合通道。
+const (
+	alertThrottle60s  = 60 * time.Second // ①每类告警 60s 节流
+	alertCache5mMaxMs = 15 * 60 * 1000   // ①5m缓存末根K线滞后阈值: 15分钟
+	alertLossDefU     = -5.0             // ③默认单日已实现亏损阈值: -5U(USDT)
+	alertSigWindow    = 24               // ②滑动窗口小时数(自适应均值基准)
+	alertSigBurstX    = 3.0              // ②每小时信号数 > 滑动均值×3 判异常
+	alertSigZeroRun   = 2                // ②连续 N 小时 0 信号判异常
+)
+
+// alertCfg 引擎侧告警/仓位开关配置(config.json 顶层或 risk 段 + env 覆盖)。
+// [P2-14] vol_target_sizing 默认 false —— 默认关闭时行为与改造前完全一致(零行为变化)。
+type alertCfg struct {
+	volTargetSizing bool    // ATR反比缩放下单量开关(默认 false)
+	dailyLossAlertU float64 // 单日已实现亏损告警阈值(U=USDT, 默认 -5; 只告警)
+}
+
+// loadAlertConfig 读取告警/仓位开关配置。优先级: env > config.json(risk 段/顶层) > 默认值。
+// config.json 路径: exe 目录优先、回退 cwd(与 cachePath 同口径)。读不到/解析失败一律用默认值,
+// 不影响启动。注意 main.applyRiskConfig 会把 risk 段键值注入 env, 故 env 通道天然覆盖 config。
+func loadAlertConfig() alertCfg {
+	cfg := alertCfg{volTargetSizing: false, dailyLossAlertU: alertLossDefU}
+	// —— 1) config.json ——
+	candidates := []string{"config.json"}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append([]string{filepath.Join(filepath.Dir(exe), "config.json")}, candidates...)
+	}
+	for _, p := range candidates {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var parsed struct {
+			VolTargetSizing *bool                      `json:"vol_target_sizing"`
+			DailyLossAlertU *float64                   `json:"daily_loss_alert_u"`
+			MaxDailyLoss    *float64                   `json:"max_daily_loss"` // 别名兼容(monitor 阈值同名)
+			Risk            map[string]json.RawMessage `json:"risk"`
+		}
+		if err := json.Unmarshal(data, &parsed); err != nil {
+			logWarnThrottled("alert-cfg-parse", alertThrottle60s, "engine-alert",
+				"[告警配置] config.json 解析失败(%s): %v, 用默认值", p, err)
+			break
+		}
+		// risk 段(map, 键名原样)与顶层字段都认, risk 段优先(与 applyRiskConfig 的注入口径一致)
+		var riskBool func(key string) *bool
+		var riskFloat func(key string) *float64
+		riskBool = func(key string) *bool {
+			raw, ok := parsed.Risk[key]
+			if !ok {
+				return nil
+			}
+			var v bool
+			if json.Unmarshal(raw, &v) == nil {
+				return &v
+			}
+			return nil
+		}
+		riskFloat = func(key string) *float64 {
+			raw, ok := parsed.Risk[key]
+			if !ok {
+				return nil
+			}
+			var v float64
+			if json.Unmarshal(raw, &v) == nil {
+				return &v
+			}
+			return nil
+		}
+		if v := riskBool("vol_target_sizing"); v != nil {
+			cfg.volTargetSizing = *v
+		} else if v := riskBool("VOL_TARGET_SIZING"); v != nil {
+			cfg.volTargetSizing = *v
+		} else if parsed.VolTargetSizing != nil {
+			cfg.volTargetSizing = *parsed.VolTargetSizing
+		}
+		if v := riskFloat("daily_loss_alert_u"); v != nil {
+			cfg.dailyLossAlertU = *v
+		} else if v := riskFloat("DAILY_LOSS_ALERT_U"); v != nil {
+			cfg.dailyLossAlertU = *v
+		} else if v := riskFloat("max_daily_loss"); v != nil {
+			cfg.dailyLossAlertU = *v
+		} else if v := riskFloat("MAX_DAILY_LOSS"); v != nil {
+			cfg.dailyLossAlertU = *v
+		} else if parsed.DailyLossAlertU != nil {
+			cfg.dailyLossAlertU = *parsed.DailyLossAlertU
+		} else if parsed.MaxDailyLoss != nil {
+			cfg.dailyLossAlertU = *parsed.MaxDailyLoss
+		}
+		break
+	}
+	// —— 2) env 覆盖(applyRiskConfig 注入的 risk 段也走 env, 大小写键名都认) ——
+	for _, k := range []string{"VOL_TARGET_SIZING", "vol_target_sizing"} {
+		if v := os.Getenv(k); v != "" {
+			if b, err := strconv.ParseBool(v); err == nil {
+				cfg.volTargetSizing = b
+			}
+			break
+		}
+	}
+	for _, k := range []string{"DAILY_LOSS_ALERT_U", "daily_loss_alert_u", "MAX_DAILY_LOSS", "max_daily_loss"} {
+		if v := os.Getenv(k); v != "" {
+			if f, err := strconv.ParseFloat(v, 64); err == nil {
+				cfg.dailyLossAlertU = f
+			}
+			break
+		}
+	}
+	return cfg
+}
+
+// mainlineCoins 主流币口径(P2-14 同轮同向敞口告警): 这些币不计入"非主流币同向敞口"。
+// 组合相关性风险主要来自中小市值币的同向共振, BTC/ETH 等主流币分散性较好。
+var mainlineCoins = map[string]bool{"BTC": true, "ETH": true, "SOL": true, "BNB": true, "XRP": true}
+
+func isMainlineCoin(symbol string) bool {
+	base := strings.TrimSuffix(strings.TrimSuffix(symbol, "-SWAP"), "-USDT")
+	return mainlineCoins[base]
+}
+
+// alertNoteSignal [P2-10②] 记录一次过线信号(小时窗口计数)。scanCycle 出信号处调用。
+func (e *Engine) alertNoteSignal() {
+	e.alertMu.Lock()
+	if e.sigHourStart.IsZero() {
+		e.sigHourStart = time.Now()
+	}
+	e.sigHourCount++
+	e.alertMu.Unlock()
+}
+
+// checkSignalRateAlert [P2-10②] 信号频率异常告警(只打日志):
+//   - 本小时信号数 > 最近24个整小时滑动均值 × 3
+//   - 连续 2 个整小时 0 信号
+//
+// 均值用滑动窗口自适应(不硬编码"正常值"), 引擎停机空窗不结算(避免误报0信号)。
+func (e *Engine) checkSignalRateAlert() {
+	e.alertMu.Lock()
+	defer e.alertMu.Unlock()
+	now := time.Now()
+	if e.sigHourStart.IsZero() {
+		e.sigHourStart = now
+		e.sigHourTick = now
+		return
+	}
+	// 停机/挂起空窗 >1h: 不结算空窗小时, 直接重置窗口(否则会误报"连续2小时0信号")
+	if !e.sigHourTick.IsZero() && now.Sub(e.sigHourTick) > time.Hour {
+		e.sigHourStart = now
+		e.sigHourCount = 0
+		e.sigZeroRun = 0
+	}
+	e.sigHourTick = now
+
+	// 滑动均值(先算, 不含当前小时)
+	mean := 0.0
+	if n := len(e.sigHourHist); n > 0 {
+		for _, v := range e.sigHourHist {
+			mean += v
+		}
+		mean /= float64(n)
+	}
+
+	// 小时翻转: 结算上一整小时(每调用最多结算一个, 防多小时误并)
+	if now.Sub(e.sigHourStart) >= time.Hour {
+		e.sigHourStart = e.sigHourStart.Add(time.Hour)
+		hourCount := e.sigHourCount
+		e.sigHourCount = 0
+		e.sigHourHist = append(e.sigHourHist, float64(hourCount))
+		if len(e.sigHourHist) > alertSigWindow {
+			e.sigHourHist = e.sigHourHist[len(e.sigHourHist)-alertSigWindow:]
+		}
+		if hourCount == 0 {
+			e.sigZeroRun++
+			if e.sigZeroRun >= alertSigZeroRun {
+				logWarnThrottled("alert-sig-rate-zero", 30*time.Minute, "engine-alert",
+					"[告警][SIGNAL_ANOMALY] 信号荒: 连续%d个整小时0信号(滑动均值%.1f/h) — 仅告警", e.sigZeroRun, mean)
+			}
+		} else {
+			e.sigZeroRun = 0
+			if mean > 0 && float64(hourCount) > alertSigBurstX*mean {
+				logWarnThrottled("alert-sig-rate-burst", 30*time.Minute, "engine-alert",
+					"[告警][SIGNAL_ANOMALY] 信号频率异常: 上一小时%d个信号 > 滑动均值%.1f/h×%.0f — 仅告警",
+					hourCount, mean, alertSigBurstX)
+			}
+		}
+		return
+	}
+
+	// 运行中提前预警: 当前小时累计已超 滑动均值×3 (小时总数必然超, 提前报)
+	if mean > 0 && len(e.sigHourHist) >= 3 && float64(e.sigHourCount) > alertSigBurstX*mean {
+		cur := e.sigHourCount
+		logWarnThrottled("alert-sig-rate-burst", 30*time.Minute, "engine-alert",
+			"[告警][SIGNAL_ANOMALY] 信号频率异常: 本小时已出%d个信号 > 滑动均值%.1f/h×%.0f — 仅告警",
+			cur, mean, alertSigBurstX)
+	}
+}
+
+// checkDataFreshnessAlerts [P2-10①] 数据新鲜度告警(只打日志): WS价格超 priceStaleMax(90s)
+// 未更新 / 5m缓存超 15 分钟未更新。每类 60s 节流(logWarnThrottled)。
+func (e *Engine) checkDataFreshnessAlerts() {
+	if e.ws == nil {
+		return
+	}
+	// ① WS 价格新鲜度
+	all := e.ws.GetAllPrices()
+	stale, total := 0, 0
+	worst := time.Duration(0)
+	for _, md := range all {
+		if md == nil || md.Price <= 0 {
+			continue
+		}
+		total++
+		if age := time.Since(md.Timestamp); age > priceStaleMax {
+			stale++
+			if age > worst {
+				worst = age
+			}
+		}
+	}
+	if stale > 0 {
+		logWarnThrottled("alert-stale-ws", alertThrottle60s, "engine-alert",
+			"[告警][DATA_STALE] WS价格 %d/%d 个币超过%v未更新(最久%.0f秒) — 仅告警",
+			stale, total, priceStaleMax, worst.Seconds())
+	}
+	// ② 5m 缓存新鲜度(末根K线滞后 > 15 分钟, 或整体刷新 > 15 分钟没跑完过)
+	e._cache5mMu.RLock()
+	n5 := len(e.cache5m)
+	stale5 := 0
+	for _, cs := range e.cache5m {
+		if len(cs) == 0 || lastBarAgeMs(cs) > alertCache5mMaxMs {
+			stale5++
+		}
+	}
+	e._cache5mMu.RUnlock()
+	if n5 == 0 {
+		return // 预热前无缓存不告警(避免启动噪音)
+	}
+	ts5 := e._cache5mTs // 与 refreshCacheGeneric 的 *ts 直写口径一致
+	refreshAge := time.Now().Unix() - ts5
+	if stale5 > 0 || (ts5 > 0 && refreshAge > 15*60) {
+		logWarnThrottled("alert-stale-5m", alertThrottle60s, "engine-alert",
+			"[告警][DATA_STALE] 5m缓存 %d/%d 个币末根K线超过15分钟未更新(整体刷新距今%d秒) — 仅告警",
+			stale5, n5, refreshAge)
+	}
+}
+
+// checkDailyLossAlert [P2-10③] 单日已实现亏损超阈值告警(只打日志, 绝不触发任何交易动作)。
+// 阈值读 config(env/config.json, 键 daily_loss_alert_u 或别名 max_daily_loss), 默认 -5U(USDT)。
+// 数据源: trades.db 最近平仓记录按今天(本地日)汇总 pnl。60s 节流一次 DB 查询。
+func (e *Engine) checkDailyLossAlert() {
+	if e.executor == nil {
+		return
+	}
+	now := time.Now()
+	if now.Sub(e.alertLossChk) < time.Minute {
+		return
+	}
+	e.alertLossChk = now
+	trades := e.executor.GetRecentTrades(300)
+	if len(trades) == 0 {
+		return
+	}
+	today := now.Format("2006-01-02")
+	dayPnl, n := 0.0, 0
+	for _, t := range trades {
+		et, _ := t["exit_time"].(string)
+		if !strings.HasPrefix(et, today) {
+			continue // 最近300条按id倒序, 越过今天即后面的都更早, 但map无序稳妥起见全量过滤
+		}
+		ps, _ := t["pnl"].(string)
+		v, err := strconv.ParseFloat(ps, 64)
+		if err != nil {
+			continue
+		}
+		dayPnl += v
+		n++
+	}
+	if n == 0 {
+		return
+	}
+	th := e.alertConfig.dailyLossAlertU
+	if th >= 0 {
+		th = alertLossDefU // 阈值语义为负数(U计价亏损), 非法值回落默认
+	}
+	if dayPnl <= th {
+		logWarnThrottled("alert-daily-loss", time.Hour, "engine-alert",
+			"[告警][DAILY_LOSS] 单日已实现亏损 %.2fU 超阈值 %.2fU(今日%d笔平仓) — 仅告警, 不触发任何交易动作",
+			dayPnl, th, n)
+	}
+}

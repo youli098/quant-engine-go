@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-
 func priceStr(p float64) string {
 	if p >= 1000 {
 		return fmt.Sprintf("%.1f", p)
@@ -208,6 +207,8 @@ func (e *Engine) cleanExpiredCooldowns() {
 func loadModelPf14SymbolsFromEngine() []string {
 	exePath, err := os.Executable()
 	if err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return nil: 白名单加载失败原因不可见
+		logWarn("engine-monitor", "[白名单] 获取exe路径失败, PF14名单加载中止: %v", err)
 		return nil
 	}
 	base := filepath.Dir(exePath) // quant-engine-go/
@@ -229,6 +230,8 @@ func loadModelPf14SymbolsFromEngine() []string {
 		Pf14 []string `json:"pf14"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return nil: 解析失败原因不可见
+		logWarn("engine-monitor", "[白名单] symbols_v6.json 解析失败: %v", err)
 		return nil
 	}
 	// [2026-09-05] 并入 z1_pf14 分类(34维无泄漏模型 OOS 达标币, 来自 frontend/smart_coins.json):
@@ -253,6 +256,8 @@ func loadModelPf14SymbolsFromEngine() []string {
 func loadZ1Pf14Symbols() []string {
 	exePath, err := os.Executable()
 	if err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return nil: 白名单加载失败原因不可见
+		logWarn("engine-monitor", "[白名单] 获取exe路径失败, z1_pf14名单加载中止: %v", err)
 		return nil
 	}
 	base := filepath.Dir(exePath)
@@ -278,6 +283,8 @@ func loadZ1Pf14Symbols() []string {
 		} `json:"categories"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return nil: 解析失败原因不可见
+		logWarn("engine-monitor", "[白名单] smart_coins.json 解析失败: %v", err)
 		return nil
 	}
 	cat, ok := parsed.Categories["z1_pf14"]
@@ -352,4 +359,3 @@ func (e *Engine) btcVolRatio() (float64, float64, float64, bool) {
 	curR := (cur.hi - cur.lo) / cur.open * 100
 	return curR / atr, curR, atr, true
 }
-

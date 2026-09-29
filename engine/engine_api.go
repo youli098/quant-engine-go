@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-
 func (e *Engine) addLog(msg string) {
 	log.Printf("[引擎] %s", msg) // 直接调 log.Printf, 不走 logf 的 _logMu (避免死锁)
 	e.mu.Lock()
@@ -175,6 +174,9 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	var wg sync.WaitGroup
 	var muCount sync.Mutex
 	temp := make(map[string][]okx.Candle)
+	// [P2-13] 原逐币 `if err == nil` 静默吞错: 汇总失败数+首例上下文, 刷新结束打一条
+	failCnt := 0
+	firstFail := ""
 
 	// [P1-3 Fix] 根据 bar 类型选独立信号量，避免 5m/1H/15m 叠加时抢光共享桶
 	var sem chan struct{}
@@ -272,6 +274,14 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 						e.saveCacheToDisk(bar)
 					}
 				}
+			} else {
+				// [P2-13] 原静默吞错(拉取失败/为空直接丢): 计数+首例上下文, 刷新结束统一打
+				muCount.Lock()
+				failCnt++
+				if firstFail == "" {
+					firstFail = fmt.Sprintf("%s err=%v n=%d", s, err, len(candles))
+				}
+				muCount.Unlock()
 			}
 		}(sym)
 	}
@@ -283,6 +293,10 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	}
 	mu.Unlock()
 	*ts = time.Now().Unix()
+	if failCnt > 0 {
+		// [P2-13] 一条/轮汇总, 不刷屏
+		logWarn("engine-api", "[%s缓存刷新] %d/%d 个币拉取失败或为空(首例: %s)", bar, failCnt, len(syms), firstFail)
+	}
 	logDebug("engine-api", "[%s缓存刷新] 完成: %d/%d个币种", bar, count, len(syms))
 	// [2026-09-25 P0] 做多侧的深度体检: 低于 minBars5mForLong 的币在做多侧会被
 	//   整侧静默跳过(不推理/无日志)。没有这行, "做多0信号"在日志上与

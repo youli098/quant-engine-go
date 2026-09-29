@@ -74,11 +74,15 @@ func (s *TakerStore) Refresh() {
 	defer s.mu.Unlock()
 	db, err := sql.Open("sqlite", "file:"+s.dbPath+"?mode=ro")
 	if err != nil {
+		// [吞错清理] 打开只读DB失败此前静默return, 补上下文(dbPath/操作名), 逻辑不变
+		logWarn("taker_store", "[taker] 打开只读DB失败(db=%s Refresh): %v", s.dbPath, err)
 		return
 	}
 	defer db.Close()
 	rows, err := db.Query("SELECT inst, ts, value FROM metrics WHERE metric='taker_ratio' AND ts > ? ORDER BY ts", s.maxTs())
 	if err != nil {
+		// [吞错清理] 查taker_ratio指标失败此前静默return, 补上下文(dbPath/操作名), 逻辑不变
+		logWarn("taker_store", "[taker] 查taker_ratio指标失败(db=%s Refresh after ts=%d): %v", s.dbPath, s.maxTs(), err)
 		return
 	}
 	defer rows.Close()
@@ -87,6 +91,8 @@ func (s *TakerStore) Refresh() {
 		var t int64
 		var v float64
 		if err := rows.Scan(&inst, &t, &v); err != nil {
+			// [吞错清理] 行解析失败此前静默continue, 补上下文(dbPath/操作名), 逻辑不变
+			logWarn("taker_store", "[taker] metrics行解析失败(db=%s Refresh), 跳过该行: %v", s.dbPath, err)
 			continue
 		}
 		if !isFinite(v) {

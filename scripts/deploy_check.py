@@ -1,0 +1,344 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""部署自检 — quant-engine-go-v2-refactor (P1-7 / P2-12)。
+
+校验项:
+  A. 币池一致性: 真源 = pack.CoinList() (model_pack_mtf7b.json "models" 币表,
+     419 币; main.go:192 `cfg.Symbols = pack.CoinList()` 在 LR 模式无条件覆盖
+     config.symbols) vs 前端展示 (frontend/smart_coins.json) vs 阈值文件
+     per_coin 覆盖率 (thresholds_go.json; 缺失时退回 pack 自带 per-coin 模型表)。
+     config.symbols 是遗留字段, 不一致只给 INFO; sym_pool_150 引擎运行时不读,
+     降 INFO; 阈值 per_coin 覆盖率 < 80% 才 FAIL。
+  B. 模型文件: configs/config.flex.json 引用的 model 文件存在; sha256 记录进
+     models/model_hash.txt 并复核 (漂移即 FAIL); root 与 models/ 下同名 pack 的
+     execution 参数一致。
+  C. 阈值文件字段完整: 每个 model pack 具备 long / short / hold 三类字段
+     (thresholds.long_p 或 best_thresholds; thresholds.short_p_long; execution.max_hold_min)。
+  D. 参数注册表一致性: docs/parameters.md 的关键常量与代码/配置逐条比对
+     (json 取值 + grep 源码断言)。
+
+用法: python scripts/deploy_check.py     (REPO_ROOT 可用环境变量覆盖)
+输出: PASS/WARN/FAIL 明细表; 有任何 FAIL 时退出码 1。
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+
+REPO = os.environ.get('REPO_ROOT', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HASH_FILE = os.path.join(REPO, 'models', 'model_hash.txt')
+
+rows = []
+
+
+def add(status, cid, detail):
+    rows.append((status, cid, detail))
+
+
+def rel(p):
+    return os.path.relpath(p, REPO).replace('\\', '/')
+
+
+def load_json(path):
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def grep_ok(path, pattern):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return re.search(pattern, f.read()) is not None
+    except OSError:
+        return False
+
+
+# ================================================================ A. 币池一致性
+#
+# [2026-09-29 用户澄清] 币池真源不是 config.symbols! LR 模式下 main.go:192
+#   `cfg.Symbols = pack.CoinList()` 无条件覆盖 config.json 的 symbols 字段
+#   (signal/lr_pack.go:118 CoinList() = model_pack_mtf7b.json "models" 币表)。
+#   实盘是全量扫描+全量训练(pack 全量币), config.symbols 是遗留字段。
+#   一致性校验改为: pack 币表 vs 前端展示 vs 阈值文件 per_coin 覆盖率,
+#   阈值 per_coin 覆盖率 < 80% 才 FAIL; config.symbols 不一致只给 INFO;
+#   sym_pool_150 引擎运行时无 .go 引用 -> 降 INFO。
+
+PACK_FILE = 'model_pack_mtf7b.json'
+THRESH_FILE = os.environ.get('THRESHOLDS_GO',
+                             os.path.join(REPO, 'scripts', 'ml_v6_results', 'thresholds_go.json'))
+PER_COIN_MIN = 0.80  # per_coin 覆盖率判 FAIL 线
+
+
+def pack_coin_table():
+    """真源: pack.CoinList() = model_pack_mtf7b.json "models" 键 (signal/lr_pack.go:118)。"""
+    d = load_json(os.path.join(REPO, PACK_FILE))
+    return d, sorted(d.get('models', {}).keys())
+
+
+def check_pools():
+    pack, pack_syms = pack_coin_table()
+    pack_models = pack.get('models', {})
+    pack_set = set(pack_syms)
+    cfg = load_json(os.path.join(REPO, 'config.json'))
+    cfg_syms = list(cfg.get('symbols', []))
+    sc = load_json(os.path.join(REPO, 'frontend', 'smart_coins.json'))
+    fe_by_cat = {cat: [c['symbol'] for c in d.get('coins', [])]
+                 for cat, d in sc.get('categories', {}).items()}
+    fe_syms = sorted({s for v in fe_by_cat.values() for s in v})
+    fe_set = set(fe_syms)
+    cs = list(load_json(os.path.join(REPO, 'cs_universe.json'))['universe'])
+    v6 = list(load_json(os.path.join(REPO, 'symbols_v6.json')))
+
+    print('== A. 币池数量 (真源: pack.CoinList() = %s models) ==' % PACK_FILE)
+    print('%-42s %5d 币  <-- 真源 (main.go:192 cfg.Symbols = pack.CoinList())'
+          % ('model_pack_mtf7b.json models', len(pack_set)))
+    print('%-42s %5d 币  (遗留字段, LR 模式被 pack.CoinList() 覆盖)' % ('config.json symbols', len(cfg_syms)))
+    for name, s in (('frontend/smart_coins.json (union)', fe_set),
+                    ('cs_universe.json universe', set(cs)),
+                    ('symbols_v6.json', set(v6))):
+        print('%-42s %5d 币  与真源交集 %d (%.0f%%)'
+              % (name, len(s), len(pack_set & s), 100.0 * len(pack_set & s) / max(len(pack_set), 1)))
+
+    # A1 前端分类声明数量与实际一致
+    for cat, d in sc.get('categories', {}).items():
+        declared, actual = d.get('count'), len(fe_by_cat[cat])
+        add('PASS' if declared == actual else 'FAIL', 'A1 frontend_count',
+            '%s declared=%s actual=%d' % (cat, declared, actual))
+
+    # A2 阈值文件 per_coin 覆盖率 (真源币表); < 80% FAIL
+    #    thresholds_go.json 缺失时退回 pack 自带 per-coin 模型表(w/b 完整),
+    #    此时全局阈值兜底 (signal/ml_engine.go:294 getThreshold)。
+    if os.path.isfile(THRESH_FILE):
+        th = load_json(THRESH_FILE)
+        pcov_src = 'thresholds_go.json per_coin'
+        covered = pack_set & set(th.get('per_coin', {}))
+    else:
+        pcov_src = 'pack 自带 per-coin 模型表 (thresholds_go.json 缺失, 全局阈值兜底)'
+        covered = {s for s, m in pack_models.items()
+                   if isinstance(m, dict) and m.get('w') is not None and m.get('b') is not None}
+        covered &= pack_set
+    cov = len(covered) / max(len(pack_set), 1)
+    add('FAIL' if cov < PER_COIN_MIN else 'PASS', 'A2 per_coin_coverage',
+        '%s: %d/%d 币覆盖 (%.1f%%, 判 FAIL 线 <%.0f%%)'
+        % (pcov_src, len(covered), len(pack_set), 100 * cov, 100 * PER_COIN_MIN))
+
+    # A3 池文件自身完整性 (cs_universe 运行时会读 engine/cs_universe.go;
+    #    sym_pool_150 运行时无 .go 引用, 只报 INFO)
+    dup_cs = len(cs) - len(set(cs))
+    add('PASS' if dup_cs == 0 else 'FAIL', 'A3 cs_universe_integrity',
+        'universe n=%d 重复=%d' % (len(cs), dup_cs))
+    pool150 = list(load_json(os.path.join(REPO, 'sym_pool_150.json'))['pf14'])
+    add('INFO', 'A3 pool150_info',
+        'sym_pool_150 pf14 n=%d (引擎运行时无 .go 引用, 不参与一致性判定)' % len(pool150))
+
+    # A4 抽样比对: 从真源币表等距抽 5 个, 逐源核对存在性
+    sample = sorted(pack_set)[::max(len(pack_set) // 5, 1)][:5]
+    det = []
+    for s in sample:
+        det.append('%s[fe:%s thr:%s cs:%s v6:%s]' % (
+            s.split('-')[0], 'Y' if s in fe_set else 'n',
+            'Y' if s in covered else 'n',
+            'Y' if s in set(cs) else 'n',
+            'Y' if s in set(v6) else 'n'))
+    add('PASS', 'A4 sample_crosscheck', ' '.join(det))
+
+    # A5 真源 vs 前端展示覆盖率 (前端是展示子集, <80% 报 WARN 供人工判断, 不 FAIL)
+    miss_fe = sorted(pack_set - fe_set)
+    fcov = 100.0 * (len(pack_set) - len(miss_fe)) / max(len(pack_set), 1)
+    add('PASS' if fcov >= 80.0 else 'WARN', 'A5 pack_vs_frontend',
+        'pack %d 币中 %d 个不在前端展示 (覆盖率 %.0f%%), 缺失样例 %s'
+        % (len(pack_set), len(miss_fe), fcov, [m.split('-')[0] for m in miss_fe[:5]]))
+
+    # A6 config.symbols = 遗留字段 (main.go:192 LR 模式被 pack.CoinList() 覆盖) — 只给 INFO
+    miss_cfg = sorted(set(cfg_syms) - pack_set)
+    add('INFO', 'A6 config_symbols_legacy',
+        'config.symbols %d 币为遗留字段(LR 模式被覆盖, main.go:192), 其中 %d 个不在真源 %s — 不参与判定'
+        % (len(cfg_syms), len(miss_cfg), [m.split('-')[0] for m in miss_cfg[:5]]))
+
+
+# ================================================================ B. 模型文件 + hash
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for blk in iter(lambda: f.read(1 << 20), b''):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def check_models():
+    flex = load_json(os.path.join(REPO, 'configs', 'config.flex.json'))
+    refs = sorted({s['model'] for s in flex.get('strategies', {}).values() if s.get('model')})
+    model_files = []
+    for r in refs:
+        p = os.path.join(REPO, r)
+        exists = os.path.isfile(p)
+        add('PASS' if exists else 'FAIL', 'B1 model_exists', 'configs/config.flex.json 引用 %s 存在=%s' % (r, exists))
+        if exists:
+            model_files.append(p)
+    for extra in ('models/model_pack_mtf7b.json', 'models/model_pack_lgb_long.json'):
+        p = os.path.join(REPO, extra)
+        if os.path.isfile(p):
+            model_files.append(p)
+
+    # B2 hash 记录/复核
+    recorded = {}
+    if os.path.isfile(HASH_FILE):
+        with open(HASH_FILE, encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#'):
+                    h, _, name = line.partition('  ')
+                    recorded[name] = h
+    new_records, changed, matched = [], [], 0
+    for p in model_files:
+        name = rel(p)
+        h = sha256(p)
+        if name not in recorded:
+            new_records.append((name, h))
+        elif recorded[name] != h:
+            changed.append('%s 记录=%s 实际=%s' % (name, recorded[name][:12], h[:12]))
+        else:
+            matched += 1
+    if changed:
+        add('FAIL', 'B2 model_hash', 'hash 漂移: ' + '; '.join(changed))
+    else:
+        add('PASS', 'B2 model_hash', 'hash 一致 %d 个, 新记录 %d 个' % (matched, len(new_records)))
+    all_records = dict(recorded)
+    all_records.update(dict(new_records))
+    os.makedirs(os.path.dirname(HASH_FILE), exist_ok=True)
+    with open(HASH_FILE, 'w', encoding='utf-8') as f:
+        f.write('# model 文件 sha256 记录 (scripts/deploy_check.py 生成/复核)\n')
+        f.write('# 格式: <sha256>  <repo 相对路径>\n')
+        for name in sorted(all_records):
+            f.write('%s  %s\n' % (all_records[name], name))
+
+    # B3 同名 pack 的 root / models/ 副本一致性
+    for name in ('model_pack_mtf7b.json', 'model_pack_lgb_long.json'):
+        a, b = os.path.join(REPO, name), os.path.join(REPO, 'models', name)
+        if not (os.path.isfile(a) and os.path.isfile(b)):
+            continue
+        ea = load_json(a).get('execution', {})
+        eb = load_json(b).get('execution', {})
+        diffs = {k: (ea.get(k), eb.get(k)) for k in set(ea) | set(eb)
+                 if ea.get(k) != eb.get(k) and k != 'champion_note'}
+        add('PASS' if not diffs else 'FAIL', 'B3 pack_copy_consistency',
+            'root vs models/ %s execution: %s' % (name, '一致' if not diffs else diffs))
+
+
+# ================================================================ C. 阈值字段完整
+
+def check_threshold_fields():
+    packs = ['model_pack_mtf7b.json', 'models/model_pack_mtf7b.json',
+             'model_pack_lgb_long.json', 'models/model_pack_lgb_long.json',
+             'model_pack_lgb_long_rel12.json']
+    for name in packs:
+        p = os.path.join(REPO, name)
+        if not os.path.isfile(p):
+            add('FAIL', 'C1 threshold_fields', '%s 不存在' % name)
+            continue
+        d = load_json(p)
+        thr, exe = d.get('thresholds', {}), d.get('execution', {})
+        problems = []
+        # long: thresholds.long_p 或 lgb 的 best_thresholds
+        if not (('long_p' in thr and thr['long_p'] is not None)
+                or d.get('best_thresholds') is not None):
+            problems.append('缺 long 入场阈值(thresholds.long_p / best_thresholds)')
+        # short: lr 空头包必须有 short_p_long; lgb 多头包标 N/A
+        if 'thresholds' in d and 'short_p_long' not in thr:
+            problems.append('缺 thresholds.short_p_long')
+        elif thr.get('short_p_long') is not None and not (0 < thr['short_p_long'] <= 1):
+            problems.append('short_p_long 越界: %s' % thr.get('short_p_long'))
+        # hold
+        if not (exe.get('max_hold_min') or exe.get('hold_min')):
+            problems.append('缺 execution.max_hold_min')
+        for k in ('sl_atr', 'sl_cap_pct', 'tp_atr'):
+            if not exe.get(k):
+                problems.append('缺 execution.%s' % k)
+        add('PASS' if not problems else 'FAIL', 'C1 threshold_fields',
+            '%s: %s' % (name, 'long/short/hold 字段完整' if not problems else '; '.join(problems)))
+
+
+# ================================================================ D. 参数注册表
+
+REGISTRY = [
+    # (参数, 期望值, 位置, 类型, 目标, 模式/取值路径)
+    ('SL 公式 sl=SLAtr*atrPct', 'signal/lr_router.go:153', 'grep', 'signal/lr_router.go', r'sl := lre\.pack\.Execution\.SLAtr \* atrPct'),
+    ('SL 上限截断 cap', 'signal/lr_router.go:154-156', 'grep', 'signal/lr_router.go', r'SLCapPct; cap > 0 && sl > cap'),
+    ('TP 公式 tp=TPAtr*atrPct', 'signal/lr_router.go:157', 'grep', 'signal/lr_router.go', r'tp := lre\.pack\.Execution\.TPAtr \* atrPct'),
+    ('强平距公式 liqDist', 'trade/executor.go:235', 'grep', 'trade/executor.go', r'liqDist := \(1\.0/float64\(leverage\) - mmr\) \* 100'),
+    ('强平收窄 safetyRatio', 'trade/executor.go:265 (0.95)', 'grep', 'trade/executor.go', r'safetyRatio = 0\.95'),
+    ('强平收窄 minSL', 'trade/executor.go:267 min(0.2,0.9*liqDist)', 'grep', 'trade/executor.go', r'minSL := math\.Min\(0\.2, liqDist\*0\.9\)'),
+    ('币池真源 cfg.Symbols=pack.CoinList()', 'main.go:192', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
+    ('CoinList=models 币表', 'signal/lr_pack.go:118', 'grep', 'signal/lr_pack.go', r'func \(p \*LRPack\) CoinList\(\) \[\]string'),
+    ('入场阈值 short_p_long', '0.3', 'json', 'model_pack_mtf7b.json', 'thresholds.short_p_long=0.3'),
+    ('SL 倍数 sl_atr', '8', 'json', 'model_pack_mtf7b.json', 'execution.sl_atr=8'),
+    ('SL 上限 sl_cap_pct', '8', 'json', 'model_pack_mtf7b.json', 'execution.sl_cap_pct=8'),
+    ('TP 倍数 tp_atr', '12', 'json', 'model_pack_mtf7b.json', 'execution.tp_atr=12'),
+    ('HOLD max_hold_min', '240', 'json', 'model_pack_mtf7b.json', 'execution.max_hold_min=240'),
+    ('杠杆 lev', '10', 'json', 'model_pack_mtf7b.json', 'execution.lev=10'),
+    ('成本 cost_bp', '21.32', 'json', 'model_pack_mtf7b.json', 'execution.cost_bp=21.32'),
+    ('flex 账户成本 cost_bp', '21.32', 'json', 'configs/config.flex.json', 'account.cost_bp=21.32'),
+    ('flex 杠杆 leverage', '10', 'json', 'configs/config.flex.json', 'account.leverage=10'),
+    ('flex lr_short 入场 thr', '0.3', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.3'),
+    ('flex lr_short sl_atr', '8', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_atr=8'),
+    ('flex lr_short sl_cap_pct', '8', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=8'),
+    ('flex lr_short tp_atr', '12', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=12'),
+    ('flex lr_short hold_min', '240', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=240'),
+]
+
+
+def json_path_get(d, dotted):
+    cur = d
+    for part in dotted.split('.'):
+        cur = cur[part]
+    return cur
+
+
+def check_registry():
+    cache = {}
+    for param, expected, kind, target, spec in REGISTRY:
+        p = os.path.join(REPO, target)
+        if kind == 'grep':
+            ok = grep_ok(p, spec)
+            add('PASS' if ok else 'FAIL', 'D registry',
+                '%s == %s (%s:%s)' % (param, expected, target, 'grep ' + spec))
+        else:
+            path, _, want = spec.partition('=')
+            if target not in cache:
+                cache[target] = load_json(p)
+            try:
+                got = json_path_get(cache[target], path)
+                want_v = type(got)(want) if not isinstance(got, bool) else want
+                ok = (got == want_v)
+                shown = repr(got)
+            except Exception as e:  # noqa: BLE001
+                ok, shown = False, 'ERR %s' % e
+            add('PASS' if ok else 'FAIL', 'D registry',
+                '%s == %s (实际 %s) [%s]' % (param, expected, shown, target))
+
+
+# ================================================================ main
+
+def main():
+    print('REPO =', REPO)
+    check_pools()
+    check_models()
+    check_threshold_fields()
+    check_registry()
+
+    order = {'FAIL': 0, 'WARN': 1, 'PASS': 2, 'INFO': 3}
+    print('\n== 自检结果 ==')
+    print('%-4s %-26s %s' % ('状态', '检查项', '明细'))
+    for status, cid, detail in sorted(rows, key=lambda r: (order[r[0]], r[1])):
+        print('%-4s %-26s %s' % (status, cid, detail))
+
+    n = {s: sum(1 for r in rows if r[0] == s) for s in ('PASS', 'WARN', 'FAIL', 'INFO')}
+    verdict = 'FAIL' if n['FAIL'] else ('PASS WITH WARNINGS' if n['WARN'] else 'PASS')
+    print('\nOVERALL: %s  (PASS=%d WARN=%d FAIL=%d INFO=%d)'
+          % (verdict, n['PASS'], n['WARN'], n['FAIL'], n['INFO']))
+    return 1 if n['FAIL'] else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

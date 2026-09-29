@@ -54,6 +54,8 @@ func (s *FrontendWSServer) Broadcast(msgType string, data interface{}) {
 	}
 	jsonData, err := json.Marshal(msg)
 	if err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return: 广播序列化失败=整条消息丢失, 必须留痕
+		logWarn("frontend-ws", "[广播] 消息序列化失败(type=%s): %v", msgType, err)
 		return
 	}
 
@@ -74,6 +76,8 @@ func (s *FrontendWSServer) Broadcast(msgType string, data interface{}) {
 		//   2 秒写不出去即判死连接移除。
 		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		if err := conn.WriteMessage(websocket.TextMessage, jsonData); err != nil { // [非关键] degrade
+			// [P2-13] 原静默移除连接: 补错误值上下文
+			logWarn("frontend-ws", "[广播] 写失败(type=%s), 移除死连接: %v", msgType, err)
 			conn.Close()
 			toRemove = append(toRemove, conn)
 		}
@@ -120,6 +124,8 @@ func (s *FrontendWSServer) BroadcastLog(msg string) {
 		"message": msg,
 	})
 	if err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return: 日志广播失败=前端看不到这条日志, 必须留痕
+		logWarn("frontend-ws", "[广播] 日志序列化失败: %v (前60字节=%.60s)", err, msg)
 		return
 	}
 
@@ -137,6 +143,8 @@ func (s *FrontendWSServer) BroadcastLog(msg string) {
 	var toRemove []*websocket.Conn
 	for _, conn := range conns {
 		if err := conn.WriteMessage(websocket.TextMessage, jsonData); err != nil { // [非关键] degrade
+			// [P2-13] 原静默移除连接: 补错误值上下文
+			logWarn("frontend-ws", "[广播] 日志写失败, 移除死连接: %v", err)
 			conn.Close()
 			toRemove = append(toRemove, conn)
 		}
@@ -157,9 +165,16 @@ func (s *FrontendWSServer) SendInit(conn *websocket.Conn, prices map[string]inte
 		"type": "init",
 		"data": prices,
 	}
-	jsonData, _ := json.Marshal(msg)
+	jsonData, err := json.Marshal(msg)
+	if err != nil { // [P2-13] 原静默吞错(`jsonData, _ :=`)
+		logWarn("frontend-ws", "[前端WS] init序列化失败: %v", err)
+		return
+	}
 	s.writeMu.Lock()
-	conn.WriteMessage(websocket.TextMessage, jsonData)
+	if werr := conn.WriteMessage(websocket.TextMessage, jsonData); werr != nil {
+		// [P2-13] 原静默吞错(返回值未检查)
+		logWarn("frontend-ws", "[前端WS] init写失败: %v", werr)
+	}
 	s.writeMu.Unlock()
 }
 
@@ -167,6 +182,8 @@ func (s *FrontendWSServer) SendInit(conn *websocket.Conn, prices map[string]inte
 func (s *FrontendWSServer) handleWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := s.upgrader.Upgrade(w, r, nil)
 	if err != nil { // [非关键] degrade
+		// [P2-13] 原静默 return: 升级失败含握手/协议错误, 必须留痕
+		logWarn("frontend-ws", "[前端WS] 连接升级失败: %v", err)
 		return
 	}
 
@@ -178,10 +195,16 @@ func (s *FrontendWSServer) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	// 发送init消息（空数据，后续通过tick_batch更新）
 	initMsg := map[string]interface{}{"type": "init", "data": map[string]interface{}{}}
-	initData, _ := json.Marshal(initMsg)
-	s.writeMu.Lock()
-	conn.WriteMessage(websocket.TextMessage, initData)
-	s.writeMu.Unlock()
+	initData, err := json.Marshal(initMsg)
+	if err != nil { // [P2-13] 原静默吞错(`initData, _ :=`)
+		logWarn("frontend-ws", "[前端WS] init序列化失败: %v", err)
+	} else {
+		s.writeMu.Lock()
+		if werr := conn.WriteMessage(websocket.TextMessage, initData); werr != nil {
+			logWarn("frontend-ws", "[前端WS] init写失败: %v", werr)
+		}
+		s.writeMu.Unlock()
+	}
 
 	// 读取消息（处理subscribe）
 	go s.readMessages(conn)
@@ -200,6 +223,8 @@ func (s *FrontendWSServer) readMessages(conn *websocket.Conn) {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		_, message, err := conn.ReadMessage()
 		if err != nil { // [非关键] degrade
+			// [P2-13] 原静默 return: 客户端断开/超时也留痕(错误值区分主动关闭与异常)
+			logWarn("frontend-ws", "[前端WS] 客户端读结束: %v", err)
 			return
 		}
 
@@ -209,6 +234,9 @@ func (s *FrontendWSServer) readMessages(conn *websocket.Conn) {
 			Symbols []string `json:"symbols"`
 		}
 		if err := json.Unmarshal(message, &msg); err != nil { // [非关键] degrade
+			// [P2-13] 原静默 continue: 客户端发来非预期帧要留痕(30s节流)
+			logWarnThrottled("err-frontend-msg-unmarshal", 30*time.Second, "frontend-ws",
+				"[前端WS] 客户端消息解析失败: %v (帧前60字节=%.60s)", err, message)
 			continue
 		}
 		// 暂时忽略subscribe，广播所有价格

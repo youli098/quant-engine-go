@@ -137,6 +137,8 @@ func (r *StrategyRouter) EvaluateLR(symbol string, currentPrice float64,
 	// 概率与方向 (门槛来自包: 多 0.95 / 空 p<0.30)
 	p, err := lre.pack.PredictLongLR(symbol, feats)
 	if err != nil {
+		// [吞错清理] 无该币系数/推理失败此前静默return, 补上下文(symbol/操作名), 不出信号的逻辑不变
+		logWarn("signal", "[LR] %s PredictLongLR失败(无该币系数或推理错误): %v", symbol, err)
 		return nil // 无该币系数
 	}
 	// 扫描摘要口径: LR 空侧 p_long 低 => sp=1-p
