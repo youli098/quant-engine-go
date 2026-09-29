@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"time"
 	"os"
@@ -401,6 +403,28 @@ func handleModelSymbols(w http.ResponseWriter, r *http.Request) {
 		syms = []string{}
 	}
 	writeJSON(w, map[string]interface{}{"symbols": syms, "count": len(syms), "source": "symbols_v6.json"})
+}
+
+// handleWatchdogLog [2026-09-29] 代理看门狗事件 → 引擎日志流(命令行窗口+engine.log+前端面板三处同显)。
+// 仅限本机 POST; 4KB 上限防滥用; 引擎侧零状态, 看门狗挂了不影响引擎。
+func handleWatchdogLog(w http.ResponseWriter, r *http.Request) {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if host != "127.0.0.1" && host != "::1" {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", 405)
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	msg := strings.TrimSpace(string(body))
+	if msg == "" {
+		http.Error(w, "empty", 400)
+		return
+	}
+	log.Printf("[看门狗] %s", msg) // 走引擎统一日志: 命令行圆点+engine.log+前端广播
+	w.WriteHeader(http.StatusNoContent)
 }
 
 

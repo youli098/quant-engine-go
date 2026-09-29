@@ -406,6 +406,7 @@ func main() {
 	mux.HandleFunc("/api/model/symbols", handleModelSymbols) // [2026-09-03] 暴露模型PF>=1.4权威名单(=symbols_v6.json pf14, 200币), 前端分类取top200用
 	mux.HandleFunc("/api/symbols/all", handleSymbolsAll)     // [2026-09-03] OKX全量可交易SWAP合约(~453), 前端"全选"扫描全部币
 	mux.HandleFunc("/api/alerts", handleAlerts)
+	mux.HandleFunc("/api/watchdog/log", handleWatchdogLog) // [2026-09-29] 代理看门狗事件并入引擎日志流
 	mux.HandleFunc("/api/trades", handleTradeHistory)
 	mux.HandleFunc("/api/trades/stats", handleTradeStats)
 	mux.HandleFunc("/api/trades/analysis", handleTradeAnalysis)
