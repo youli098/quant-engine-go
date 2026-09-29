@@ -36,6 +36,7 @@
    "enabled": true,
    "model": "model_pack_lgb_long_rel12.json",
    "side": "buy",
+   "thr": 0.85,
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,

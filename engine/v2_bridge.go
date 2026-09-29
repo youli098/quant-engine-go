@@ -112,7 +112,7 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
 			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
 		}
-		st, err := lgb_long_r12.New(resolve(s.Model), e)
+		st, err := lgb_long_r12.New(resolve(s.Model), s.Thr, e)
 		if err != nil { // [非关键] degrade
 			logError("v2-bridge", "[v2桥] lgb_long_r12 加载失败(该侧关闭): %v", err)
 		} else {
@@ -120,7 +120,7 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 			b.lgb = nil // 互斥: r12 优先, 旧聋门停用
 			ep := st.Exec()
 			logInfo("v2-bridge", "[v2桥] lgb_long_r12 就绪 — 生效参数表: score_floor=%.2f SL=%.1f×ATR(sl_cap=%.0f%%) TP=%.1f×ATR hold=%dmin stake=%.1f%%",
-				lgb_long_r12.ScoreFloor(), ep.SLAtr, ep.SLCapPct, ep.TPAtr, ep.MaxHoldMin, ep.StakePct*100)
+				st.Floor(), ep.SLAtr, ep.SLCapPct, ep.TPAtr, ep.MaxHoldMin, ep.StakePct*100)
 		}
 	}
 	if b.lr == nil && b.lgb == nil && b.r12 == nil {

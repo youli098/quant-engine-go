@@ -3,6 +3,7 @@ package lgb_long_r12
 
 import (
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -84,11 +85,12 @@ func (g *perCoinGate) record(p float64) {
 type Strategy struct {
 	pack  *lgb_long.LGBLongPack
 	exec  contract.ExecParams
+	floor float64  // 分数下限 [真源=config.flex thr; <=0 走 minScoreFloor 默认]
 	gates sync.Map // symbol → *perCoinGate
 }
 
 // New 加载 rel12 模型包 (格式与 lgb_long pack 同构).
-func New(packPath string, exec contract.ExecParams) (*Strategy, error) {
+func New(packPath string, floor float64, exec contract.ExecParams) (*Strategy, error) {
 	p, err := lgb_long.LoadLGBLongPack(packPath)
 	if err != nil {
 		return nil, err
@@ -115,7 +117,22 @@ func New(packPath string, exec contract.ExecParams) (*Strategy, error) {
 	if exec.StakePct <= 0 {
 		exec.StakePct = def.StakePct
 	}
-	s := &Strategy{pack: p, exec: exec}
+	// [2026-09-29 P0 参数真源统一] 历史问题: pack.execution / config.flex / code默认 三处
+	//   互相打架(实测 TP8/TP12/TP24 各说各话, 谁生效要读代码)。现行真源= config.flex 的
+	//   exec+thr; pack.execution/best_thresholds 降级为"声明值", 只做漂移告警, 不参与生效。
+	if pe := p.Exec(); pe.SLAtr > 0 || pe.TPAtr > 0 {
+		if pe.SLAtr != exec.SLAtr || pe.SLCapPct != exec.SLCapPct || pe.TPAtr != exec.TPAtr || int(pe.MaxHoldMin) != exec.MaxHoldMin {
+			log.Printf("[r12参数] ⚠ pack.execution 与生效参数漂移: pack=SL%g/cap%g/TP%g/H%d 生效=SL%g/cap%g/TP%g/H%d — 以 config.flex 为准, 请更新 pack 声明",
+				pe.SLAtr, pe.SLCapPct, pe.TPAtr, pe.MaxHoldMin, exec.SLAtr, exec.SLCapPct, exec.TPAtr, exec.MaxHoldMin)
+		}
+	}
+	if floor <= 0 {
+		floor = minScoreFloor
+	}
+	if th := p.Thresholds; th.LongP > 0 && th.LongP != floor {
+		log.Printf("[r12参数] ⚠ pack.best_thresholds.long=%.2f 与生效下限 %.2f 漂移 — 以 config.flex thr 为准", th.LongP, floor)
+	}
+	s := &Strategy{pack: p, exec: exec, floor: floor}
 	// [2026-09-27 P0] 恢复门历史 + 周期落盘 — 否则重启清零, 门永远开不了
 	s.LoadGates()
 	s.startGatePersist()
@@ -179,8 +196,16 @@ func (s *Strategy) Exec() contract.ExecParams { return s.exec }
 // （禁止返回分位数本身——那是分位数不是分数，会重演「假过阈值」统计）。
 func (s *Strategy) Threshold() float64 { return -1 }
 
-// ScoreFloor 固定分数下限 (启动日志打印生效值用, 防配置漂移静默)。
+// ScoreFloor 默认分数下限 (config.flex 未配 thr 时的回退值)。
 func ScoreFloor() float64 { return minScoreFloor }
+
+// Floor 本实例生效下限 (真源=config.flex thr)。
+func (s *Strategy) Floor() float64 {
+	if s == nil {
+		return minScoreFloor
+	}
+	return s.floor
+}
 
 func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	if s == nil || s.pack == nil {
@@ -205,7 +230,7 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	//   observe() 先比后存(因果), 预热 <300 样本不开仓 (与回测口径一致).
 	//   09-28 废门是因为 bootstrap poolMom=0 污染分位线; 现 record/observe 都走真实评分,
 	//   环形覆盖 ~300 次评估后污染样本全部替换.
-	if p < minScoreFloor {
+	if p < s.floor {
 		return nil
 	}
 	if gv, _ := s.gates.LoadOrStore(ctx.Symbol, &perCoinGate{}); gv != nil {

@@ -8,7 +8,9 @@
 package engine
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -39,7 +41,7 @@ func StartReconcileHook(e *Engine, tradeDB *trade.TradeDB, cfgPath string) {
 				logError("reconcile", "[对账] hook panic(不影响引擎主流程): %v", r)
 			}
 		}()
-		logInfo("reconcile", "[对账] hook 已启动: 每 %s 对账一次(只读, 只告警), 首次 %s 后",
+		logInfo("reconcile", "[对账] hook 已启动: 每 %s 一次(先真账同步写回, 再对账告警), 首次 %s 后",
 			ReconcileInterval, ReconcileInitialDelay)
 		timer := time.NewTimer(ReconcileInitialDelay)
 		defer timer.Stop()
@@ -53,6 +55,23 @@ func StartReconcileHook(e *Engine, tradeDB *trade.TradeDB, cfgPath string) {
 
 // runReconcileOnce 跑一轮对账: 拉 OKX positions-history ↔ trades.db, 落报告+告警。
 // 任何失败只告警不中断引擎。
+// demoFlag 读 config.json 的 okx_real.demo(补录行 account 归属用)。读不到=按实盘。
+func demoFlag(cfgPath string) bool {
+	b, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return false
+	}
+	var c struct {
+		OKXReal struct {
+			Demo bool `json:"demo"`
+		} `json:"okx_real"`
+	}
+	if json.Unmarshal(b, &c) != nil {
+		return false
+	}
+	return c.OKXReal.Demo
+}
+
 func runReconcileOnce(tradeDB *trade.TradeDB, cfgPath string) {
 	if tradeDB == nil {
 		logWarn("reconcile", "[对账] trades.db 未初始化, 本轮跳过")
@@ -71,6 +90,19 @@ func runReconcileOnce(tradeDB *trade.TradeDB, cfgPath string) {
 		return
 	}
 	okxTrades = trade.FilterOKXSince(okxTrades, since)
+
+	// [P0 2026-09-29 真账同步] 先治病再验账: 把 OKX positions-history(唯一真账)写回
+	//   trades.db(补漏单/修entry_time/修pnl含费口径), 再对账 → 告警只剩真问题。
+	account := "live"
+	if demoFlag(cfgPath) {
+		account = "demo"
+	}
+	sres, serr := trade.SyncTradesFromOKX(tradeDB, okxTrades, since, trade.DefaultReconcileOptions(), account)
+	if serr != nil {
+		logWarn("reconcile", "[真账同步] 同步失败(降级为只读对账): %v", serr)
+	} else if sres.Updated+sres.Inserted > 0 {
+		logInfo("reconcile", "[真账同步] 回写%d笔失真字段, 补录%d笔漏单 (配对%d)", sres.Updated, sres.Inserted, sres.Matched)
+	}
 
 	dbTrades, err := tradeDB.LoadTradesForReconcile(since)
 	if err != nil {

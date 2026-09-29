@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -690,6 +691,21 @@ func parseCSTNoYear(s string) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// ============ trades.db 侧(真账回写) ============
+
+// UpdateTradeTruth [P0 2026-09-29 真账同步] 按 OKX positions-history 覆盖失真字段。
+// 只改 entry_time/exit_time/pnl/fee 四列(三类失真全在其中), 其他列不动。
+func (t *TradeDB) UpdateTradeTruth(id int64, entryTime, exitTime time.Time, pnl, fee float64) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, err := t.db.Exec(`UPDATE trades SET entry_time=?, exit_time=?, pnl=?, fee=? WHERE id=?`,
+		entryTime, exitTime, pnl, fee, id)
+	if err != nil {
+		log.Printf("[DB] 真账回写失败 id=%d: %v", id, err)
+	}
+	return err
 }
 
 // ============ trades.db 侧(只读) ============
