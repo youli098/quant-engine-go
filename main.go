@@ -45,6 +45,8 @@ func main() {
 		defer logFile.Close()
 	}
 
+	startProxyWatchdog() // [2026-09-29] 代理看门狗随引擎而生, 随引擎而灭 (失败不阻塞)
+
 	defer func() {
 		if r := recover(); r != nil {
 			buf := make([]byte, 4096)
