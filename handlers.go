@@ -210,7 +210,17 @@ func handleUpdateSymbols(w http.ResponseWriter, r *http.Request) {
 		if lrEng != nil {
 			logWarn("handlers", "[LR] 忽略改池请求(%d币): LR 模式币池恒为冠军全量 %d 币", len(body.Symbols), len(cfg.Symbols))
 		} else {
-			eng.UpdateSymbols(body.Symbols, body.ScanAll)
+			// [2026-09-28] 加 10s 超时: 内含 WS Stop+Start 网络调用
+			updDone := make(chan struct{}, 1)
+			go func() {
+				defer func() { updDone <- struct{}{} }()
+				eng.UpdateSymbols(body.Symbols, body.ScanAll)
+			}()
+			select {
+			case <-updDone:
+			case <-time.After(10 * time.Second):
+				logWarn("handlers", "handleUpdateSymbols 10s 超时, 继续响应")
+			}
 		}
 	}
 	writeJSON(w, map[string]interface{}{"status": "ok", "count": len(body.Symbols)})
@@ -237,7 +247,16 @@ func handleSwitchMode(w http.ResponseWriter, r *http.Request) {
 		wsManager.SetDemo(true) // WS行情源必须和下单账户一致
 		eng.SetClient(client)
 		eng.SetDemoMode(true)
-		eng.SyncBalance()
+		// [2026-09-28] SyncBalance 加 5s 超时
+		balDone := make(chan struct{}, 1)
+		go func() {
+			defer func() { balDone <- struct{}{} }()
+			eng.SyncBalance()
+		}()
+		select {
+		case <-balDone:
+		case <-time.After(5 * time.Second):
+		}
 		logInfo("handlers", "[模式切换] 切换到模拟盘")
 	} else if body.Mode == "live" && cfg.OKXReal.APIKey != "" {
 		client = okx.NewClient(cfg.OKXReal.APIKey, cfg.OKXReal.SecretKey, cfg.OKXReal.Passphrase, cfg.Proxy)
@@ -245,7 +264,16 @@ func handleSwitchMode(w http.ResponseWriter, r *http.Request) {
 		wsManager.SetDemo(false) // WS行情源必须和下单账户一致
 		eng.SetClient(client)
 		eng.SetDemoMode(false)
-		eng.SyncBalance()
+		// [2026-09-28] SyncBalance 加 5s 超时
+		balDone := make(chan struct{}, 1)
+		go func() {
+			defer func() { balDone <- struct{}{} }()
+			eng.SyncBalance()
+		}()
+		select {
+		case <-balDone:
+		case <-time.After(5 * time.Second):
+		}
 		logInfo("handlers", "[模式切换] 切换到实盘")
 	} else {
 		writeJSON(w, map[string]interface{}{"error": "无效模式或缺少API Key"})

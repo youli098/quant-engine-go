@@ -124,6 +124,13 @@ func (e *Engine) scanCycle() {
 				e._scanPriceSkip.Add(1)
 				return // WS价缺失/过期：本轮跳过，等freshAllPrices兜底或WS恢复推送
 			}
+			// [2026-09-29 P0] 冻结币不开仓: WS价格长时间未变动=假活跃,
+			//   信号特征(K线/指标)基于旧数据, 评估方向失准(实测夜间做空被止损)。
+			//   按币粒度过滤: 冻结的跳过, 未冻结的正常开仓。
+			if e.isSymbolFrozen(symbol) {
+				e._scanPriceSkip.Add(1)
+				return
+			}
 
 			// 获取K线缓存状态（4H warmupCache 已被策略路由器的 extra 参数替代，这里仅检查存在性）
 			e._warmupCacheMu.RLock()

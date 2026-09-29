@@ -154,6 +154,19 @@ func (e *Engine) broadcastPrices() {
 // 300s等待窗口过长会让信号长期基于滞后价。缩到90s加快过期发现+触发重连。
 const priceStaleMax = 90 * time.Second
 
+// isSymbolFrozen 判断该币 WS 价格是否冻结(假活跃: Timestamp在走但Price长时间未变动)。
+// [2026-09-29 P0] 冻结币不开仓: 信号特征基于旧数据, 评估方向失准。
+// 用 wsPriceLastChange(价格最后变动时间)判断, 不看 Timestamp(假活跃时Timestamp仍在更新)。
+func (e *Engine) isSymbolFrozen(symbol string) bool {
+	e.wsFreezeMu.Lock()
+	defer e.wsFreezeMu.Unlock()
+	lastChange, ok := e.wsPriceLastChange[symbol]
+	if !ok {
+		return false // 无记录不视为冻结
+	}
+	return time.Now().Unix()-lastChange > int64(priceStaleMax.Seconds())
+}
+
 // fallbackCooldown 全局兜底冷却：无论多少个调用点(broadcast/scan/L1)触发，
 // 20秒内只兜底一轮，避免 WS 大面积静默时每轮各补打爆限流；缩到20s让100+过期币
 // 更快补完(原来60s×20个≈300s才能补完, 现在20s×60个≈几轮补完)。

@@ -6,22 +6,24 @@ package signal
 // 该缓存由每日自动化(fetch_funding 增量)维护; 引擎启动时懒加载一次。
 
 import (
-	"fmt"
 	"encoding/json"
+	"fmt"
+	"log"
 	"os"
 	"sort"
 	"sync"
 )
 
 // 日志辅助函数
+// [2026-09-28 修复] 原实现 logInfo 调自己 → 无限递归 → 栈溢出。改为 log.Printf。
 func logInfo(module, format string, args ...interface{}) {
-	logInfo("fundingcache", "[INFO ] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[INFO ] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 func logWarn(module, format string, args ...interface{}) {
-	logInfo("fundingcache", "[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 func logError(module, format string, args ...interface{}) {
-	logInfo("fundingcache", "[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 
 var (
