@@ -695,19 +695,27 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		// [2026-09-29 修复] 盘口超时改为拒单: 原来超时后跳过点差+偏离检查直接开仓,
 		//   WS 冻结时超时率高 → 大量低流动性单绕过过滤放行 → 效果变差。
 		//   原始项目 GetBestBidAsk 无限等待(等不到就卡住), 永远不会跳过检查。
+		// [2026-09-29 P1] 2s→4s + 重试1次: 2s 太抠, 公共限速桶(OKX按IP共享)稍有拥堵就
+		//   超时拒单(实测 NFLX/UNH 连续丢信号)。仍设硬上限防主循环卡死(最坏 2×(4s+0.8s))。
+		//   语义不变: 拿不到盘口一律拒单, 绝不过滤器裸奔。
 		var bid, ask string
 		bookOK := false
-		bookCh := make(chan struct{}, 1)
-		go func() {
-			defer func() { bookCh <- struct{}{} }()
-			if b2, a2, bErr := e.client.GetBestBidAsk(sig.Symbol); bErr == nil {
-				bid, ask, bookOK = b2, a2, true
+		for attempt := 1; attempt <= 2 && !bookOK; attempt++ {
+			bookCh := make(chan struct{}, 1)
+			go func() {
+				defer func() { bookCh <- struct{}{} }()
+				if b2, a2, bErr := e.client.GetBestBidAsk(sig.Symbol); bErr == nil {
+					bid, ask, bookOK = b2, a2, true
+				}
+			}()
+			select {
+			case <-bookCh:
+			case <-time.After(4 * time.Second):
+				if attempt == 2 {
+					return out, fmt.Errorf("盘口查询超时4s×2次(限流/网络堵), 拒单不跳过过滤: %s", sig.Symbol)
+				}
+				time.Sleep(800 * time.Millisecond) // 退避一拍再试
 			}
-		}()
-		select {
-		case <-bookCh:
-		case <-time.After(2 * time.Second):
-			return out, fmt.Errorf("盘口查询超时2s(限流/网络堵), 拒单不跳过过滤: %s", sig.Symbol)
 		}
 		if !bookOK {
 			return out, fmt.Errorf("盘口获取失败, 拒单不跳过过滤: %s", sig.Symbol)
