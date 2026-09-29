@@ -409,9 +409,20 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 	// [P2-13] 原逐币 `continue` 静默吞错: 补汇总日志(一条/轮, 不刷屏), 带首个错误上下文
 	fallbackFail := 0
 	var fallbackFirstErr error
+	// [2026-09-29 P0] 一次批量请求拿全量价格(替代 limit 次单币连发 — 连发打爆公共限速桶
+	//   20/2s, 实测 36/60 失败)。单币 GetTickerPrice 仅作批量缺失兜底(已修 -SWAP 归一化)。
+	batch, berr := e.client.GetTickersBatch()
+	if berr != nil {
+		logWarnThrottled("err-batch-tickers", 60*time.Second, "engine-price",
+			"[价格兜底] 批量 tickers 请求失败(%v), 回退逐币查询", berr)
+	}
 	for i := 0; i < limit; i++ {
 		sym := expired[i]
-		px, err := e.client.GetTickerPrice(sym)
+		px := batch[sym]
+		var err error
+		if px <= 0 {
+			px, err = e.client.GetTickerPrice(sym)
+		}
 		if err != nil || px <= 0 { // [非关键] degrade
 			fallbackFail++
 			if fallbackFirstErr == nil {

@@ -1701,7 +1701,45 @@ func parseFloat(v interface{}) float64 {
 }
 
 // GetTickerPrice 获取单个币种最新价格（REST兜底）
+// GetTickersBatch 一次拉全量 SWAP ticker(1 次公共请求), map key=裸名(与价格地图一致)。
+// [2026-09-29 P0] 替代逐币 ticker 60 连发 — 连发打爆公共限速桶(20/2s)导致兜底大面积失败。
+func (c *Client) GetTickersBatch() (map[string]float64, error) {
+	data, err := c.doPublicRequest("/api/v5/market/tickers?instType=SWAP")
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Code string `json:"code"`
+		Data []struct {
+			InstId string `json:"instId"`
+			Last   string `json:"last"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Code != "0" || len(resp.Data) == 0 {
+		return nil, fmt.Errorf("tickers batch error code=%s n=%d", resp.Code, len(resp.Data))
+	}
+	m := make(map[string]float64, len(resp.Data))
+	for _, d := range resp.Data {
+		var px float64
+		fmt.Sscanf(d.Last, "%f", &px)
+		if px > 0 {
+			m[strings.TrimSuffix(d.InstId, "-SWAP")] = px
+		}
+	}
+	return m, nil
+}
+
 func (c *Client) GetTickerPrice(instID string) (float64, error) {
+	// [2026-09-29 P0] 价格地图 key 是裸名(ws TrimSuffix), 直接拼 instId 会:
+	//   ①无现货对的币 → OKX 查无此 instId → "ticker error"(实测 36/60 失败)
+	//   ②有现货对的币 → 查回现货价(错误价格源, "+37%"老事故根因)
+	//   归一化为 SWAP 永久修复; 传全名不变.
+	if instID != "" && !strings.HasSuffix(instID, "-SWAP") {
+		instID += "-SWAP"
+	}
 	// [审计#20] 公开行情走公开限速桶，不占私有配额
 	data, err := c.doPublicRequest("/api/v5/market/ticker?instId=" + instID)
 	if err != nil {
