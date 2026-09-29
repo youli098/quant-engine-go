@@ -71,6 +71,15 @@ func (g *perCoinGate) push(p float64) {
 	g.next = (g.next + 1) % gateWindowBars
 }
 
+// record 只记样本不判门 — 实盘 Evaluate 每次调用积累真实分数分布.
+// [2026-09-29 修] 旧实现 observe() 只在 BootstrapGates 被调用, 实盘路径从不记样本
+//   → 缓冲灌完即冻结, 门永远开不了. 滚动门启用前先用本通道攒实盘数据.
+func (g *perCoinGate) record(p float64) {
+	g.mu.Lock()
+	g.push(p)
+	g.mu.Unlock()
+}
+
 // Strategy rel12 多头策略.
 type Strategy struct {
 	pack  *lgb_long.LGBLongPack
@@ -121,7 +130,7 @@ func (s *Strategy) BootstrapGates(c5m, c1H, c4H map[string][]contract.OHLC) (tot
 	if s == nil || s.pack == nil {
 		return 0, 0
 	}
-	const step = 5 // 每 5 根采一个 → 60 样本/币, 剩余由实时扫描补足(~30min)
+	const step = 1 // [2026-09-29 修] 5→1: 昨日60→300窗口恢复时漏改step, step=5只能灌~60样本/币, 门永远攒不齐300
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for sym, bars := range c5m {
@@ -192,6 +201,11 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	//   只反映 lr_short, rel12 的分数完全不可见 → "做多没信号"无法区分是模型没出分
 	//   还是滚动门拦住。放在 observe 之前, 门拦住也计入统计。
 	signal.RecordScanProb(p, 0)
+	// [2026-09-29 修] 实盘每次评估记 1 个样本入滚动门缓冲(门休眠, 仅积累真实分数分布,
+	//   环形覆盖逐步替换 bootstrap 的 poolMom=0 偏低分位样本). 只记不判, 零行为影响.
+	if gv, _ := s.gates.LoadOrStore(ctx.Symbol, &perCoinGate{}); gv != nil {
+		gv.(*perCoinGate).record(p)
+	}
 	// [2026-09-28 P0] 废滚动门, 只用固定高分下限。
 	//   根因: bootstrap poolMom=0 → 历史分位线系统性偏低 → 实时评分全过门。
 	//   回测本质就是"只做高分单", 固定阈值更稳。滚动门等实盘数据攒够后再开。
