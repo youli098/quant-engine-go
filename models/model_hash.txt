@@ -1,7 +1,7 @@
 # model 文件 sha256 记录 (scripts/deploy_check.py 生成/复核)
 # 格式: <sha256>  <repo 相对路径>
 2db76f6827d9e30f90693be0c9b9943e8997a66bc3fad351fa2844f55c3374e6  model_pack_lgb_long.json
-f4dd2e2c142deb9ccb1fe4b4ffa4e1d6725b6e90bbcbd7c0a208e1d8c908ba1d  model_pack_lgb_long_rel12.json
+fcf9e0dc6d0b186f9e7d3b84f7aaf5c57333cfa76cfc671c9071fdc20537bf66  model_pack_lgb_long_rel12.json
 884cc2145412332dd085c3f0dc7c1cfe632e9fdaf8cb6c7dabb2579a4e5e1b19  model_pack_mtf7b.json
 2db76f6827d9e30f90693be0c9b9943e8997a66bc3fad351fa2844f55c3374e6  models/model_pack_lgb_long.json
 884cc2145412332dd085c3f0dc7c1cfe632e9fdaf8cb6c7dabb2579a4e5e1b19  models/model_pack_mtf7b.json

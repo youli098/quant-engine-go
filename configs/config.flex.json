@@ -39,7 +39,7 @@
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,
-    "tp_atr": 8,
+    "tp_atr": 24,
     "hold_min": 240
    }
   }

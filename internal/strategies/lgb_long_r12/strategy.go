@@ -30,7 +30,7 @@ const minBars5m = 1200
 const (
 	gateWindowBars = 300 // [2026-09-29 恢复] 60→300: 60 窗口太短, 门统计噪声大, 垃圾信号易过门/好信号易被拦。回测口径是 300。
 	gatePct        = 0.99
-	minScoreFloor  = 0.80 // [2026-09-28 组合扫192×5窗 rel12真信号源] 0.80连乘5.051#1
+	minScoreFloor  = 0.85 // [2026-09-29 rel12up全网格] 0.85=涨日赚钱甜点(涨net+86%); 0.80放量但涨日弱; 0.75起涨日纯亏
 )
 
 // perCoinGate 每币独立的分数环形缓冲 (自比滚动分位门).
@@ -201,16 +201,17 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	//   只反映 lr_short, rel12 的分数完全不可见 → "做多没信号"无法区分是模型没出分
 	//   还是滚动门拦住。放在 observe 之前, 门拦住也计入统计。
 	signal.RecordScanProb(p, 0)
-	// [2026-09-29 修] 实盘每次评估记 1 个样本入滚动门缓冲(门休眠, 仅积累真实分数分布,
-	//   环形覆盖逐步替换 bootstrap 的 poolMom=0 偏低分位样本). 只记不判, 零行为影响.
-	if gv, _ := s.gates.LoadOrStore(ctx.Symbol, &perCoinGate{}); gv != nil {
-		gv.(*perCoinGate).record(p)
-	}
-	// [2026-09-28 P0] 废滚动门, 只用固定高分下限。
-	//   根因: bootstrap poolMom=0 → 历史分位线系统性偏低 → 实时评分全过门。
-	//   回测本质就是"只做高分单", 固定阈值更稳。滚动门等实盘数据攒够后再开。
+	// [2026-09-29] 滚动门重开 (rel12up 全网格验证: 门开>门关, g90 验证PF 2.20 vs 裸1.92).
+	//   observe() 先比后存(因果), 预热 <300 样本不开仓 (与回测口径一致).
+	//   09-28 废门是因为 bootstrap poolMom=0 污染分位线; 现 record/observe 都走真实评分,
+	//   环形覆盖 ~300 次评估后污染样本全部替换.
 	if p < minScoreFloor {
 		return nil
+	}
+	if gv, _ := s.gates.LoadOrStore(ctx.Symbol, &perCoinGate{}); gv != nil {
+		if !gv.(*perCoinGate).observe(p) {
+			return nil
+		}
 	}
 	sig, err := contract.NewSignal(s.Name(), contract.SideBuy, ctx.Symbol, contract.SideBuy,
 		p, s.exec, fmt.Sprintf("rel12 p=%.4f (selfRoll99)", p), ctx.NowMs, ctx.Price)

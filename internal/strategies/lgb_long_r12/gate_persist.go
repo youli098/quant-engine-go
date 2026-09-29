@@ -127,7 +127,7 @@ func (s *Strategy) startGatePersist() {
 			s.SaveGates()
 			total, filled := s.GateWarmupProgress()
 			if total > 0 && filled < total {
-				log.Printf("[r12门] 滚动门样本进度: %d/%d 币种已满 %d 样本 (滚动门休眠中——做多走固定下限%.2f, 不等此门; 样本仅供将来启用滚动门)",
+				log.Printf("[r12门] 滚动门样本进度: %d/%d 币种已满 %d 样本 (滚动门已启用: 预热满300样本后放行; 固定下限%.2f 先行)",
 					filled, total, gateWindowBars, minScoreFloor)
 			}
 		}

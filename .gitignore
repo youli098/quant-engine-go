@@ -5,3 +5,11 @@ engine.exe
 *.tmp
 .cache_fng.json
 gate_r12.gob
+
+# build artifacts & junk
+engine*.exe
+engine*.exe~
+__pycache__/
+*.pyc
+out.txt
+err.txt
