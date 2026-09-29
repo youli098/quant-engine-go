@@ -5,10 +5,11 @@
 }
 
 :root {
-    --bg-primary: #0a0a0f;
-    --bg-secondary: #0f0f14;
-    --bg-card: rgba(255, 255, 255, 0.03);
-    --bg-card-hover: rgba(255, 255, 255, 0.05);
+    /* [2026-09-29 主题升级] 纯黑底 + 玻璃卡片 + 大圆角 高级感 */
+    --bg-primary: #000000;
+    --bg-secondary: #060608;
+    --bg-card: rgba(255, 255, 255, 0.05);
+    --bg-card-hover: rgba(255, 255, 255, 0.08);
     --bg-hover: rgba(255, 255, 255, 0.04);
     --text-primary: #e6edf3;
     --text-secondary: #8b949e;
@@ -20,25 +21,28 @@
     --danger-gradient: linear-gradient(135deg, #f85149 0%, #ff6b6b 100%);
     --warning-color: #f0b90b;
     --warning-gradient: linear-gradient(135deg, #f0b90b 0%, #f7931a 100%);
-    --border-color: rgba(255, 255, 255, 0.06);
-    --border-light: rgba(255, 255, 255, 0.1);
-    --shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-    --shadow-glow: 0 0 30px rgba(102, 126, 234, 0.1);
-    --blur: blur(20px);
-    --radius-sm: 12px;
-    --radius-md: 16px;
-    --radius-lg: 24px;
-    --radius-xl: 32px;
+    --border-color: rgba(255, 255, 255, 0.10);
+    --border-light: rgba(255, 255, 255, 0.16);
+    --shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+    --shadow-glow: 0 0 40px rgba(102, 126, 234, 0.14);
+    --blur: blur(24px) saturate(160%);
+    --radius-sm: 16px;
+    --radius-md: 20px;
+    --radius-lg: 28px;
+    --radius-xl: 36px;
+    --glass-bg: rgba(255, 255, 255, 0.05);
+    --glass-border: rgba(255, 255, 255, 0.10);
+    --glass-inner: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 /* ===== Element Plus Dark Mode Override ===== */
 :root {
     color-scheme: dark;
     --el-color-white: #e6edf3;
-    --el-color-black: #0a0a0f;
-    --el-bg-color: #0a0a0f;
-    --el-bg-color-page: #0a0a0f;
-    --el-bg-color-overlay: #0f0f14;
+    --el-color-black: #000000;
+    --el-bg-color: #000000;
+    --el-bg-color-page: #000000;
+    --el-bg-color-overlay: #0c0c10;
     --el-text-color-primary: #e6edf3;
     --el-text-color-regular: #c9d1d9;
     --el-text-color-secondary: #8b949e;
@@ -51,9 +55,9 @@
     --el-fill-color: rgba(255,255,255,0.05);
     --el-fill-color-light: rgba(255,255,255,0.04);
     --el-fill-color-lighter: rgba(255,255,255,0.03);
-    --el-fill-color-blank: #0a0a0f;
+    --el-fill-color-blank: #000000;
     --el-fill-color-dark: rgba(255,255,255,0.06);
-    --el-mask-color: rgba(10,10,15,0.9);
+    --el-mask-color: rgba(0,0,0,0.85);
     --el-box-shadow: 0 4px 20px rgba(0,0,0,0.3);
     --el-box-shadow-light: 0 2px 12px rgba(0,0,0,0.2);
     --el-box-shadow-lighter: 0 1px 6px rgba(0,0,0,0.15);
@@ -1562,4 +1566,84 @@ body::before {
 }
 .el-button.is-plain {
     opacity: 0.85;
+}
+
+/* ============================================================
+   [2026-09-29 Premium Glass 升级覆写] 纯黑 + 强玻璃 + 大圆角
+   覆写式追加: 原规则全部保留, 本块按层叠顺序取胜 — 零功能影响
+   ============================================================ */
+.card, .stat-card {
+    background: var(--glass-bg);
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.45), var(--glass-inner);
+}
+.card:hover, .stat-card:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.18);
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5), var(--glass-inner), var(--shadow-glow);
+}
+
+/* 顶部导航: 玻璃悬浮条 */
+.header {
+    background: rgba(0, 0, 0, 0.55) !important;
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border-bottom: 1px solid var(--glass-border);
+}
+
+/* 按钮: 圆润玻璃 */
+.el-button {
+    border-radius: 999px !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    transition: all 0.25s ease;
+}
+.el-button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+}
+
+/* 输入类: 玻璃凹槽 */
+.el-input__wrapper, .el-textarea__inner, .el-select__wrapper {
+    background: rgba(255, 255, 255, 0.05) !important;
+    border-radius: var(--radius-sm) !important;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10) inset, var(--glass-inner) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+/* 表格: 玻璃面板 + 圆角外框 */
+.el-table {
+    background: transparent !important;
+    border-radius: var(--radius-md);
+    overflow: hidden;
+}
+.el-table th.el-table__cell {
+    background: rgba(255, 255, 255, 0.05) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+}
+
+/* 弹层/对话框: 玻璃 */
+.el-dialog, .el-popper.is-light, .el-select-dropdown, .el-dropdown-menu {
+    background: rgba(16, 16, 20, 0.82) !important;
+    backdrop-filter: blur(24px) saturate(160%);
+    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-md) !important;
+}
+
+/* 标签: 胶囊化 */
+.el-tag {
+    border-radius: 999px !important;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+
+/* 页面主容器与内容间距呼吸感 */
+.main-content {
+    padding: 28px 32px;
 }
