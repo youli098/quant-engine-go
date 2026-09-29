@@ -488,6 +488,10 @@ func handleTradeContractClose(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]interface{}{"error": err.Error()})
 		return
 	}
+	// [2026-09-28 记账漏洞修复] 手动平仓直接打 OKX, 不走 executor 平仓链(本地记录/记账全都不经过):
+	// 立即触发一次同步, 让 SyncFromOKX 的幽灵销账尽快把成交写入 trades.db
+	// (补记真实盈亏或 PENDING_RECONCILE 占位行), 否则要等下一轮 30s 周期。
+	go eng.GetExecutor().SyncFromOKX()
 	writeJSON(w, map[string]interface{}{"status": "ok"})
 }
 

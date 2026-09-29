@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,14 +25,15 @@ import (
 )
 
 // 日志辅助函数
+// [2026-09-28 修复] 原实现 logInfo 调自己 → 无限递归 → 栈溢出。改为 log.Printf。
 func logInfo(module, format string, args ...interface{}) {
-	logInfo("client", "[INFO ] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[INFO ] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 func logWarn(module, format string, args ...interface{}) {
-	logInfo("client", "[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 func logError(module, format string, args ...interface{}) {
-	logInfo("client", "[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 
 const (
@@ -1569,8 +1571,17 @@ func (c *Client) getAllPendingAlgosByPath(path string) ([]map[string]interface{}
 }
 
 // GetFills 获取成交记录
-func (c *Client) GetFills(instID string) ([]Fill, error) {
-	path := fmt.Sprintf("/api/v5/trade/fills?instType=SWAP&instId=%s&limit=10", instID)
+// [2026-09-28] limit 改可选参数(默认10, 上限100): 反推真实开仓时刻需要拉到
+// 开仓那笔成交, 10 条经常被后续成交挤出窗口。老调用方签名不变。
+func (c *Client) GetFills(instID string, limit ...int) ([]Fill, error) {
+	n := 10
+	if len(limit) > 0 && limit[0] > 0 {
+		n = limit[0]
+		if n > 100 {
+			n = 100
+		}
+	}
+	path := fmt.Sprintf("/api/v5/trade/fills?instType=SWAP&instId=%s&limit=%d", instID, n)
 	data, err := c.doRequest("GET", path, nil)
 	if err != nil {
 		return nil, err

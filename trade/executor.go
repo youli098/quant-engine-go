@@ -16,17 +16,18 @@ import (
 )
 
 // 日志辅助函数 (与 engine/logger.go 同格式)
+// [2026-09-28 修复] 原实现 logInfo 调自己 → 无限递归 → 栈溢出。改为 log.Printf。
 func logInfo(module, format string, args ...interface{}) {
-	logInfo("executor", "[INFO ] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[INFO ] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 func logWarn(module, format string, args ...interface{}) {
-	logInfo("executor", "[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 func logError(module, format string, args ...interface{}) {
-	logInfo("executor", "[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 func logDebug(module, format string, args ...interface{}) {
-	logInfo("executor", "[DEBUG] [%s] %s", module, fmt.Sprintf(format, args...))
+	log.Printf("[DEBUG] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 
 // envFloat 读环境变量(回测/实盘同逻辑, 评分器gate从env注入, 默认40)
@@ -117,6 +118,12 @@ type Position struct {
 	// 限价单可能在盘口排 80 秒才成交，用 EntryTime 算出来的 age 一上来就
 	// 超过 15 秒阈值，OCO 还没来得及挂就被看门狗平了。
 	FilledAt time.Time
+
+	// EntryTimeApprox EntryTime 是否为合成值(SyncFromOKX 恢复仓位时取 time.Now())。
+	// [2026-09-28 entry_time 修复] 这类仓位落库时必须先用 fills 反推真实开仓时刻,
+	// 否则 trades.db 的 entry_time 是同步/重启时刻 (实测 KIOXIA/ONE/GRAM/GRT
+	// DB 记 22:38 开仓, engine.log 实际 16:19/17:18/17:19/19:01)。
+	EntryTimeApprox bool
 
 	// NakedSuspectSince 首次被判「裸奔嫌疑」的时间戳。【2026-08-13 v1.34.49 P0-2】
 	// 空列表(OKX限流返回空非err)不立即判裸奔，连续2轮(≥30s)都查到空且无OCO单才强平，
@@ -338,25 +345,86 @@ func realizedUSD(pnlPct, entryPrice, size, ctVal float64) (float64, bool) {
 	return pnlPct * entryPrice * size * ctVal, true
 }
 
-// recordTrade 落库一笔平仓。金额换算和「查不到 ctVal 就记 0」的策略只在这里实现一次。
-func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason string) {
-	if e.db == nil {
-		return
+// pickEntryFillTime 从成交记录里挑出本仓真实开仓时刻(纯函数, 可单测)。
+//
+// [2026-09-28 entry_time 修复] SyncFromOKX 恢复的仓位此前 EntryTime=同步时刻
+// (time.Now()), 平仓落库的 entry_time 因此是同步/重启时刻而非真实开仓时刻
+// (实测 KIOXIA/ONE/GRAM/GRT DB 记 22:38 开仓, engine.log 实际 16:19/17:18/17:19/19:01)。
+// fills 的 Fill.Timestamp 是唯一带真实成交时间戳的来源。anchor 语义:
+//   - approx=false: anchor=挂单时刻(早于真实成交) → 取 anchor 之后【最早】一笔入场向成交
+//     (本仓首笔成交≈真实开仓时刻);
+//   - approx=true : anchor=同步时刻(晚于真实成交) → 取 anchor 之前【最晚】一笔入场向成交
+//     (同轮部分成交有多笔时取最晚一笔, 仍是本仓, 远准于同步时刻)。
+//
+// 价格过滤: 入场向成交价须在入场均价 ±5% 内 —— 排除上一轮同向开仓的历史成交。
+func pickEntryFillTime(fills []okx.Fill, symbol, side string, entryPrice float64, anchor time.Time, approx bool) (time.Time, bool) {
+	anchorMs := anchor.UnixMilli()
+	var best int64
+	found := false
+	for _, f := range fills {
+		if f.Symbol != symbol || f.Side != side || f.Timestamp <= 0 {
+			continue
+		}
+		if entryPrice > 0 && f.Price > 0 {
+			if math.Abs(f.Price-entryPrice)/entryPrice > 0.05 {
+				continue
+			}
+		}
+		ts := f.Timestamp
+		if approx {
+			if ts > anchorMs+60000 { // 未来的成交不可能是本仓入场
+				continue
+			}
+			if !found || ts > best {
+				best = ts
+				found = true
+			}
+		} else {
+			if ts < anchorMs-60000 { // 挂单前的成交属于上一轮
+				continue
+			}
+			if !found || ts < best {
+				best = ts
+				found = true
+			}
+		}
 	}
-	// [2026-09-04] 同笔成交去重: ClosePosition 的 51023 平仓路径与 SyncFromOKX 的
-	// 「OKX端强平/OCO触发(同步补记)」路径存在竞态, 同一笔平仓会被写两次
-	// (2026-09-04 实测 CORE/JTO 各多记一笔, 当日多计亏损 $0.34)。
-	// 指纹 = symbol|side|入场分钟|盈亏4位小数; 24h 内重复指纹直接跳过。
-	recKey := fmt.Sprintf("%s|%s|%d|%.4f", pos.Symbol, pos.Side, pos.EntryTime.Unix()/60, pnl)
+	if !found {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(best), true
+}
+
+// resolveEntryTime 返回该仓位的开仓时刻:
+// 本地可信时间(开仓链路记录的 EntryTime)原样返回;
+// EntryTimeApprox(SyncFromOKX 合成)或缺失时, 查 fills 反推真实成交时间, 反推不到才退回原值。
+func (e *Executor) resolveEntryTime(pos *Position) time.Time {
+	if !pos.EntryTime.IsZero() && !pos.EntryTimeApprox {
+		return pos.EntryTime
+	}
+	anchor := pos.EntryTime
+	if anchor.IsZero() {
+		anchor = time.Now()
+	}
+	if e.client != nil {
+		if fills, err := e.client.GetFills(pos.Symbol, 100); err == nil {
+			if t, ok := pickEntryFillTime(fills, pos.Symbol, pos.Side, pos.EntryPrice, anchor, true); ok {
+				return t
+			}
+		}
+	}
+	return anchor
+}
+
+// markRecorded 记账指纹登记: 返回 true=24h 内已记过(调用方应跳过), false=首次(已登记)。
+func (e *Executor) markRecorded(recKey string) bool {
 	e.recordedKeysMu.Lock()
+	defer e.recordedKeysMu.Unlock()
 	if e.recordedKeys == nil {
 		e.recordedKeys = make(map[string]int64)
 	}
 	if t0, ok := e.recordedKeys[recKey]; ok && time.Since(time.Unix(0, t0)) < 24*time.Hour {
-		e.recordedKeysMu.Unlock()
-		logInfo("executor", "[记账] %s 跳过重复平仓记录(已于 %s 记账, reason=%s)",
-			pos.Symbol, time.Unix(0, t0).Format("15:04:05"), reason)
-		return
+		return true
 	}
 	e.recordedKeys[recKey] = time.Now().UnixNano()
 	if len(e.recordedKeys) > 512 { // 防增长: 清理超24h旧指纹
@@ -366,7 +434,34 @@ func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason str
 			}
 		}
 	}
-	e.recordedKeysMu.Unlock()
+	return false
+}
+
+// recordTrade 落库一笔平仓。金额换算和「查不到 ctVal 就记 0」的策略只在这里实现一次。
+func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason string) {
+	if e.db == nil {
+		return
+	}
+	// [2026-09-28 记账漏洞修复] 成交价未知绝不能零写库: 转 PENDING_RECONCILE 占位行。
+	if exitPrice <= 0 {
+		e.recordPending(pos, reason)
+		return
+	}
+	entryTs := e.resolveEntryTime(pos)
+	// [2026-09-04] 同笔成交去重: ClosePosition 的 51023 平仓路径与 SyncFromOKX 的
+	// 「OKX端强平/OCO触发(同步补记)」路径存在竞态, 同一笔平仓会被写两次
+	// (2026-09-04 实测 CORE/JTO 各多记一笔, 当日多计亏损 $0.34)。
+	// 指纹 = symbol|side|入场分钟|盈亏4位小数|入价|出价; 24h 内重复指纹直接跳过。
+	// [2026-09-28 指纹加固] 原指纹不含入价/出价: entry_time 曾被错记为同步时刻,
+	// 同一分钟同步导入的多笔微止损单(同币、同止损%→同 pnl)指纹完全相同 →
+	// 后到的合法成交被当重复跳过, trades.db 整笔丢失(09-28 APP×4/BX×5 实测)。
+	// 加入价/出价后, 不同成交必有不同指纹; 同笔成交两条路径都从同一 fills 取价, 指纹仍一致。
+	recKey := fmt.Sprintf("%s|%s|%d|%.4f|%.6f|%.6f",
+		pos.Symbol, pos.Side, entryTs.Unix()/60, pnl, pos.EntryPrice, exitPrice)
+	if e.markRecorded(recKey) {
+		logInfo("executor", "[记账] %s 跳过重复平仓记录(reason=%s 出=%.6g)", pos.Symbol, reason, exitPrice)
+		return
+	}
 	ctVal := pos.CtVal
 	if ctVal <= 0 {
 		ctVal = e.ctValOf(pos.Symbol) // 重启恢复的老仓位没带 CtVal，补查一次
@@ -381,7 +476,34 @@ func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason str
 		logInfo("executor", "[记账] %s ctVal未知，美元金额记0（百分比%.2f%%仍准确）", pos.Symbol, pnl*100)
 	}
 	e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, exitPrice, pos.Size,
-		usd, pnl*100, reason, pos.Leverage, e.fee, pos.EntryTime, e.Version, account, e.CfgHash)
+		usd, pnl*100, reason, pos.Leverage, e.fee, entryTs, e.Version, account, e.CfgHash)
+}
+
+// recordPending 平仓成交价未知时写 PENDING_RECONCILE 占位行 (exit_price=0, 不进统计)。
+//
+// [2026-09-28 记账漏洞修复] 旧代码多条平仓路径查不到成交价就直接删本地记录、零写库
+// (ClosePosition 51023 查无 fills / recordGhostClose 查无成交 / 超时对账分支 /
+// settleFilledClose / SyncFromOKX size=0 清理) —— engine.log 有 [开仓], trades.db
+// 却完全没有行 (09-28 GRT/W/BIGTIME/TWLO/IMX/NFLX/OSCR 及 TTMI/APD/BX 微止损单实测)。
+// 现统一落占位行: 笔数不丢, close_reason='PENDING_RECONCILE' 待人工/OKX账单核对补价;
+// 统计口径 (exit_price>0) 自动排除, 不污染 PF/胜率。
+func (e *Executor) recordPending(pos *Position, reason string) {
+	if e.db == nil || pos == nil {
+		return
+	}
+	entryTs := e.resolveEntryTime(pos)
+	recKey := fmt.Sprintf("%s|%s|%d|PENDING|%.6f", pos.Symbol, pos.Side, entryTs.Unix()/60, pos.EntryPrice)
+	if e.markRecorded(recKey) {
+		logInfo("executor", "[记账] %s 跳过重复PENDING记录(reason=%s)", pos.Symbol, reason)
+		return
+	}
+	acct := "live"
+	if e.client != nil && e.client.IsDemo() {
+		acct = "demo"
+	}
+	_ = e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
+		"PENDING_RECONCILE", pos.Leverage, e.fee, entryTs, e.Version, acct, e.CfgHash)
+	logInfo("executor", "[记账] %s 平仓成交价未知, 写PENDING_RECONCILE占位行 (reason=%s)", pos.Symbol, reason)
 }
 
 // OpenOutcome 一次开仓的真实执行参数。
@@ -399,30 +521,40 @@ type OpenOutcome struct {
 }
 
 // OpenPosition 开仓（限价单+OCO）
+// [2026-09-28 P0 死锁修复] 原实现 e.mu.Lock()+defer Unlock() 全程持锁,
+//   SetLeverage(5s×3)+GetBestBidAsk(2s)+PlaceOrder(15s)+51004重试(无超时45s)
+//   = 最坏 80s 持锁, SyncFromOKX/GetPositions/ClosePosition/看门狗/前端全部阻塞。
+//   改为: 锁只包内存读写(状态检查+记录持仓), 网络调用一律锁外执行。
 func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice float64) (OpenOutcome, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-
 	out := OpenOutcome{Size: size, Leverage: leverage, SLPct: slPct}
 
+	// === Phase 1: 状态检查（短锁） ===
 	// 检查限制
 	// [2026-08-19 修复P2-1] 旧公式 len(positions)+pendingCount 双重计数：挂单记录在
 	// PlaceOrder 成功后即写入 positions（同一把锁内），pendingCount 又+1，同一张单
 	// 占2槽直到 placeOCO goroutine 结束（未成交最长120s）→"持仓或挂单已满"误报。
 	// positions 记录与挂单同锁写入，len(positions) 即为准确占用，无需再加 pendingCount。
+	e.mu.Lock()
 	activeCount := len(e.positions)
 	if activeCount >= e.maxPos {
+		e.mu.Unlock()
 		return out, fmt.Errorf("持仓或挂单已满(%d/%d)", activeCount, e.maxPos)
 	}
 	if _, ok := e.positions[sig.Symbol]; ok {
+		e.mu.Unlock()
 		return out, fmt.Errorf("已有持仓: %s", sig.Symbol)
 	}
 	if t, ok := e.cooldowns[sig.Symbol]; ok && time.Now().Before(t) {
+		e.mu.Unlock()
 		return out, fmt.Errorf("冷却中: %s", sig.Symbol)
 	}
 	if t, ok := e.blacklist[sig.Symbol]; ok && time.Now().Before(t) {
+		e.mu.Unlock()
 		return out, fmt.Errorf("黑名单: %s", sig.Symbol)
 	}
+	e.mu.Unlock()
+
+	// === Phase 2: 网络调用（锁外） ===
 
 	// 设置杠杆 — [2026-09-28] 加 5s 超时, 防止网络堵时卡死 OpenPosition
 	setLevWithTimeout := func(lever int) error {
@@ -552,7 +684,9 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	if !e.client.IsDemo() {
 		// [2026-09-28 P0] 盘口查询加 2s 超时: doPublicRequest 最坏 3×(8s等令牌+10s HTTP)=57s,
 		//   WS 冻结→REST 兜底暴增→令牌队列堵死→OpenPosition 阻塞→主循环卡住→恶性循环。
-		//   拿不到盘口就跳过偏离检查(用信号价下单), 不能卡死主循环。
+		// [2026-09-29 修复] 盘口超时改为拒单: 原来超时后跳过点差+偏离检查直接开仓,
+		//   WS 冻结时超时率高 → 大量低流动性单绕过过滤放行 → 效果变差。
+		//   原始项目 GetBestBidAsk 无限等待(等不到就卡住), 永远不会跳过检查。
 		var bid, ask string
 		bookOK := false
 		bookCh := make(chan struct{}, 1)
@@ -565,7 +699,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		select {
 		case <-bookCh:
 		case <-time.After(2 * time.Second):
-			// 盘口超时, 跳过偏离检查
+			return out, fmt.Errorf("盘口查询超时2s(限流/网络堵), 拒单不跳过过滤: %s", sig.Symbol)
+		}
+		if !bookOK {
+			return out, fmt.Errorf("盘口获取失败, 拒单不跳过过滤: %s", sig.Symbol)
 		}
 		if bookOK {
 			if b, a := parsePx(bid), parsePx(ask); b > 0 && a > b {
@@ -716,7 +853,19 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 					if postOnly {
 						retryFn = e.client.PlaceOrderPostOnly
 					}
-					result2, err2 := retryFn(sig.Symbol, ordSide, "", "limit", newSzStr, pxStr)
+					// [2026-09-28] 51004 重试加 15s 超时: doRequest 最坏 3×(3s令牌+10s HTTP+2s sleep)=45s
+					var result2 *okx.OrderResult
+					var err2 error
+					retryCh := make(chan struct{}, 1)
+					go func() {
+						defer func() { retryCh <- struct{}{} }()
+						result2, err2 = retryFn(sig.Symbol, ordSide, "", "limit", newSzStr, pxStr)
+					}()
+					select {
+					case <-retryCh:
+					case <-time.After(15 * time.Second):
+						return out, fmt.Errorf("51004降级重试超时15s: %s", sig.Symbol)
+					}
 					if err2 == nil && result2 != nil && result2.OrderID != "" {
 						result = result2
 						err = nil
@@ -762,7 +911,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	if sig.Direction == "sell" {
 		pos.HoldMaxMin = e.maxHoldMinShort // 做空硬超时上限(config mr_max_hold_min_short=120分钟); 持仓达此值即触发超时平仓(无×2); 平时由评分器timeTerm动态决定提前平
 	}
+	// === Phase 3: 记录持仓（短锁） ===
+	e.mu.Lock()
 	e.positions[sig.Symbol] = pos
+	e.mu.Unlock()
 	log.Printf("[持仓记录] %s %s 信号价=%s 张数=%s SL=%s TP=%s",
 		sig.Symbol, sig.Direction, formatPrice(sig.Price), szStr, formatPrice(sl), formatPrice(tp))
 
@@ -946,8 +1098,21 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			// 查询失败(限流/网络)与"真无仓位"不可区分 → 已成交仓位被当幽灵删除+冷却15分钟
 			// → SyncFromOKX重导入 → 看门狗判裸奔强平健康仓（KAITO 8/19 12:38-12:39实证）。
 			// 查询失败时保留本地记录等下一轮，绝不凭查询失败删仓。
+			// [2026-09-28 P0 死锁修复] 网络调用移出锁外: 原先持 e.mu 调 GetPositions/GetFills,
+			//   最坏 10s+, 期间 SyncFromOKX/ClosePosition/看门狗/前端全部阻塞。
+			e.mu.Unlock()
 			time.Sleep(2 * time.Second)
 			okxPositions, gpErr := e.client.GetPositions("SWAP")
+			e.mu.Lock()
+			// 重校身份: 放锁期间仓位可能已易主
+			if cur, ok := e.positions[sig.Symbol]; !ok || cur != myPos {
+				if myPos != nil {
+					myPos.OCOManaging = false
+				}
+				e.mu.Unlock()
+				logWarn("executor", "[幽灵核对] %s 仓位已易主，放弃处理", sig.Symbol)
+				return
+			}
 			if gpErr != nil {
 				logError("executor", "[幽灵核对] %s GetPositions失败(%v)，保留本地记录等下一轮", sig.Symbol, gpErr)
 				myPos.OCOManaging = false
@@ -964,7 +1129,19 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			if stillExists {
 				// OKX上仓位还在！限价单可能已成交，查fills获取成交价
 				logWarn("executor", "[幽灵持仓修复] %s 限价单已成交但撤单返回空，查询fills", sig.Symbol)
-				if fills, err := e.client.GetFills(sig.Symbol); err == nil && len(fills) > 0 {
+				// [2026-09-28] GetFills 也移出锁外
+				e.mu.Unlock()
+				fills, fErr := e.client.GetFills(sig.Symbol)
+				e.mu.Lock()
+				if cur, ok := e.positions[sig.Symbol]; !ok || cur != myPos {
+					if myPos != nil {
+						myPos.OCOManaging = false
+					}
+					e.mu.Unlock()
+					logWarn("executor", "[幽灵持仓修复] %s 仓位已易主，放弃处理", sig.Symbol)
+					return
+				}
+				if fErr == nil && len(fills) > 0 {
 					for _, f := range fills {
 						if f.OrderID == result.OrderID && f.Price > 0 {
 							fillPrice = f.Price
@@ -990,8 +1167,6 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				// [2026-09-13 P0-4 审计修复] 只删本 goroutine 创建的那条(指针比对)。
 				//   原按 symbol 盲删: 超时窗口内该币恰好重开时, 会把新仓记录误删
 				//   (新仓短暂无本地管理 + 被误封15分钟冷却)。
-				e.mu.Unlock()
-				e.mu.Lock()
 				if cur, ok := e.positions[sig.Symbol]; !ok || cur == myPos {
 					logWarn("executor", "[幽灵持仓] %s 限价单未成交已撤单，删除持仓记录", sig.Symbol)
 					myPos.OCOManaging = false
@@ -1031,31 +1206,50 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			logInfo("executor", "[OCO确认] %s algoId=%s", sig.Symbol, algoID)
 		} else {
 			// OCO挂单失败，重试3次（每次用下单账户的真实最新价校验SL方向）
+			// [2026-09-28 P0 死锁修复] 重试循环内的 sleep/GetTickerPrice/PlaceOCOWithPrice
+			//   全部移出锁外。原实现持 e.mu 做 3×(2s sleep + 网络往返) = 最坏 30s+ 持锁。
 			retryOK := false
 			for retry := 1; retry <= 3; retry++ {
 				logWarn("executor", "[OCO重试] %s 第%d次", sig.Symbol, retry)
-				time.Sleep(2 * time.Second)
 				// 用成交价算SL/TP
 				retrySL, retryTP := calcStopsRef(fillPrice, sig.RefPx, sig.Direction, slPct, tpPct)
+				// 锁外: sleep + 网络调用
+				e.mu.Unlock()
+				time.Sleep(2 * time.Second)
 				// 校验SL是否已被价格穿过：OKX会拒(51280/51279)，重试也没用。
 				// GetTickerPrice 走 doRequest，自带 x-simulated-trading 头，
 				// 拿到的必然是下单账户对应市场的最新价。
-				if last, tErr := e.client.GetTickerPrice(sig.Symbol); tErr == nil && last > 0 {
-					crossed := (sig.Direction == "buy" && retrySL >= last) ||
+				last, tErr := e.client.GetTickerPrice(sig.Symbol)
+				crossed := false
+				if tErr == nil && last > 0 {
+					crossed = (sig.Direction == "buy" && retrySL >= last) ||
 						(sig.Direction == "sell" && retrySL <= last)
-					if crossed {
-						log.Printf("[OCO重试] %s 止损%s已被最新价%s穿过 -> 标记立即平仓（不再重试挂单）",
-							sig.Symbol, formatPrice(retrySL), formatPrice(last))
-						// [2026-09-12 P0修复] 原实现只 break, 注释却写"按止损平仓":
-						//   该仓在 5s延迟重试 + 60s裸奔嫌疑 + 90s确认 内零保护 —— 恰是最需要止损的时刻。
-						//   此处不能直调 ClosePosition: 与 e.mu 同锁会死锁。打标记, 由看门狗下一轮(秒级)立即平。
-						if myPos != nil {
-							myPos.StopCrossedAtOpen = true
-						}
-						break
-					}
 				}
-				retryAlgoID, _ := e.PlaceOCOWithPrice(sig.Symbol, sig.Direction, size, retrySL, retryTP)
+				var retryAlgoID string
+				if !crossed {
+					retryAlgoID, _ = e.PlaceOCOWithPrice(sig.Symbol, sig.Direction, size, retrySL, retryTP)
+				}
+				// 重获锁 + 重校身份
+				e.mu.Lock()
+				if cur, ok := e.positions[sig.Symbol]; !ok || cur != myPos {
+					if myPos != nil {
+						myPos.OCOManaging = false
+					}
+					e.mu.Unlock()
+					logWarn("executor", "[OCO重试] %s 仓位已易主，放弃回写", sig.Symbol)
+					return
+				}
+				if crossed {
+					log.Printf("[OCO重试] %s 止损%s已被最新价%s穿过 -> 标记立即平仓（不再重试挂单）",
+						sig.Symbol, formatPrice(retrySL), formatPrice(last))
+					// [2026-09-12 P0修复] 原实现只 break, 注释却写"按止损平仓":
+					//   该仓在 5s延迟重试 + 60s裸奔嫌疑 + 90s确认 内零保护 —— 恰是最需要止损的时刻。
+					//   此处不能直调 ClosePosition: 与 e.mu 同锁会死锁。打标记, 由看门狗下一轮(秒级)立即平。
+					if myPos != nil {
+						myPos.StopCrossedAtOpen = true
+					}
+					break
+				}
 				if retryAlgoID != "" {
 					p.AlgoID = retryAlgoID
 					p.StopLoss = retrySL
@@ -1636,11 +1830,47 @@ func (e *Executor) recordGhostClose(pos *Position, reason string) {
 		e.recordTrade(pos, exitPrice, pnl, reason+"(OKX已平,补记)")
 		e.setCooldownByPnl(pos.Symbol, pnl)
 	} else {
-		logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录（盈亏以OKX账单为准，不记账）", pos.Symbol)
+		logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录（盈亏以OKX账单为准）", pos.Symbol)
 		if e.onCloseLog != nil {
 			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", pos.Symbol, pos.Side, reason))
 		}
+		// [2026-09-28 记账漏洞修复] 查不到成交价≠可以零写库: 留 PENDING_RECONCILE 占位行。
+		e.recordPending(pos, reason+"(OKX已平,成交价未知)")
 	}
+}
+
+// settleVanishedPos 本地持仓记录即将被删除(该仓已在 OKX 端结束)时的统一销账。
+//
+// [2026-09-28 记账漏洞修复] 删除持仓记录就是一条平仓路径, 必须在 trades.db 留行:
+// 有可信平仓价(real=true)就按真实盈亏落库, 否则写 PENDING_RECONCILE 占位行
+// —— 绝不拿"入价≈出价"的假行污染统计, 也绝不零写库让整笔交易消失。
+func (e *Executor) settleVanishedPos(lp *Position, exitPx float64, real bool, reason string) {
+	if lp == nil {
+		return
+	}
+	if real && exitPx > 0 && lp.EntryPrice > 0 {
+		var pnl float64
+		if lp.Side == "buy" {
+			pnl = (exitPx/lp.EntryPrice - 1) - e.fee*2
+		} else {
+			pnl = (1 - exitPx/lp.EntryPrice) - e.fee*2
+		}
+		logInfo("executor", "[平仓补记] %s %s 入=%.6g 出=%.6g 盈亏=%.2f%% 原因=%s",
+			lp.Symbol, lp.Side, lp.EntryPrice, exitPx, pnl*100, reason)
+		if e.onCloseLog != nil {
+			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(补记)",
+				lp.Symbol, lp.Side, formatPrice(lp.EntryPrice), formatPrice(exitPx), pnl*100, reason))
+		}
+		e.recordTrade(lp, exitPx, pnl, reason)
+		// 注意: 本函数在 SyncFromOKX 持有 e.mu 时调用, 不能走 setCooldownByPnl(它会再取
+		// e.mu → 死锁)。只登记 recentCloses(独立锁, 让5分钟防幽灵重导过滤生效);
+		// 冷却/连亏计数与原同步补记路径保持一致(由 blacklist 30分钟兜底)。
+		e.recentClosesMu.Lock()
+		e.recentCloses[lp.Symbol] = time.Now().Unix()
+		e.recentClosesMu.Unlock()
+		return
+	}
+	e.recordPending(lp, reason)
 }
 
 // cancelOrdersForClose 撤掉该合约所有"会挡住平仓"或"平仓后残留"的单。三路互补, 缺一不可:
@@ -1743,11 +1973,14 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 			logInfo("executor", "[平仓] %s OKX仓位已不存在，查询成交记录...", symbol)
 			exitPrice, ok := e.reconcileByFills(pos)
 			if !ok {
-				// 查不到真实成交价: 不编造盈亏、不落库; 标待对账+冷却, 下一轮SyncFromOKX再补记
-				logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录，删除本地记录（盈亏以OKX账单为准，不记账）", symbol)
+				// 查不到真实成交价: 不编造盈亏; 标待对账+冷却, 写 PENDING_RECONCILE 占位行
+				// [2026-09-28 记账漏洞修复] 原"不记账"= trades.db 整笔丢失(09-28 GRT 07:47 等实测):
+				// 本地记录已删, 注释说"下一轮SyncFromOKX再补记"但届时无对象可补 —— 必须先留行。
+				logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录，删除本地记录（盈亏以OKX账单为准，写PENDING占位行）", symbol)
 				if e.onCloseLog != nil {
 					e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=OCO/强平", symbol, pos.Side))
 				}
+				e.recordPending(pos, "OCO/强平(51023,成交价未知)")
 				e.mu.Lock()
 				delete(e.positions, symbol)
 				e.cooldowns[symbol] = time.Now().Add(15 * time.Minute)
@@ -1871,12 +2104,14 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 						e.recordTrade(pos, exitPrice, pnl, reason+"(超时已成交)")
 						e.setCooldownByPnl(symbol, pnl)
 					} else {
-						// 没有真实成交价就不编造盈亏、不记账（对齐正常平仓路径exitPrice<=0的处理）
-						logInfo("executor", "[平仓] %s %s 已平仓但成交价未知(fills无60秒内记录) 原因=%s 盈亏以OKX账单为准",
+						// 没有真实成交价就不编造盈亏（对齐正常平仓路径exitPrice<=0的处理）
+						// [2026-09-28 记账漏洞修复] 但不能零写库: 写 PENDING_RECONCILE 占位行。
+						logInfo("executor", "[平仓] %s %s 已平仓但成交价未知(fills无60秒内记录) 原因=%s 盈亏以OKX账单为准, 写PENDING占位行",
 							symbol, pos.Side, reason)
 						if e.onCloseLog != nil {
 							e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", symbol, pos.Side, reason))
 						}
+						e.recordPending(pos, reason+"(超时已成交,成交价未知)")
 						e.mu.Lock()
 						e.cooldowns[symbol] = time.Now().Add(5 * time.Minute)
 						e.mu.Unlock()
@@ -2000,14 +2235,8 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 		}
 		// [2026-08-29 F-05 Fix] 拿不到真实成交价时不放弃记账，写 PENDING_RECONCILE 临时记录
 		// 避免 trades.db 大面积缺失平仓记录导致盈亏统计失真；SyncFromOKX/看门狗后续用真实成交价补全
-		if e.db != nil {
-			acct := "live"
-			if e.client != nil && e.client.IsDemo() {
-				acct = "demo"
-			}
-			_ = e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
-				"PENDING_RECONCILE", pos.Leverage, e.fee, pos.EntryTime, e.Version, acct, e.CfgHash)
-		}
+		// [2026-09-28] 统一走 recordPending: 带 fills 反推的 entry_time + 指纹去重。
+		e.recordPending(pos, reason)
 		e.mu.Lock()
 		e.cooldowns[symbol] = time.Now().Add(5 * time.Minute)
 		e.mu.Unlock()
@@ -2241,7 +2470,10 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 		}
 	}
 	if exitPrice <= 0 {
-		logInfo("executor", "[平仓-限价] %s %s 已成交但成交价未知(fills无60秒内记录), 删记录不记账", symbol, pos.Side)
+		// [2026-09-28 记账漏洞修复] "删记录不记账"= trades.db 整笔丢失:
+		// 改为写 PENDING_RECONCILE 占位行(笔数不丢, 统计仍按 exit_price>0 排除)。
+		logInfo("executor", "[平仓-限价] %s %s 已成交但成交价未知(fills无60秒内记录), 删记录并写PENDING占位行", symbol, pos.Side)
+		e.recordPending(pos, reason+"(限价已成交,成交价未知)")
 		e.mu.Lock()
 		delete(e.positions, symbol)
 		e.mu.Unlock()
@@ -3004,13 +3236,34 @@ func (e *Executor) SyncFromOKX() error {
 		sym        string
 		side       string
 		entryPrice float64
-		exitPx     float64
+		exitPx     float64 // 尽力而为的平仓价: fills成交价 > ticker现价 > 入价兜底
+		fillOk     bool   // exitPx 来自真实成交记录
+		tickerOk   bool   // exitPx 来自 ticker 兜底(现价≈平仓价, Sync 30s一轮)
+	}
+	// [2026-09-28 记账漏洞修复] 预取范围扩大, 覆盖三条此前零记账的删除路径:
+	//   ① 原幽灵仓(OKX无仓位+本地有记录);
+	//   ② OKX 返回 size=0 行(疑似已平)的本地持仓 —— "连续2轮 size=0 确认平仓"分支
+	//      此前只 delete 不记账(09-28 微止损单全丢的主嫌: OKX 平仓后短暂返回 0 仓位行,
+	//      symbol 仍在 okxSyms 里 → 不走幽灵补记 → 记录被删且 trades.db 零行);
+	//   ③ 本地未标 Filled 的挂单记录(限价单成交+止损在两次同步间隙内走完 →
+	//      无任何平仓链路会记账)。
+	zeroSizeSyms := make(map[string]bool)
+	for _, p := range positions {
+		if p.Symbol != "" && p.Size == 0 && p.Pos == 0 {
+			zeroSizeSyms[p.Symbol] = true
+		}
 	}
 	var toReconcile []ghostReconcile
 	e.mu.RLock()
 	for sym := range ghostSyms {
 		lp := e.positions[sym]
-		if lp != nil && lp.Filled && lp.EntryPrice > 0 {
+		if lp != nil && lp.EntryPrice > 0 {
+			toReconcile = append(toReconcile, ghostReconcile{sym: sym, side: lp.Side, entryPrice: lp.EntryPrice})
+		}
+	}
+	for sym := range zeroSizeSyms {
+		lp := e.positions[sym]
+		if lp != nil && lp.EntryPrice > 0 {
 			toReconcile = append(toReconcile, ghostReconcile{sym: sym, side: lp.Side, entryPrice: lp.EntryPrice})
 		}
 	}
@@ -3021,17 +3274,21 @@ func (e *Executor) SyncFromOKX() error {
 		// 构造临时Position供reconcileByFills使用(它只读Side/EntryPrice/Symbol)
 		tmp := &Position{Symbol: r.sym, Side: r.side, EntryPrice: r.entryPrice}
 		exitPx, ok := e.reconcileByFills(tmp)
-		if !ok {
-			// [2026-08-19 修复P2-3] reconcile 查不到(限流/未落库)时：
-			// 优先用当前 ticker 价(Sync每30s跑一次, 现价≈平仓价, 比拿入价记0盈亏更接近真实)，
-			// ticker 也拿不到才退化为入价(记0盈亏)。旧注释写"记为0盈亏"但实现已用ticker，
-			// 注释与代码不符，现已对齐。
-			exitPx = r.entryPrice
-			if px, perr := e.client.GetTickerPrice(r.sym); perr == nil && px > 0 {
-				exitPx = px
-			}
+		if ok {
+			r.exitPx = exitPx
+			r.fillOk = true
+			continue
 		}
-		r.exitPx = exitPx
+		// [2026-08-19 修复P2-3] reconcile 查不到(限流/未落库)时：
+		// 优先用当前 ticker 价(Sync每30s跑一次, 现价≈平仓价, 比拿入价记0盈亏更接近真实)，
+		// ticker 也拿不到才退化为入价(记0盈亏)。旧注释写"记为0盈亏"但实现已用ticker，
+		// 注释与代码不符，现已对齐。
+		if px, perr := e.client.GetTickerPrice(r.sym); perr == nil && px > 0 {
+			r.exitPx = px
+			r.tickerOk = true
+		} else {
+			r.exitPx = r.entryPrice
+		}
 	}
 
 	// 2) 新持仓导入需要的ctVal(锁外查, 冷缓存走网络)
@@ -3039,6 +3296,45 @@ func (e *Executor) SyncFromOKX() error {
 	for _, p := range positions {
 		if p.Symbol != "" && p.Size != 0 {
 			ctValCache[p.Symbol] = e.ctValOf(p.Symbol)
+		}
+	}
+
+	// 3) [2026-09-28 entry_time 修复] 待导入仓位/近似入场时间的仓位, 锁外预取 fills 反推真实开仓时刻。
+	//    原实现 entryTime := time.Now() → trades.db 的 entry_time 是同步/重启时刻而非真实开仓
+	//    (实测 KIOXIA/ONE/GRAM/GRT DB 记 22:38 开仓, engine.log 实际 16:19/17:18/17:19/19:01)。
+	//    Fill.Timestamp 是唯一真实来源; 查不到才退回合成时间并标 EntryTimeApprox。
+	entryTimes := make(map[string]time.Time)
+	for _, p := range positions {
+		if p.Symbol == "" {
+			continue
+		}
+		e.mu.RLock()
+		lp := e.positions[p.Symbol]
+		e.mu.RUnlock()
+		if lp != nil && !lp.EntryTimeApprox && !lp.EntryTime.IsZero() {
+			continue // 本地开仓链路记录的 EntryTime 可信, 不需要反推
+		}
+		anchor := time.Now()
+		side := "buy"
+		entryPx := p.AvgPrice
+		if p.Pos < 0 || p.Size < 0 {
+			side = "sell"
+		}
+		if lp != nil {
+			if lp.Side != "" {
+				side = lp.Side
+			}
+			if lp.EntryPrice > 0 {
+				entryPx = lp.EntryPrice
+			}
+			if !lp.EntryTime.IsZero() {
+				anchor = lp.EntryTime
+			}
+		}
+		if fills, fErr := e.client.GetFills(p.Symbol, 100); fErr == nil {
+			if t, ok := pickEntryFillTime(fills, p.Symbol, side, entryPx, anchor, true); ok {
+				entryTimes[p.Symbol] = t
+			}
 		}
 	}
 
@@ -3081,27 +3377,40 @@ func (e *Executor) SyncFromOKX() error {
 		// 不补记会导致真实亏损永远不入账，trades.db 与实盘权益脱节，
 		// 并让组合回撤熔断被「真实回撤」误触发（实测 VIRTUAL/INTW 强平漏记，
 		// $19.94→$14.40 的差额全是这类隐形单）。
-		if localPos != nil && localPos.Filled && localPos.EntryPrice > 0 {
-			// 真实平仓价已在锁外reconcileByFills预取(存入toReconcile), 这里只做补记(写DB不持锁安全)
-			for _, r := range toReconcile {
-				if r.sym != sym {
-					continue
+		if localPos != nil && localPos.Filled {
+			// 真实平仓价已在锁外预取(存入toReconcile), 这里只做补记(写DB不持锁安全)
+			// [2026-09-28 记账漏洞修复] 统一走 settleVanishedPos: 查不到可信平仓价时
+			// 写 PENDING_RECONCILE 占位行, 不再"不记账"整笔丢失。
+			var r0 *ghostReconcile
+			for i := range toReconcile {
+				if toReconcile[i].sym == sym {
+					r0 = &toReconcile[i]
+					break
 				}
-				exitPx := r.exitPx
-				var pnlPct float64
-				if localPos.Side == "buy" {
-					pnlPct = (exitPx/localPos.EntryPrice - 1)
-				} else {
-					pnlPct = (1 - exitPx/localPos.EntryPrice)
-				}
-				pnlPct = pnlPct - e.fee*2 // 含往返手续费，与 ClosePosition 口径一致
-				logInfo("executor", "[同步] %s OKX端已被平(强平/OCO触发)，补记平仓: 入%.6g 出%.6g 盈亏%.2f%%",
-					sym, localPos.EntryPrice, exitPx, pnlPct*100)
-				e.recordTrade(localPos, exitPx, pnlPct, "OKX端强平/OCO触发(同步补记)")
-				break
 			}
-		} else {
-			logInfo("executor", "[同步] 清除幽灵持仓: %s", sym)
+			if r0 != nil {
+				e.settleVanishedPos(localPos, r0.exitPx, r0.fillOk || r0.tickerOk, "OKX端强平/OCO触发(同步补记)")
+			} else {
+				e.recordPending(localPos, "OKX端强平/OCO触发(同步补记)")
+			}
+		} else if localPos != nil {
+			// [2026-09-28 记账漏洞修复] 本地未确认成交(!Filled)的记录也是平仓路径:
+			// 限价单成交+微止损在两次同步间隙内走完 → 没有任何平仓链路会记账
+			// (09-28 TTMI/APD/BX 微止损单全丢的主嫌之一)。
+			// 只有 fills 查到真实平仓成交才落账; 查不到=挂单被撤/从未成交, 不留假行。
+			var r0 *ghostReconcile
+			for i := range toReconcile {
+				if toReconcile[i].sym == sym {
+					r0 = &toReconcile[i]
+					break
+				}
+			}
+			if r0 != nil && r0.fillOk {
+				logInfo("executor", "[同步] %s 本地未标Filled但fills确认成交且已平, 按fills补记", sym)
+				e.settleVanishedPos(localPos, r0.exitPx, true, "OKX端已平(未确认成交,按fills补记)")
+			} else {
+				logInfo("executor", "[同步] 清除幽灵持仓(未确认成交,无fills): %s", sym)
+			}
 		}
 		// [2026-08-19 修复P2-4] 幽灵清理（含补记平仓）后必须加黑名单30分钟。
 		// 旧代码只 delete 不设冷却/黑名单 → SL 刚止损完，同一币下一轮 scanCycle
@@ -3133,12 +3442,28 @@ func (e *Executor) SyncFromOKX() error {
 			side = "sell"
 		} else if p.Size == 0 {
 			// pos==0 且 size==0: 偶发查询抖动(AVNT实证)，走防抖不立即删
-			if _, ok := e.positions[p.Symbol]; ok {
+			if lp, ok := e.positions[p.Symbol]; ok {
 				if e.noPosRounds[p.Symbol] < 1 {
 					e.noPosRounds[p.Symbol]++
 					logInfo("executor", "[同步] %s OKX返回size=0(首轮, 暂保留本地记录防抖动)", p.Symbol)
 				} else {
 					logInfo("executor", "[同步] %s 连续2轮OKX返回size=0，确认平仓, 删除本地记录", p.Symbol)
+					// [2026-09-28 记账漏洞修复] "确认平仓+删记录"就是平仓路径, 此前零记账:
+					// symbol 还在 okxSyms 里 → 不走幽灵补记 → trades.db 整笔丢失
+					// (09-28 微止损单 TTMI/APD/BX 全丢的主嫌)。统一销账: 有 fills 真实
+					// 成交价按真实盈亏落库, 否则写 PENDING_RECONCILE 占位行。
+					var r0 *ghostReconcile
+					for i := range toReconcile {
+						if toReconcile[i].sym == p.Symbol {
+							r0 = &toReconcile[i]
+							break
+						}
+					}
+					if r0 != nil {
+						e.settleVanishedPos(lp, r0.exitPx, r0.fillOk, "OKX返回size=0确认平仓(同步补记)")
+					} else {
+						e.recordPending(lp, "OKX返回size=0确认平仓(同步补记)")
+					}
 					delete(e.positions, p.Symbol)
 				}
 			}
@@ -3150,6 +3475,19 @@ func (e *Executor) SyncFromOKX() error {
 		if existing, ok := e.positions[p.Symbol]; ok {
 			existing.Size = effSize
 			e.noPosRounds[p.Symbol] = 0 // 有真实持仓→重置防抖计数
+			// [2026-09-28 entry_time 修复] 重启恢复时合成的近似入场时间就地修正:
+			// 用锁外从 fills 反推的真实开仓时刻覆盖, 并清掉近似标记
+			// (否则平仓落库 entry_time 仍是同步时刻 —— KIOXIA/ONE/GRAM/GRT 实测差3~6.5小时)。
+			if existing.EntryTimeApprox {
+				if et, ok := entryTimes[p.Symbol]; ok {
+					existing.EntryTime = et
+					if existing.FilledAt.IsZero() || existing.EntryTimeApprox {
+						existing.FilledAt = et
+					}
+					existing.EntryTimeApprox = false
+					logInfo("executor", "[同步] %s 修正入场时间: fills真实开仓时刻=%s", p.Symbol, et.Format("2006-01-02 15:04:05"))
+				}
+			}
 			// OKX 上真有仓位 → 一定已成交。补打 Filled，让看门狗能管到它
 			// （否则「限价单成交了但 placeOCO 那条链挂了」的仓位会永久裸奔）。
 			if !existing.Filled {
@@ -3266,9 +3604,19 @@ func (e *Executor) SyncFromOKX() error {
 		// 修：创建 Position 时置 OCOManaging=true，启动 goroutine 挂 OCO，
 		// goroutine 结束后清标记 + 回填 AlgoID。若挂单失败则标 NeedsStopGuard。
 		// [P2-1 Fix] OKX Position 无时间戳字段, 只能用 time.Now()。
-		// 已知限制: 重启恢复的仓位 EntryTime=重启时间, HoldMaxMin 超时不准。
-		// 兜底: SyncFromOKX 每30s跑一次, 且 placeOCO goroutine 会立刻挂保护单。
+		// [2026-09-28 entry_time 修复] 不再无条件用 time.Now(): 优先用锁外从 fills
+		// 反推的真实开仓时刻(取自 Fill.Timestamp), 反推不到才退回同步时刻并标
+		// EntryTimeApprox —— 落库前 resolveEntryTime 还会再反推一次。
+		// 原"EntryTime=重启/同步时间"导致 trades.db entry_time 全是同步时刻
+		// (KIOXIA/ONE/GRAM/GRT 实测 DB 22:38 vs engine.log 16:19/17:18/17:19/19:01),
+		// HoldMaxMin 超时起算点也因此不准。
 		entryTime := time.Now()
+		entryApprox := true
+		if et, ok := entryTimes[p.Symbol]; ok {
+			entryTime = et
+			entryApprox = false
+			logInfo("executor", "[同步] %s 真实开仓时刻(fills)=%s", p.Symbol, et.Format("2006-01-02 15:04:05"))
+		}
 		newPos := &Position{
 			Symbol:      p.Symbol,
 			Side:        side,
@@ -3283,6 +3631,7 @@ func (e *Executor) SyncFromOKX() error {
 			CtVal:       ctVal,
 			Leverage:    int(p.Leverage),
 			OCOManaging: true,
+			EntryTimeApprox: entryApprox,
 		}
 		e.positions[p.Symbol] = newPos
 		logInfo("executor", "[同步] %s 新持仓导入(size=%.4g %s), 启动OCO挂单goroutine", p.Symbol, effSize, side)
