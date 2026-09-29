@@ -69,28 +69,28 @@ func (s *FrontendWSServer) Broadcast(msgType string, data interface{}) {
 
 	// 写入（writeMu锁，不持mu锁）
 	s.writeMu.Lock()
-	var toRemove []*websocket.Conn
 	for _, conn := range conns {
 		// [2026-09-13 P0-5 审计修复] 写超时: 慢客户端(页面假死/网络半开)会让无 deadline 的
 		//   WriteMessage 永久阻塞并钉死 writeMu => 同步广播挂死主循环(不扫描/不开仓/不监控)。
 		//   2 秒写不出去即判死连接移除。
 		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		if err := conn.WriteMessage(websocket.TextMessage, jsonData); err != nil { // [非关键] degrade
-			// [P2-13] 原静默移除连接: 补错误值上下文
-			logWarn("frontend-ws", "[广播] 写失败(type=%s), 移除死连接: %v", msgType, err)
-			conn.Close()
-			toRemove = append(toRemove, conn)
+			s.markDead(conn, "[广播] 写失败(type=%s), 移除死连接: %v", msgType, err)
 		}
 	}
 	s.writeMu.Unlock()
+}
 
-	// 用写锁删除死连接
-	if len(toRemove) > 0 {
-		s.mu.Lock()
-		for _, conn := range toRemove {
-			delete(s.clients, conn)
-		}
-		s.mu.Unlock()
+// markDead [2026-09-29] 原子移除死连接: 先从在册表删除再判断"我是不是第一个发现的"——
+//   只有第一个记日志。原实现多个广播协程各记一条"移除死连接", 同端口一秒刷 N 条告警(实测)。
+func (s *FrontendWSServer) markDead(conn *websocket.Conn, format string, args ...interface{}) {
+	s.mu.Lock()
+	_, known := s.clients[conn]
+	delete(s.clients, conn)
+	s.mu.Unlock()
+	conn.Close()
+	if known {
+		logWarn("frontend-ws", format, args...)
 	}
 }
 
@@ -140,22 +140,13 @@ func (s *FrontendWSServer) BroadcastLog(msg string) {
 	// 写入（writeMu锁，不持mu锁→避免ABBA死锁）
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	var toRemove []*websocket.Conn
 	for _, conn := range conns {
+		// [2026-09-29] 原缺 SetWriteDeadline → 沿用 Broadcast 留下的过期 deadline,
+		//   写入瞬间 i/o timeout 且同端口刷屏。每轮重设 2s。
+		conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 		if err := conn.WriteMessage(websocket.TextMessage, jsonData); err != nil { // [非关键] degrade
-			// [P2-13] 原静默移除连接: 补错误值上下文
-			logWarn("frontend-ws", "[广播] 日志写失败, 移除死连接: %v", err)
-			conn.Close()
-			toRemove = append(toRemove, conn)
+			s.markDead(conn, "[广播] 日志写失败, 移除死连接: %v", err)
 		}
-	}
-	// 清理死连接
-	if len(toRemove) > 0 {
-		s.mu.Lock()
-		for _, conn := range toRemove {
-			delete(s.clients, conn)
-		}
-		s.mu.Unlock()
 	}
 }
 
