@@ -41,7 +41,7 @@ func main() {
 	// 崩溃日志：捕获所有panic写入文件
 	logFile, _ := os.OpenFile(exeRelative("engine.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if logFile != nil {
-		log.SetOutput(io.MultiWriter(os.Stdout, logFile))
+		log.SetOutput(io.MultiWriter(newConsoleWriter(), logFile)) // [2026-09-29] stdout 加语义彩色圆点(开仓绿/平仓红/告警黄), engine.log 保持纯文本
 		defer logFile.Close()
 	}
 

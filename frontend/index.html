@@ -399,7 +399,8 @@
                                 <span class="log-time">{{ log.time }}</span>
                                 <span class="log-level" :class="log.level">{{ log.level }}</span>
                                 <span class="log-message">
-                                    <span class="log-dot" :class="'dot-' + log.level">●</span>
+                                    <!-- [2026-09-29] 圆点按事件语义上色: 平仓/止损/强平=红, 开仓/止盈=绿, 告警/冷却=黄, 其余按级别 -->
+                                    <span class="log-dot" :class="/平仓|止损|强平|爆仓|开仓失败|拒单|失败|错误|对账告警/.test(log.message) ? 'dot-error' : (/开仓|建仓|买入|做多|做空|止盈/.test(log.message) ? 'dot-success' : (/警告|告警|冷却|超时|跳过|满仓/.test(log.message) ? 'dot-warning' : 'dot-' + log.level))">●</span>
                                     {{ log.message }}
                                 </span>
                             </div>

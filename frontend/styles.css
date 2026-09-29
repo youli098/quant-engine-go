@@ -869,9 +869,12 @@ body::before {
 
 /* 圆点：由后端 level 驱动，与分级配色一致 */
 .log-dot {
-    font-size: 14px;
+    /* [2026-09-29] 语义圆点: 红=平仓/止损/强平, 绿=开仓/止盈, 黄=告警 */
+    font-size: 15px;
     margin-right: 6px;
     line-height: 1;
+    vertical-align: -1px;
+    display: inline-block;
 }
 .dot-success { color: var(--success-color); text-shadow: 0 0 6px rgba(67, 233, 123, 0.6); }
 .dot-error   { color: var(--danger-color);   text-shadow: 0 0 6px rgba(248, 81, 73, 0.6); }
