@@ -45,7 +45,8 @@ func main() {
 		defer logFile.Close()
 	}
 
-	startProxyWatchdog() // [2026-09-29] 代理看门狗随引擎而生, 随引擎而灭 (失败不阻塞)
+	startProxyWatchdog()   // [2026-09-29] 代理看门狗随引擎而生, 随引擎而灭 (失败不阻塞)
+	go watchdogHeartbeat() // [2026-09-29] 看门狗的看门狗: 心跳缺失2分钟自动补拉
 
 	defer func() {
 		if r := recover(); r != nil {

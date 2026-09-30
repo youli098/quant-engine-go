@@ -16,11 +16,11 @@
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,
-    "tp_atr": 12,
-    "hold_min": 240
-   }
-  },
-  "lgb_long": {
+    "tp_atr": 16,
+    "hold_min": 360
+    }
+    },
+    "lgb_long": {
    "enabled": false,
    "model": "model_pack_lgb_long.json",
    "side": "buy",

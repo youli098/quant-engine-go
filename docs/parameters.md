@@ -22,8 +22,8 @@
 | SL 倍数 `sl_atr` | **8** | `model_pack_mtf7b.json` (execution.sl_atr); `models/model_pack_mtf7b.json:49`; `configs/config.flex.json:17`; 结构体 `signal/lr_pack.go:38` | |
 | SL 上限 `sl_cap_pct` | **8** | `model_pack_mtf7b.json` (execution.sl_cap_pct); `models/model_pack_mtf7b.json:50`; `configs/config.flex.json:18`; `signal/lr_pack.go:39` | LEV10 强平距×0.8 |
 | TP 公式 | **TP% = tp_atr × ATR14% (无上限)** | `signal/lr_router.go:157` (`tp := lre.pack.Execution.TPAtr * atrPct`) | |
-| TP 倍数 `tp_atr` | **12** | `model_pack_mtf7b.json` (execution.tp_atr); `configs/config.flex.json:19`; `signal/lr_pack.go:40` | ⚠ `models/model_pack_mtf7b.json:51` 为 24 — 副本不一致, deploy_check B3 判 FAIL, 以 root pack (engine 实际加载) 为准 |
-| HOLD `max_hold_min` | **240 min** | `model_pack_mtf7b.json` (execution.max_hold_min); `models/model_pack_mtf7b.json:52`; `configs/config.flex.json:20` (`hold_min`); 结构体 `internal/contract/types.go:21`, `signal/lr_pack.go:41` | = 48 × 5m bar (回测 `bt_filters2.py` HOLD_BARS=48) |
+| TP 倍数 `tp_atr` | **16** | `model_pack_mtf7b.json` (execution.tp_atr); `configs/config.flex.json:19`; `signal/lr_pack.go:40` | ⚠ `models/model_pack_mtf7b.json:51` 为 24 — 副本不一致, deploy_check B3 判 FAIL, 以 root pack (engine 实际加载) 为准 |
+| HOLD `max_hold_min` | **360 min** | `model_pack_mtf7b.json` (execution.max_hold_min); `models/model_pack_mtf7b.json:52`; `configs/config.flex.json:20` (`hold_min`); 结构体 `internal/contract/types.go:21`, `signal/lr_pack.go:41` | = 48 × 5m bar (回测 `bt_filters2.py` HOLD_BARS=72) |
 | 杠杆 `lev` | **10** | `model_pack_mtf7b.json` (execution.lev); `models/model_pack_mtf7b.json:53`; `configs/config.flex.json:4` (`account.leverage`) | |
 | 成本 `cost_bp` | **21.32 bp/笔** | `model_pack_mtf7b.json` (execution.cost_bp); `models/model_pack_mtf7b.json:56`; `configs/config.flex.json:6`; 字段定义 `internal/config/config.go:31`, `signal/lr_pack.go:45` | 判赢口径用费后 PF |
 | 仓位 `stake` / `max_pos` | 0.1 / 5 | `model_pack_mtf7b.json` (execution); `configs/config.flex.json:3,5` | 回测不模拟 max_pos (已知近似) |
@@ -43,12 +43,13 @@
 
 | pack | sl_atr | sl_cap_pct | tp_atr | max_hold_min | 位置 |
 |---|---|---|---|---|---|
+| `model_pack_mtf7b.json` | 8 | 8 | **16** | **360** | execution 段 (root 为准; models/ 副本 tp_atr=24 为遗留, deploy_check B3 已知 FAIL) |
 | `model_pack_lgb_long.json` | 8 | 8 | 24 | 240 | execution 段 (root 与 models/ 副本一致) |
 | `model_pack_lgb_long_rel12.json` | 6 | 8 | 12 | 120 | execution 段 |
 
 ## 4. 回测口径与近似
 
-见 `scripts/backtest/README.md`: 21.32bp 成本、SL=min(8×ATR%,8)、TP=12×ATR%、HOLD=48bar、同 bar 先 SL;
+见 `scripts/backtest/README.md`: 21.32bp 成本、SL=min(8×ATR%,8)、TP=16×ATR%、HOLD=72bar、同 bar 先 SL;
 已知近似 = 非复利、无 max_pos/冷却/点差、mmr 固定 0.5%。
 
 ## 维护规则

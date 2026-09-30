@@ -26,8 +26,8 @@ OUT   = os.environ.get('BT_OUT', _HERE)
 THR      = 0.30
 SL_ATR   = 8.0
 SL_CAP   = 8.0
-TP_ATR   = 12.0          # lr pack (mtf7b) 实测口径, 见 formula_verdict
-HOLD_BARS= 48            # 240min / 5m
+TP_ATR   = 16.0          # exp179 预注册验证口径(TP12已否决), 2026-09-30 定版
+HOLD_BARS= 72            # 360min / 5m
 LEV, MMR = 10.0, 0.005   # 主口径: pack execution.lev=10; mmr 主流币 tier1≈0.5%
 NIGHT    = set(range(23, 24)) | set(range(0, 6))   # 23:00-06:00 CST 禁空窗口
 DAY_SESS = set(range(6, 22))                       # 昼 06:00-22:00 (报告口径)
