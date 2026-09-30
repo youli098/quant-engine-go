@@ -14,6 +14,7 @@ type Strategy struct {
 	exec      contract.ExecParams
 	thr       float64 // p_long < thr → sell (基准: 平稳/弱跌)
 	thrStrong float64 // [G1] 急跌段(池24h<-1%)放宽门槛; 0=关闭
+	thrUp     float64 // [U2] BTC30d涨段空单门槛(超高分); 0=涨段全禁(T4)
 
 	lastPMu sync.Mutex
 	lastP   map[string]lastPRec
@@ -23,6 +24,25 @@ type Strategy struct {
 type lastPRec struct {
 	p     float64
 	nowMs int64
+}
+
+// pickThr [U2 2026-10-01] 空单门槛三态 (E22 因果回测: U2=0.86笔/天 +0.115%/笔 PF1.32 7/9段 B过线):
+//   BTC30d 涨段: thrUp<=0 → 全禁(T4语义); thrUp>0 → 收紧到 thrUp (超高分单, 不得放宽于基准 thr)。
+//     涨段 0.85+ 空单实测 +0.12%/笔≈主场水平(抓局部见顶); 0.80 档掺水(每笔跌破0.1%), 勿放宽。
+//   非涨段/趋势未知: effThr (急跌 thrStrong=0.35, 其余 thr=0.30; 未知 fail-open)。
+//   [边界注] 回测口径 conf>=0.85 (p<=0.15) 含边界; 此处 p>=thr 拒绝, p=0.15 恰好拒绝 —— 浮点恰等于0.15为零测度, 可忽略。
+func pickThr(thr, thrStrong, thrUp, poolRet24h float64, btcUp bool) (float64, bool) {
+	if btcUp {
+		if thrUp <= 0 {
+			return 0, false
+		}
+		t := thrUp
+		if t > thr {
+			t = thr // 永不放宽于基准
+		}
+		return t, true
+	}
+	return effThr(thr, thrStrong, poolRet24h), true
 }
 
 // effThr G1 双门槛 (2026-10-01 落地; 依据 dl-profit-lab E21 因果回测:
@@ -38,7 +58,7 @@ func effThr(thr, thrStrong, poolRet24h float64) float64 {
 	return thr
 }
 
-func New(packPath string, thr, thrStrong float64, exec contract.ExecParams) (*Strategy, error) {
+func New(packPath string, thr, thrStrong, thrUp float64, exec contract.ExecParams) (*Strategy, error) {
 	p, err := LoadLRPack(packPath)
 	if err != nil {
 		return nil, err
@@ -67,7 +87,7 @@ func New(packPath string, thr, thrStrong float64, exec contract.ExecParams) (*St
 		exec.StakePct = def.StakePct
 	}
 	// MaxPosHint 0=用全局槽, 不回填
-	return &Strategy{pack: p, exec: exec, thr: thr, thrStrong: thrStrong, lastP: map[string]lastPRec{}}, nil
+	return &Strategy{pack: p, exec: exec, thr: thr, thrStrong: thrStrong, thrUp: thrUp, lastP: map[string]lastPRec{}}, nil
 }
 
 // LastP 取【同一评估bar】的 LR p_up (共识闸用)。nowMs 不匹配=过期 → ok=false。
@@ -124,12 +144,10 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	s.storeP(ctx.Symbol, ctx.NowMs, p) // [G1] 共识闸用: 同bar缓存
 	// [P1-6] 每次真实推理都记扫描摘要，禁止只记过线信号 → 否则无信号窗口显示「0 次推理」
 	signal.RecordScanProb(p, 1.0-p)
-	// [G1 空头硬闸] BTC30d 涨段禁空 (E21: 硬禁优于 thrUp 收紧; 趋势未知=放行 fail-open)
-	if ctx.Btc30dOK && ctx.Btc30dChg > 0 {
-		return nil
-	}
-	thr := effThr(s.thr, s.thrStrong, ctx.PoolRet24h) // G1: 急跌段放宽 thrStrong
-	if p >= thr {
+	// [U2 空头闸] BTC30d 涨段: 只准超高分(conf>=0.85, thrUp=0.15); thrUp=0=全禁(T4)。
+	//   趋势未知=基准门槛 fail-open (E22 因果口径)。
+	thr, allow := pickThr(s.thr, s.thrStrong, s.thrUp, ctx.PoolRet24h, ctx.Btc30dOK && ctx.Btc30dChg > 0)
+	if !allow || p >= thr {
 		return nil
 	}
 	conf := 1.0 - p

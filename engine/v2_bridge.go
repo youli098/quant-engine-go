@@ -134,12 +134,12 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
 			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
 		}
-		st, err := lr_short.New(resolve(s.Model), s.Thr, s.ThrStrong, e)
+		st, err := lr_short.New(resolve(s.Model), s.Thr, s.ThrStrong, s.ThrUp, e)
 		if err != nil { // [非关键] degrade
 			logError("v2-bridge", "[v2桥] lr_short 加载失败(该侧关闭): %v", err)
 		} else {
 			b.lr = st
-			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f (G1:急跌段放宽/BTC30d涨段禁空)", len(st.CoinList()), st.Threshold(), s.ThrStrong)
+			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f thr_up=%.2f (U2:急跌放宽/涨段仅超高分空单)", len(st.CoinList()), st.Threshold(), s.ThrStrong, s.ThrUp)
 		}
 	}
 	if s := cfg.Strategies["lgb_long"]; s.Enabled {

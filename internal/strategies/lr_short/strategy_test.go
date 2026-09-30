@@ -24,6 +24,33 @@ func TestEffThr(t *testing.T) {
 	}
 }
 
+// [U2] pickThr 三态: 涨段 thrUp(0=全禁)/非涨段 effThr/永不放宽。
+func TestPickThr(t *testing.T) {
+	// 涨段 + thrUp=0.15 → 0.15 (且不得宽于基准0.30)
+	if thr, ok := pickThr(0.30, 0.35, 0.15, 0.0, true); !ok || thr != 0.15 {
+		t.Fatalf("涨段U2: got thr=%.3f ok=%v", thr, ok)
+	}
+	// 涨段 + thrUp=0 → 全禁 (T4语义)
+	if _, ok := pickThr(0.30, 0.35, 0, 0.0, true); ok {
+		t.Fatalf("涨段thrUp=0必须全禁")
+	}
+	// 涨段 + thrUp 比基准宽 → 不放宽
+	if thr, _ := pickThr(0.30, 0.35, 0.50, 0.0, true); thr != 0.30 {
+		t.Fatalf("涨段不得放宽: got %.3f", thr)
+	}
+	// 非涨段 → effThr 语义 (急跌放宽/基准)
+	if thr, ok := pickThr(0.30, 0.35, 0.15, -0.02, false); !ok || thr != 0.35 {
+		t.Fatalf("非涨段急跌: got thr=%.3f ok=%v", thr, ok)
+	}
+	if thr, _ := pickThr(0.30, 0.35, 0.15, -0.001, false); thr != 0.30 {
+		t.Fatalf("非涨段弱跌: got %.3f", thr)
+	}
+	// 趋势未知(btcUp=false) → 基准门槛 (fail-open)
+	if thr, ok := pickThr(0.30, 0.35, 0.15, 0.0, false); !ok || thr != 0.30 {
+		t.Fatalf("未知fail-open: got thr=%.3f ok=%v", thr, ok)
+	}
+}
+
 // [G1] LastP 同bar语义: nowMs 匹配才可用, 过期=ok=false。
 func TestLastPSameBar(t *testing.T) {
 	s := &Strategy{lastP: map[string]lastPRec{}}

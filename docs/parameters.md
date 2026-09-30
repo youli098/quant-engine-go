@@ -20,9 +20,9 @@
 | 入场阈值 `short_p_long` | **0.30** | `model_pack_mtf7b.json` (thresholds.short_p_long, 单行文件); `models/model_pack_mtf7b.json:45`; `configs/config.flex.json:15` (`"thr": 0.3`); 注释 `signal/lr_pack.go:33` | p_long < 0.30 开空 |
 | SL 公式 | **SL% = min(sl_atr × ATR14%, sl_cap_pct)** | `signal/lr_router.go:153-156` (`sl := lre.pack.Execution.SLAtr * atrPct`, cap 截断) | 训练端价格单位口径换算回 % |
 | SL 倍数 `sl_atr` | **8** | `model_pack_mtf7b.json` (execution.sl_atr); `models/model_pack_mtf7b.json:49`; `configs/config.flex.json:17`; 结构体 `signal/lr_pack.go:38` | |
-| ~~涨regime收紧门槛 `thr_up`~~ | **已废弃** | (2026-10-01 G1) | 被 BTC30d涨段硬禁空取代 (dl-profit-lab E21: 硬禁>收紧) |
+| 涨段空单门槛 `thr_up` **[U2]** | **0.15** | `configs/config.flex.json`; `lr_short/strategy.go` (`pickThr`) | BTC30d涨段只放 conf≥0.85 超高分空单 (E22: +0.12%/笔≈主场, 0.80档掺水勿放宽); 0=涨段全禁(T4); 趋势未知 fail-open |
 | 急跌段放宽门槛 `thr_strong` | **0.35** | `configs/config.flex.json` (`strategies.lr_short.thr_strong`); `lr_short/strategy.go` (`effThr`) | **[G1]** 池24h<-1% 急跌段 p<0.35 (conf>0.65, 动量延续), 其余 p<0.30; E21 因果回测 (0.80笔/天 +0.132%/笔 PF1.39 6/9段 最差-0.18%) |
-| **[G1] 空头涨段硬闸** | BTC30d涨段禁空 | `lr_short/strategy.go` `Evaluate` | 趋势未知 fail-open; BTC30d = 最近已完成日线 vs 30日前 (因果) |
+| **[U2] 空头涨段闸** | 仅超高分 | `lr_short/strategy.go` `pickThr` | 涨段 p<0.15(conf>0.85) 才开 (U2 落地 2026-10-01, E22 7/9段+0.115%PF1.32); BTC30d = 已完成日线 vs 30日前 (因果) |
 | **[G1] 多头三闸** | 0.90 + 共识 + 时段 | `engine/v2_bridge.go` `g1LongBlock` | ①rel12up≥**0.90**(flex thr) ②LR共识 p_up≥0.5 (同bar) ③北京21-23禁多 + **BTC30d涨段才开**(未知 fail-closed); E19分桶 21-23 多单n=63全亏 |
 | **[G1] BTC30d 因果趋势簿** | 30分钟节流 | `engine/btc_trend.go` | REST 1D×40 (GetCandles 丢未收盘bar=天然因果), trendFromDaily 单测覆盖 |
 | regime 定义 | **全池 24h 收益中位 > 0** | `engine/v2_bridge.go` (`feedRegime`/`poolRegime`/`medianOf`) | trailing 24h 已收盘 5m bar, 无未来函数; 窗口敏感性 6/12/24/48h 结论稳 (plan_robust) |
