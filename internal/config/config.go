@@ -21,9 +21,11 @@ type Strat struct {
 	Model   string  `json:"model"`
 	Side    string  `json:"side"`
 	Thr     float64 `json:"thr"`
-	// ThrUp 质量包: 涨regime(池24h中位>0)时的收紧门槛 (p < ThrUp → sell)。0=关闭双门槛。
+	// ThrUp [已废弃 2026-10-01 G1] 旧质量包涨regime收紧门槛; G1 改为 BTC30d涨段硬禁空。
 	ThrUp float64 `json:"thr_up"`
-	Exec  Exec    `json:"exec"`
+	// ThrStrong G1: 急跌段(池24h<-1%)放宽门槛 (p < ThrStrong → sell, conf>0.65)。0=关闭。
+	ThrStrong float64 `json:"thr_strong"`
+	Exec      Exec    `json:"exec"`
 }
 
 type Account struct {

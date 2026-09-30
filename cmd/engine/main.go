@@ -51,7 +51,7 @@ func main() {
 	if s := cfg.Strategies["lr_short"]; s.Enabled {
 		e := contract.ExecParams{SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
 			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct}
-		st, err := lr_short.New(s.Model, s.Thr, s.ThrUp, e)
+		st, err := lr_short.New(s.Model, s.Thr, s.ThrStrong, e)
 		if err != nil {
 			fmt.Println("[v2] lr_short fail:", err)
 			os.Exit(1)

@@ -37,6 +37,50 @@ type V2Bridge struct {
 	//   逐币评估时顺手登记, 取全池中位数 = 涨/跌regime (与 short-opt-lab 回测同口径)。
 	regimeMu  sync.Mutex
 	regimeRet map[string]float64
+
+	// [2026-10-01 G1] BTC30d 因果趋势 (engine/btc_trend.go 灌入):
+	//   >0=涨段 → 空头禁开 + 多头放行前置; ok=false → 多头fail-closed/空头fail-open。
+	btcMu  sync.RWMutex
+	btcChg float64
+	btcOK  bool
+}
+
+// SetBtcTrend 引擎侧趋势簿灌入 (refreshBtcTrend 成功后调用)。
+func (b *V2Bridge) SetBtcTrend(chg float64, ok bool) {
+	if b == nil {
+		return
+	}
+	b.btcMu.Lock()
+	b.btcChg, b.btcOK = chg, ok
+	b.btcMu.Unlock()
+}
+
+// g1LongBlock G1 多头三闸 (dl-profit-lab E21 因果回测: 0.80笔/天 +0.132%/笔 PF1.39
+//   6/9段 最差-0.18% B条款过线)。返回 ""=放行, 否则=拦截原因。
+//   ① 北京 21-23 点禁多 (E19 分桶: 21-23 多单n=63全亏, PF<1)
+//   ② BTC30d 涨段才开多 (只涨段; 未知 fail-closed)
+//   ③ LR 双模型共识 p_up>=0.5 (两模型特征独立, 共识降错误相关)
+func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool) string {
+	h := time.UnixMilli(nowMs).In(risk.AsiaShanghai).Hour()
+	if h == 21 || h == 22 {
+		return fmt.Sprintf("北京%d点在21-23禁多时段", h)
+	}
+	b.btcMu.RLock()
+	chg, ok := b.btcChg, b.btcOK
+	b.btcMu.RUnlock()
+	if !ok {
+		return "BTC30d趋势未知(预热中) fail-closed"
+	}
+	if chg <= 0 {
+		return fmt.Sprintf("BTC30d非涨段(%+.2f%%) 只涨段开多", chg*100)
+	}
+	if !lrOK {
+		return "LR共识缺失(同bar未出分) fail-closed"
+	}
+	if lrP < 0.5 {
+		return fmt.Sprintf("LR共识不通过(p_up=%.4f<0.5)", lrP)
+	}
+	return ""
 }
 
 // SetPortfolioStateProvider 注入组合快照供给器（引擎侧实现，见 portfolioStateForGates）。
@@ -90,12 +134,12 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
 			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
 		}
-		st, err := lr_short.New(resolve(s.Model), s.Thr, s.ThrUp, e)
+		st, err := lr_short.New(resolve(s.Model), s.Thr, s.ThrStrong, e)
 		if err != nil { // [非关键] degrade
 			logError("v2-bridge", "[v2桥] lr_short 加载失败(该侧关闭): %v", err)
 		} else {
 			b.lr = st
-			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_up=%.2f (涨regime收紧)", len(st.CoinList()), st.Threshold(), s.ThrUp)
+			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f (G1:急跌段放宽/BTC30d涨段禁空)", len(st.CoinList()), st.Threshold(), s.ThrStrong)
 		}
 	}
 	if s := cfg.Strategies["lgb_long"]; s.Enabled {
@@ -335,6 +379,9 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	nowMs := eval[len(eval)-1].Ts
 	// [2026-09-30 质量包] 登记本币24h收益并取全池中位 → 喂双门槛 (无未来函数)。
 	b.feedRegime(symbol, eval)
+	b.btcMu.RLock()
+	btcChg, btcOK := b.btcChg, b.btcOK
+	b.btcMu.RUnlock()
 	ctx := contract.MarketCtx{
 		Symbol:     symbol,
 		NowMs:      nowMs,
@@ -343,17 +390,34 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		C4H:        candlesToOHLC(c4H),
 		PoolMom:    poolMom,
 		PoolRet24h: b.poolRegime(),
+		Btc30dChg:  btcChg,
+		Btc30dOK:   btcOK,
 		Price:      currentPrice,
 	}
 
 	var sigS, sigL *contract.Signal
+	var lrP float64
+	var lrPOK bool
 	if b.lr != nil {
 		sigS = b.lr.Evaluate(ctx)
+		lrP, lrPOK = b.lr.LastP(symbol, nowMs) // [G1] 同bar LR p (共识闸)
 	}
 	if b.r12 != nil {
 		sigL = b.r12.Evaluate(ctx)
 	} else if b.lgb != nil {
 		sigL = b.lgb.Evaluate(ctx)
+	}
+	// [G1 2026-10-01] 多头三闸 (21-23禁/BTC30d涨段/LR共识) — E21 因果回测背书
+	if sigL != nil {
+		if why := b.g1LongBlock(nowMs, lrP, lrPOK); why != "" {
+			logInfo("v2-bridge", "[G1多闸] %s 拦截: %s", symbol, why)
+			sigL = nil
+		}
+	}
+	// [G1] 空头硬闸: BTC30d 涨段禁空 (lr_short.Evaluate 内已拦, 此处兜底 lgb 旧路径语义一致)
+	if sigS != nil && btcOK && btcChg > 0 {
+		logInfo("v2-bridge", "[G1空闸] %s 拦截: BTC30d涨段禁空", symbol)
+		sigS = nil
 	}
 	// 同币双命中 → 弃单（与旧 multi_strategy 一致）
 	if sigS != nil && sigL != nil {

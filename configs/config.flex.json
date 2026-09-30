@@ -13,7 +13,7 @@
    "model": "model_pack_mtf7b.json",
    "side": "sell",
    "thr": 0.3,
-   "thr_up": 0.25,
+   "thr_strong": 0.35,
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,
@@ -37,7 +37,7 @@
    "enabled": true,
    "model": "model_pack_lgb_long_rel12.json",
    "side": "buy",
-   "thr": 0.80,
+   "thr": 0.90,
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,

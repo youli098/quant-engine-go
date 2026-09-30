@@ -93,7 +93,12 @@ type MarketCtx struct {
 	// PoolRet24h 全池过去24h收益中位数 (trailing, 无未来函数)。
 	// 质量包双门槛的 regime 输入: >0=涨regime。engine/v2_bridge.go 灌入。
 	PoolRet24h float64
-	Price      float64
+	// Btc30dChg BTC 30天趋势 (最近【已完成】日线收盘 vs 30日前, 严格因果)。
+	//   >0=涨段: G1 空头禁开 / 多头放行前置条件。
+	// Btc30dOK=false = 未知(预热/API失败): 多头 fail-closed, 空头 fail-open。
+	Btc30dChg float64
+	Btc30dOK  bool
+	Price     float64
 }
 
 // OHLC 与 okx.Candle 字段对齐 (避免 internal 依赖 okx 包)

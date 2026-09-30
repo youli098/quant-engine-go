@@ -734,6 +734,9 @@ func (e *Engine) mainLoop() {
 					e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
 				}()
 			}
+			// [G1 2026-10-01] BTC30d 因果趋势簿 (内部30分钟节流, 单请求)。
+			// 首轮立即拉: 拉到前多头 fail-closed / 空头 fail-open。
+			e.refreshBtcTrend()
 		}
 		// if cycle%12 == 0 {
 		// 	if atomic.CompareAndSwapInt32(&e._refreshing15m, 0, 1) {

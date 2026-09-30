@@ -3,30 +3,42 @@ package lr_short
 
 import (
 	"fmt"
+	"sync"
 
 	"quant-engine/internal/contract"
 	"quant-engine/signal"
 )
 
 type Strategy struct {
-	pack  *LRPack
-	exec  contract.ExecParams
-	thr   float64 // p_long < thr → sell (跌/横盘 regime)
-	thrUp float64 // 质量包: 涨regime(池24h中位>0)收紧门槛; 0=关闭双门槛
+	pack      *LRPack
+	exec      contract.ExecParams
+	thr       float64 // p_long < thr → sell (基准: 平稳/弱跌)
+	thrStrong float64 // [G1] 急跌段(池24h<-1%)放宽门槛; 0=关闭
+
+	lastPMu sync.Mutex
+	lastP   map[string]lastPRec
 }
 
-// effThr 质量包双门槛 (2026-09-30 落地; 依据 exp179 预注册 + short-opt-lab 187天全闸门回测:
-//   质量包 0.70/0.75×TP16/360 = PF1.88, 10bp +0.162%/笔, 21bp 口径唯一为正 +0.049%):
-//   池 24h 中位收益 > 0 (涨regime) → 用 thrUp 收紧, 否则用 thr。
-//   thrUp <= 0 = 关闭双门槛 (恒用 thr, 向后兼容)。
-func effThr(thr, thrUp, poolRet24h float64) float64 {
-	if thrUp > 0 && poolRet24h > 0 {
-		return thrUp
+// lastPRec 同一评估bar的 LR p 缓存 (共识闸用; nowMs 不匹配=过期, 不许用)。
+type lastPRec struct {
+	p     float64
+	nowMs int64
+}
+
+// effThr G1 双门槛 (2026-10-01 落地; 依据 dl-profit-lab E21 因果回测:
+//   G1+21-23禁多 = 0.80笔/天, +0.132%/笔, PF1.39, 6/9段, 最差-0.18%, B条款过线):
+//   急跌段 (池24h < -1%) 动量延续 → 放宽到 thrStrong (conf>=0.65);
+//   其余 (平稳/弱跌) → thr (conf>=0.70)。
+//   thrStrong <= 0 = 关闭 (恒用 thr)。
+//   [注] 旧"涨regime收紧 thrUp"被 G1 的 BTC30d涨段硬禁空取代 (E21: 硬禁>收紧)。
+func effThr(thr, thrStrong, poolRet24h float64) float64 {
+	if thrStrong > 0 && poolRet24h < -0.01 {
+		return thrStrong
 	}
 	return thr
 }
 
-func New(packPath string, thr, thrUp float64, exec contract.ExecParams) (*Strategy, error) {
+func New(packPath string, thr, thrStrong float64, exec contract.ExecParams) (*Strategy, error) {
 	p, err := LoadLRPack(packPath)
 	if err != nil {
 		return nil, err
@@ -55,7 +67,30 @@ func New(packPath string, thr, thrUp float64, exec contract.ExecParams) (*Strate
 		exec.StakePct = def.StakePct
 	}
 	// MaxPosHint 0=用全局槽, 不回填
-	return &Strategy{pack: p, exec: exec, thr: thr, thrUp: thrUp}, nil
+	return &Strategy{pack: p, exec: exec, thr: thr, thrStrong: thrStrong, lastP: map[string]lastPRec{}}, nil
+}
+
+// LastP 取【同一评估bar】的 LR p_up (共识闸用)。nowMs 不匹配=过期 → ok=false。
+func (s *Strategy) LastP(sym string, nowMs int64) (float64, bool) {
+	if s == nil {
+		return 0, false
+	}
+	s.lastPMu.Lock()
+	defer s.lastPMu.Unlock()
+	rec, ok := s.lastP[sym]
+	if !ok || rec.nowMs != nowMs {
+		return 0, false
+	}
+	return rec.p, true
+}
+
+func (s *Strategy) storeP(sym string, nowMs int64, p float64) {
+	if s == nil {
+		return
+	}
+	s.lastPMu.Lock()
+	s.lastP[sym] = lastPRec{p: p, nowMs: nowMs}
+	s.lastPMu.Unlock()
 }
 
 func (s *Strategy) Name() string              { return "lr_short" }
@@ -86,9 +121,14 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	if err != nil {
 		return nil
 	}
+	s.storeP(ctx.Symbol, ctx.NowMs, p) // [G1] 共识闸用: 同bar缓存
 	// [P1-6] 每次真实推理都记扫描摘要，禁止只记过线信号 → 否则无信号窗口显示「0 次推理」
 	signal.RecordScanProb(p, 1.0-p)
-	thr := effThr(s.thr, s.thrUp, ctx.PoolRet24h) // 质量包: 涨regime收紧到 thrUp
+	// [G1 空头硬闸] BTC30d 涨段禁空 (E21: 硬禁优于 thrUp 收紧; 趋势未知=放行 fail-open)
+	if ctx.Btc30dOK && ctx.Btc30dChg > 0 {
+		return nil
+	}
+	thr := effThr(s.thr, s.thrStrong, ctx.PoolRet24h) // G1: 急跌段放宽 thrStrong
 	if p >= thr {
 		return nil
 	}
