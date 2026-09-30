@@ -292,7 +292,7 @@ REGISTRY = [
     ('U2 空头涨段闸在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'Btc30dOK && ctx\.Btc30dChg > 0'),
     ('U2 pickThr 三态在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'func pickThr\('),
     ('G1 多头三闸在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'func \(b \*V2Bridge\) g1LongBlock\('),
-    ('G1 共识闸在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'lrP < 0\.5'),
+    ('G1 共识闸在岗(E34=0.6)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'g1ConsensusMin = 0\.6'),
     ('G1 时段闸在岗(21-23禁多)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'h == 21 \|\| h == 22'),
     ('G1 BTC30d 因果趋势簿在岗', 'engine/btc_trend.go', 'grep', 'engine/btc_trend.go', r'func trendFromDaily\('),
     ('G1 趋势簿接线(主循环)', 'engine/engine_core.go', 'grep', 'engine/engine_core.go', r'e\.refreshBtcTrend\(\)'),

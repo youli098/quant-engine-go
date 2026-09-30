@@ -66,6 +66,9 @@ func (b *V2Bridge) SetBtcTrend(chg float64, ok bool) {
 	b.btcMu.Unlock()
 }
 
+// g1ConsensusMin [E34] LR 共识门槛: 副模型 p_up 必须 >= 此值才放多单 ("必须赞成", 非"不反对")。
+const g1ConsensusMin = 0.6
+
 // g1LongBlock G1 多头三闸 (dl-profit-lab E21 因果回测: 0.80笔/天 +0.132%/笔 PF1.39
 //   6/9段 最差-0.18% B条款过线)。返回 ""=放行, 否则=拦截原因。
 //   ① 北京 21-23 点禁多 (E19 分桶: 21-23 多单n=63全亏, PF<1)
@@ -88,8 +91,10 @@ func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool) string {
 	if !lrOK {
 		return "LR共识缺失(同bar未出分) fail-closed"
 	}
-	if lrP < 0.5 {
-		return fmt.Sprintf("LR共识不通过(p_up=%.4f<0.5)", lrP)
+	// [E34 2026-10-01] 共识门槛 0.5→0.6 ("不反对即过"→"必须赞成"): 训练段利润翻倍(+16→31%),
+	//   测试段+123→130%, 每笔+0.092→0.100%, 安全垫基本不动(-0.25→-0.30%)。全指标无伤。
+	if lrP < g1ConsensusMin {
+		return fmt.Sprintf("LR共识不通过(p_up=%.4f<%.2f)", lrP, g1ConsensusMin)
 	}
 	return ""
 }

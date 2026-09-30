@@ -86,11 +86,11 @@ func TestG1LongBlock(t *testing.T) {
 	if why := b.g1LongBlock(t10, 0.9, false); why == "" {
 		t.Fatalf("LR缺失必须拦(fail-closed)")
 	}
-	if why := b.g1LongBlock(t10, 0.49, true); why == "" {
-		t.Fatalf("LR p<0.5 必须拦")
+	if why := b.g1LongBlock(t10, 0.59, true); why == "" {
+		t.Fatalf("LR p<0.6 必须拦(弃权不放行)")
 	}
-	// 全过
-	if why := b.g1LongBlock(t10, 0.5, true); why != "" {
+	// 全过 (E34: 共识 0.6 "必须赞成")
+	if why := b.g1LongBlock(t10, 0.6, true); why != "" {
 		t.Fatalf("全条件满足必须放行, got %q", why)
 	}
 	_ = risk.AsiaShanghai // 时区口径锚定(与 risk sessionGate 同源)
