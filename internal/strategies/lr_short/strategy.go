@@ -9,12 +9,24 @@ import (
 )
 
 type Strategy struct {
-	pack *LRPack
-	exec contract.ExecParams
-	thr  float64 // p_long < thr → sell
+	pack  *LRPack
+	exec  contract.ExecParams
+	thr   float64 // p_long < thr → sell (跌/横盘 regime)
+	thrUp float64 // 质量包: 涨regime(池24h中位>0)收紧门槛; 0=关闭双门槛
 }
 
-func New(packPath string, thr float64, exec contract.ExecParams) (*Strategy, error) {
+// effThr 质量包双门槛 (2026-09-30 落地; 依据 exp179 预注册 + short-opt-lab 187天全闸门回测:
+//   质量包 0.70/0.75×TP16/360 = PF1.88, 10bp +0.162%/笔, 21bp 口径唯一为正 +0.049%):
+//   池 24h 中位收益 > 0 (涨regime) → 用 thrUp 收紧, 否则用 thr。
+//   thrUp <= 0 = 关闭双门槛 (恒用 thr, 向后兼容)。
+func effThr(thr, thrUp, poolRet24h float64) float64 {
+	if thrUp > 0 && poolRet24h > 0 {
+		return thrUp
+	}
+	return thr
+}
+
+func New(packPath string, thr, thrUp float64, exec contract.ExecParams) (*Strategy, error) {
 	p, err := LoadLRPack(packPath)
 	if err != nil {
 		return nil, err
@@ -43,7 +55,7 @@ func New(packPath string, thr float64, exec contract.ExecParams) (*Strategy, err
 		exec.StakePct = def.StakePct
 	}
 	// MaxPosHint 0=用全局槽, 不回填
-	return &Strategy{pack: p, exec: exec, thr: thr}, nil
+	return &Strategy{pack: p, exec: exec, thr: thr, thrUp: thrUp}, nil
 }
 
 func (s *Strategy) Name() string              { return "lr_short" }
@@ -76,7 +88,8 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	}
 	// [P1-6] 每次真实推理都记扫描摘要，禁止只记过线信号 → 否则无信号窗口显示「0 次推理」
 	signal.RecordScanProb(p, 1.0-p)
-	if p >= s.thr {
+	thr := effThr(s.thr, s.thrUp, ctx.PoolRet24h) // 质量包: 涨regime收紧到 thrUp
+	if p >= thr {
 		return nil
 	}
 	conf := 1.0 - p

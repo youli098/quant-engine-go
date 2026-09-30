@@ -13,6 +13,7 @@
    "model": "model_pack_mtf7b.json",
    "side": "sell",
    "thr": 0.3,
+   "thr_up": 0.25,
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,

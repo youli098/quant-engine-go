@@ -20,6 +20,8 @@
 | 入场阈值 `short_p_long` | **0.30** | `model_pack_mtf7b.json` (thresholds.short_p_long, 单行文件); `models/model_pack_mtf7b.json:45`; `configs/config.flex.json:15` (`"thr": 0.3`); 注释 `signal/lr_pack.go:33` | p_long < 0.30 开空 |
 | SL 公式 | **SL% = min(sl_atr × ATR14%, sl_cap_pct)** | `signal/lr_router.go:153-156` (`sl := lre.pack.Execution.SLAtr * atrPct`, cap 截断) | 训练端价格单位口径换算回 % |
 | SL 倍数 `sl_atr` | **8** | `model_pack_mtf7b.json` (execution.sl_atr); `models/model_pack_mtf7b.json:49`; `configs/config.flex.json:17`; 结构体 `signal/lr_pack.go:38` | |
+| 涨regime收紧门槛 `thr_up` | **0.25** | `configs/config.flex.json` (`strategies.lr_short.thr_up`); `internal/strategies/lr_short/strategy.go` (`effThr`) | 质量包双门槛: 池24h中位收益>0(涨) 时 p<0.25 (conf>0.75), 否则 p<0.30; 依据 exp179 预注册 + short-opt-lab 187天全闸门 (PF1.88, 21bp口径唯一为正) |
+| regime 定义 | **全池 24h 收益中位 > 0** | `engine/v2_bridge.go` (`feedRegime`/`poolRegime`/`medianOf`) | trailing 24h 已收盘 5m bar, 无未来函数; 窗口敏感性 6/12/24/48h 结论稳 (plan_robust) |
 | SL 上限 `sl_cap_pct` | **8** | `model_pack_mtf7b.json` (execution.sl_cap_pct); `models/model_pack_mtf7b.json:50`; `configs/config.flex.json:18`; `signal/lr_pack.go:39` | LEV10 强平距×0.8 |
 | TP 公式 | **TP% = tp_atr × ATR14% (无上限)** | `signal/lr_router.go:157` (`tp := lre.pack.Execution.TPAtr * atrPct`) | |
 | TP 倍数 `tp_atr` | **16** | `model_pack_mtf7b.json` (execution.tp_atr); `configs/config.flex.json:19`; `signal/lr_pack.go:40` | ⚠ `models/model_pack_mtf7b.json:51` 为 24 — 副本不一致, deploy_check B3 判 FAIL, 以 root pack (engine 实际加载) 为准 |

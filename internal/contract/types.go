@@ -90,7 +90,10 @@ type MarketCtx struct {
 	C1H     []OHLC
 	C4H     []OHLC
 	PoolMom [3]float64
-	Price   float64
+	// PoolRet24h 全池过去24h收益中位数 (trailing, 无未来函数)。
+	// 质量包双门槛的 regime 输入: >0=涨regime。engine/v2_bridge.go 灌入。
+	PoolRet24h float64
+	Price      float64
 }
 
 // OHLC 与 okx.Candle 字段对齐 (避免 internal 依赖 okx 包)

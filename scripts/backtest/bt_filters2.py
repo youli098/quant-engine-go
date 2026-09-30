@@ -24,6 +24,7 @@ CACHE = os.environ.get('BT_CACHE', os.path.join(_HERE, 'btcache'))
 OUT   = os.environ.get('BT_OUT', _HERE)
 
 THR      = 0.30
+THR_UP   = 0.25          # 质量包: 涨regime(池24h中位>0)收紧门槛 (2026-09-30)
 SL_ATR   = 8.0
 SL_CAP   = 8.0
 TP_ATR   = 16.0          # exp179 预注册验证口径(TP12已否决), 2026-09-30 定版

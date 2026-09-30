@@ -49,7 +49,7 @@ func TestExecPartialConfigBackfillsPerField(t *testing.T) {
 	  "execution": {"sl_atr": 8, "sl_cap_pct": 8, "tp_atr": 12, "max_hold_min": 240, "stake": 0.1, "max_pos": 5},
 	  "models": {"BTC-USDT-SWAP": {"w": [0,0,0,0,0,0,0], "b": 0}}
 	}`)
-	s, err := New(p, 0, contract.ExecParams{SLAtr: 3})
+	s, err := New(p, 0, 0, contract.ExecParams{SLAtr: 3})
 	if err != nil {
 		t.Fatal(err)
 	}

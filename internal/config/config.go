@@ -21,7 +21,9 @@ type Strat struct {
 	Model   string  `json:"model"`
 	Side    string  `json:"side"`
 	Thr     float64 `json:"thr"`
-	Exec    Exec    `json:"exec"`
+	// ThrUp 质量包: 涨regime(池24h中位>0)时的收紧门槛 (p < ThrUp → sell)。0=关闭双门槛。
+	ThrUp float64 `json:"thr_up"`
+	Exec  Exec    `json:"exec"`
 }
 
 type Account struct {
@@ -34,23 +36,23 @@ type Account struct {
 }
 
 type Gates struct {
-	SideLock         bool    `json:"side_lock"`
-	ConflictDrop     bool    `json:"conflict_drop"`
-	Session          bool    `json:"session"`
-	BtcUpPauseOn     bool    `json:"btc_up_pause_short_on"`
-	BtcUpPausePct    float64 `json:"btc_up_pause_pct"`
-	LossCooldownOn   bool    `json:"loss_cooldown_on"`
-	LossN            int     `json:"loss_n"`
-	LossBars         int     `json:"loss_bars"`
-	VolGateK         float64 `json:"vol_gate_k"`
-	ChaseShortOn     bool    `json:"chase_short_on"`
-	ChaseShortPct    float64 `json:"chase_short_pct"`
+	SideLock       bool    `json:"side_lock"`
+	ConflictDrop   bool    `json:"conflict_drop"`
+	Session        bool    `json:"session"`
+	BtcUpPauseOn   bool    `json:"btc_up_pause_short_on"`
+	BtcUpPausePct  float64 `json:"btc_up_pause_pct"`
+	LossCooldownOn bool    `json:"loss_cooldown_on"`
+	LossN          int     `json:"loss_n"`
+	LossBars       int     `json:"loss_bars"`
+	VolGateK       float64 `json:"vol_gate_k"`
+	ChaseShortOn   bool    `json:"chase_short_on"`
+	ChaseShortPct  float64 `json:"chase_short_pct"`
 }
 
 type Flex struct {
-	Account    Account           `json:"account"`
-	Strategies map[string]Strat  `json:"strategies"`
-	Gates      Gates             `json:"gates"`
+	Account    Account          `json:"account"`
+	Strategies map[string]Strat `json:"strategies"`
+	Gates      Gates            `json:"gates"`
 }
 
 func Load(path string) (*Flex, error) {
@@ -78,7 +80,7 @@ func (f *Flex) Risk() risk.Config {
 		Session: f.Gates.Session, SessionBuy: "6-23", SessionSell: "0-24",
 		BtcUpPauseShort: f.Gates.BtcUpPauseOn, BtcUpPausePct: f.Gates.BtcUpPausePct,
 		LossCooldown: f.Gates.LossCooldownOn, LossN: f.Gates.LossN, LossBars: f.Gates.LossBars,
-		VolGateK: f.Gates.VolGateK,
+		VolGateK:   f.Gates.VolGateK,
 		ChaseShort: f.Gates.ChaseShortOn, ChaseShortPct: f.Gates.ChaseShortPct,
 	}
 }

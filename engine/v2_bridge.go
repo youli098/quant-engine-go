@@ -5,6 +5,7 @@ package engine
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -31,6 +32,11 @@ type V2Bridge struct {
 	stateMu     sync.Mutex
 	stateCache  *risk.PortfolioState
 	stateCached time.Time
+
+	// [2026-09-30 质量包] 池 regime 簿: 每币过去24h收益(trailing, 5m已收盘bar),
+	//   逐币评估时顺手登记, 取全池中位数 = 涨/跌regime (与 short-opt-lab 回测同口径)。
+	regimeMu  sync.Mutex
+	regimeRet map[string]float64
 }
 
 // SetPortfolioStateProvider 注入组合快照供给器（引擎侧实现，见 portfolioStateForGates）。
@@ -77,19 +83,19 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 		}
 		return filepath.Join(baseDir, p)
 	}
-	b := &V2Bridge{pipe: risk.NewPipeline(cfg.Risk())}
+	b := &V2Bridge{pipe: risk.NewPipeline(cfg.Risk()), regimeRet: map[string]float64{}}
 
 	if s := cfg.Strategies["lr_short"]; s.Enabled {
 		e := contract.ExecParams{
 			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
 			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
 		}
-		st, err := lr_short.New(resolve(s.Model), s.Thr, e)
+		st, err := lr_short.New(resolve(s.Model), s.Thr, s.ThrUp, e)
 		if err != nil { // [非关键] degrade
 			logError("v2-bridge", "[v2桥] lr_short 加载失败(该侧关闭): %v", err)
 		} else {
 			b.lr = st
-			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f", len(st.CoinList()), st.Threshold())
+			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_up=%.2f (涨regime收紧)", len(st.CoinList()), st.Threshold(), s.ThrUp)
 		}
 	}
 	if s := cfg.Strategies["lgb_long"]; s.Enabled {
@@ -241,6 +247,48 @@ func candlesToOHLC(cs []okx.Candle) []contract.OHLC {
 	return out
 }
 
+// feedRegime 登记该币过去24h收益 (已收盘5m bar: last vs 288根前, 严格无未来函数)。
+//   首轮扫描逐币登记中位数样本渐长, 二轮起满员; 中位数对部分样本稳健。
+func (b *V2Bridge) feedRegime(symbol string, eval []okx.Candle) {
+	const back24h = 288 // 24h = 288 × 5m
+	if len(eval) < back24h+1 {
+		return
+	}
+	last := eval[len(eval)-1].Close
+	base := eval[len(eval)-1-back24h].Close
+	if base <= 0 || last <= 0 {
+		return
+	}
+	b.regimeMu.Lock()
+	b.regimeRet[symbol] = last/base - 1.0
+	b.regimeMu.Unlock()
+}
+
+// poolRegime 全池24h收益中位数 (numpy.median 语义: 偶数取中间两数均值; 空簿=0=跌regime默认)。
+func (b *V2Bridge) poolRegime() float64 {
+	b.regimeMu.Lock()
+	vals := make([]float64, 0, len(b.regimeRet))
+	for _, v := range b.regimeRet {
+		vals = append(vals, v)
+	}
+	b.regimeMu.Unlock()
+	return medianOf(vals)
+}
+
+// medianOf 中位数 (空=0)。独立纯函数便于单测。
+func medianOf(vals []float64) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	s := append([]float64(nil), vals...)
+	sort.Float64s(s)
+	n := len(s)
+	if n%2 == 1 {
+		return s[n/2]
+	}
+	return (s[n/2-1] + s[n/2]) / 2
+}
+
 // SaveGates 落盘 lgb_long_r12 滚动门状态 (Stop 时调用, 重启免重攒)
 func (b *V2Bridge) SaveGates() {
 	if b != nil && b.r12 != nil {
@@ -285,14 +333,17 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		return nil
 	}
 	nowMs := eval[len(eval)-1].Ts
+	// [2026-09-30 质量包] 登记本币24h收益并取全池中位 → 喂双门槛 (无未来函数)。
+	b.feedRegime(symbol, eval)
 	ctx := contract.MarketCtx{
-		Symbol:  symbol,
-		NowMs:   nowMs,
-		C5m:     candlesToOHLC(eval),
-		C1H:     candlesToOHLC(c1H),
-		C4H:     candlesToOHLC(c4H),
-		PoolMom: poolMom,
-		Price:   currentPrice,
+		Symbol:     symbol,
+		NowMs:      nowMs,
+		C5m:        candlesToOHLC(eval),
+		C1H:        candlesToOHLC(c1H),
+		C4H:        candlesToOHLC(c4H),
+		PoolMom:    poolMom,
+		PoolRet24h: b.poolRegime(),
+		Price:      currentPrice,
 	}
 
 	var sigS, sigL *contract.Signal
