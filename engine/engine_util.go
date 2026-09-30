@@ -234,6 +234,30 @@ func (e *Engine) alertNoteSignal() {
 	e.alertMu.Unlock()
 }
 
+// alertMarkSignal [2026-09-30] 信号去重: 同币同向在窗口内只放行一次, true=新信号。
+// 根因: 限价单没成交→币不进持仓→模型每30秒重发同一信号→频率告警被灌水(54/h vs 均值14/h)。
+// 窗口5分钟 < maker冷却15分钟, 不损失重试能力(反正冷却期内也下不了单)。
+func (e *Engine) alertMarkSignal(key string) bool {
+	now := time.Now()
+	e.alertMu.Lock()
+	defer e.alertMu.Unlock()
+	if e.sigSeen == nil {
+		e.sigSeen = map[string]time.Time{}
+	}
+	if t, ok := e.sigSeen[key]; ok && now.Sub(t) < 5*time.Minute {
+		return false // 窗口内重复, 压制
+	}
+	e.sigSeen[key] = now
+	if len(e.sigSeen) > 512 { // 偶尔清过期防泄漏
+		for k, t := range e.sigSeen {
+			if now.Sub(t) >= 5*time.Minute {
+				delete(e.sigSeen, k)
+			}
+		}
+	}
+	return true
+}
+
 // checkSignalRateAlert [P2-10②] 信号频率异常告警(只打日志):
 //   - 本小时信号数 > 最近24个整小时滑动均值 × 3
 //   - 连续 2 个整小时 0 信号

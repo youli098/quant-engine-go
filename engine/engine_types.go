@@ -154,6 +154,7 @@ type Engine struct {
 	sigHourTick  time.Time  // 上次告警检查时间(用于停机空窗检测)
 	sigHourCount int        // 当前小时过线信号数
 	sigHourHist  []float64  // 滑动窗口: 最近24个整小时的信号数(自适应均值基准, 不硬编码)
+	sigSeen      map[string]time.Time // [2026-09-30] 信号去重: (币|方向)→上次放行时刻(同信号30秒重发曾灌水频率告警54/h)
 	sigZeroRun   int        // 连续0信号的完整小时数
 	alertLossChk time.Time  // 日亏损检查节流(60s一次 DB 查询)
 }

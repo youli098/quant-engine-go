@@ -204,6 +204,10 @@ func (e *Engine) scanCycle() {
 				return
 			}
 			e._scanEval.Add(1)
+			// [2026-09-30 信号去重] 同币同向5分钟内只放行一次(去重先于计数, 告警不再被重发灌水)
+			if !e.alertMarkSignal(sig.Symbol + "|" + sig.Direction) {
+				return
+			}
 			e._scanSig.Add(1)
 			e.alertNoteSignal() // [P2-10②] 信号频率告警计数(只计数, 无副作用)
 
