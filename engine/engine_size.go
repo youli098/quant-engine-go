@@ -50,6 +50,16 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	}
 	// 最终杠杆
 	lever := base * balFactor * sigFactor * posFactor * volFactor
+	// [2026-09-30] 杠杆让位止损(用户: 杠杆必须动态+止损要放宽): 动态因子不动, 但杠杆被"止损所需空间"封顶。
+	// 止损=8×ATR(封顶8%, 与sl_atr8/sl_cap8口径一致)必须放进强平距离内, 否则先强平后止损
+	// (ONE案例: SL挂强平外=白挂+罚款1.73U; LIT案例: 15x下止损被压到5%档9分钟被噪音扫掉)。
+	// 例: ATR=3%→止损8%顶格→杠杆自动≤9x(强平距~11%>8%从容); ATR=0.5%→止损4%→15x不受限。
+	if sig != nil && sig.AtrPct > 0 {
+		slWant := math.Min(sig.AtrPct*8.0/100.0, 0.08) // 目标止损宽度(小数)
+		if levCapForSL := math.Floor(1.0/(slWant*1.2 + 0.005)); levCapForSL < lever {
+			lever = levCapForSL
+		}
+	}
 	// 杠杆优先，止损跟着杠杆走（不反过来用SL卡杠杆）。
 	// clampSLToLiquidation 会在开仓时根据实际杠杆自适应SL宽度。
 	const maxLeverHard = 15.0 // [2026-09-30] 恢复动态杠杆(用户拍板去掉10x上限): 动态算法 base15×因子, 此处仅防飞出15
