@@ -72,16 +72,26 @@ func (e *Engine) checkL1Stops() {
 	//   避免持仓N个→N次REST调用(原错写: 循环内每币调一次)。持仓≤6币×每2秒1次REST << 限额。
 	// REST失败(极端: OKX异常)时, md仍nil, 下方fallback到WS缓存(allPrices[sym])。
 	markPxMap := make(map[string]float64)
-	if posData, posErr := e.client.GetPositions("SWAP"); posErr == nil {
-		for _, p := range posData {
-			if p.MarkPrice > 0 {
-				markPxMap[p.Symbol] = p.MarkPrice
+	// [2026-09-30 监控无缝化] 3秒短闸: 节点慢/看门狗切换瞬间 GetPositions 挂满10秒客户端超时
+	// = 监控整轮停摆(用户现场: "持仓监控啥的半天没出来")。超时立刻WS缓存价兜底, 监控行照打,
+	// 引擎对节点状况/切换零感知 —— 切换要"无缝"是引擎侧不许停, 不是看门狗不许切。
+	mapCh := make(chan map[string]float64, 1)
+	go func() {
+		m := make(map[string]float64)
+		if d, err := e.client.GetPositions("SWAP"); err == nil {
+			for _, p := range d {
+				if p.MarkPrice > 0 {
+					m[p.Symbol] = p.MarkPrice
+				}
 			}
 		}
-	} else {
-		// [P2-13] 原静默吞错: markPx 拿不到时退化用WS缓存价, 排查"盈亏对不上"时无从得知
+		mapCh <- m
+	}()
+	select {
+	case markPxMap = <-mapCh:
+	case <-time.After(3 * time.Second):
 		logWarnThrottled("err-l1-markpx", 60*time.Second, "engine-price",
-			"[L1] GetPositions(markPx) REST失败, 本轮用WS缓存价兜底: %v", posErr)
+			"[L1] GetPositions(markPx) 3s短闸超时(节点慢/切换中), 本轮WS缓存价兜底")
 	}
 
 	// [2026-09-08 修复] 心跳节流改为每轮一次: 原实现循环内每打印一条就刷新全局_lastMonitorLog,
