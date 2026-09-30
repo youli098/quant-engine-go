@@ -26,10 +26,10 @@ type lastPRec struct {
 	nowMs int64
 }
 
-// pickThr [E24 2026-10-01] 空单门槛三态 (因果回测四档: 0.82=0.91笔/天 +0.114%/笔 PF1.32 7/9段,
-//   涨段空72→124笔翻倍而质量零损失; 0.80 档每笔跌破0.1% 勿放宽):
-//   BTC30d 涨段: thrUp<=0 → 全禁(T4语义); thrUp>0 → 收紧到 thrUp (conf>=0.82=thrUp 0.18, 不得放宽于基准)。
-//     高分空单抓局部见顶 +0.10~0.12%/笔≈主场水平; 0.82 是质量悬崖边的甜点。
+// pickThr [S3 2026-10-01] 空单门槛三态 (裁判=BTC30d 与 本币30d 双涨才收紧):
+//   upBoth=true: thrUp<=0 → 全禁(T4); thrUp>0 → 收紧到 thrUp (现役0.15=conf0.85, 不得放宽于基准)。
+//   upBoth=false/未知: 基准 effThr (急跌 thrStrong=0.35, 其余 0.30)。
+//   E28: 该"每币有发言权"设计是用户理论主张, OOS总利润+103% vs S1 +74%; E29: 日线采样保留~90%效果。
 //   非涨段/趋势未知: effThr (急跌 thrStrong=0.35, 其余 thr=0.30; 未知 fail-open)。
 //   [边界注] 回测口径 conf>=0.85 (p<=0.15) 含边界; 此处 p>=thr 拒绝, p=0.15 恰好拒绝 —— 浮点恰等于0.15为零测度, 可忽略。
 func pickThr(thr, thrStrong, thrUp, poolRet24h float64, btcUp bool) (float64, bool) {
@@ -145,9 +145,11 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	s.storeP(ctx.Symbol, ctx.NowMs, p) // [G1] 共识闸用: 同bar缓存
 	// [P1-6] 每次真实推理都记扫描摘要，禁止只记过线信号 → 否则无信号窗口显示「0 次推理」
 	signal.RecordScanProb(p, 1.0-p)
-	// [U2 空头闸] BTC30d 涨段: 只准超高分(conf>=0.85, thrUp=0.15); thrUp=0=全禁(T4)。
-	//   趋势未知=基准门槛 fail-open (E22 因果口径)。
-	thr, allow := pickThr(s.thr, s.thrStrong, s.thrUp, ctx.PoolRet24h, ctx.Btc30dOK && ctx.Btc30dChg > 0)
+	// [S3 空单裁判 2026-10-01] 双涨(BTC30d涨 且 本币30d涨)才收紧 thrUp, 其余放行。
+	//   任一趋势未知 = fail-open 按非涨 (不收紧)。
+	//   E28/29 OOS: 日线口径 2.74笔/天 +0.069%/笔, 总利润+103% (S1对照+74%); 必须限价maker纪律。
+	upBoth := ctx.Btc30dOK && ctx.Btc30dChg > 0 && ctx.Coin30dOK && ctx.Coin30dChg > 0
+	thr, allow := pickThr(s.thr, s.thrStrong, s.thrUp, ctx.PoolRet24h, upBoth)
 	if !allow || p >= thr {
 		return nil
 	}

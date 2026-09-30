@@ -43,6 +43,17 @@ type V2Bridge struct {
 	btcMu  sync.RWMutex
 	btcChg float64
 	btcOK  bool
+
+	// [S3 2026-10-01] 每币30d趋势供给器 (engine.coinTrendBook 注入)。
+	coinTrendFn func(sym string) (float64, bool)
+}
+
+// SetCoinTrendProvider 注入每币趋势供给 (engine/coin_trend.go)。
+func (b *V2Bridge) SetCoinTrendProvider(fn func(string) (float64, bool)) {
+	if b == nil {
+		return
+	}
+	b.coinTrendFn = fn
 }
 
 // SetBtcTrend 引擎侧趋势簿灌入 (refreshBtcTrend 成功后调用)。
@@ -382,6 +393,10 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	b.btcMu.RLock()
 	btcChg, btcOK := b.btcChg, b.btcOK
 	b.btcMu.RUnlock()
+	coinChg, coinOK := 0.0, false
+	if b.coinTrendFn != nil {
+		coinChg, coinOK = b.coinTrendFn(symbol)
+	}
 	ctx := contract.MarketCtx{
 		Symbol:     symbol,
 		NowMs:      nowMs,
@@ -392,6 +407,8 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		PoolRet24h: b.poolRegime(),
 		Btc30dChg:  btcChg,
 		Btc30dOK:   btcOK,
+		Coin30dChg: coinChg,
+		Coin30dOK:  coinOK,
 		Price:      currentPrice,
 	}
 
@@ -407,18 +424,16 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	} else if b.lgb != nil {
 		sigL = b.lgb.Evaluate(ctx)
 	}
-	// [G1 2026-10-01] 多头三闸 (21-23禁/BTC30d涨段/LR共识) — E21 因果回测背书
+	// [U3 2026-10-01] 多头三闸不变 (21-23禁/BTC30d涨段/LR共识) — 多头裁判维持BTC (E28隔离变量口径)
 	if sigL != nil {
 		if why := b.g1LongBlock(nowMs, lrP, lrPOK); why != "" {
 			logInfo("v2-bridge", "[G1多闸] %s 拦截: %s", symbol, why)
 			sigL = nil
 		}
 	}
-	// [G1] 空头硬闸: BTC30d 涨段禁空 (lr_short.Evaluate 内已拦, 此处兜底 lgb 旧路径语义一致)
-	if sigS != nil && btcOK && btcChg > 0 {
-		logInfo("v2-bridge", "[G1空闸] %s 拦截: BTC30d涨段禁空", symbol)
-		sigS = nil
-	}
+	// [S3 2026-10-01] 空单裁判唯一权威 = lr_short.pickThr (双涨收紧 thrUp, 其余放行)。
+	//   [事故档案] 此处曾有"BTC涨段硬禁空"兜底块(G1时代), 把 U2/E24 的涨段放行整个架空 —— 已删。
+	//   严禁在此层再加方向性拦截; 裁判逻辑改动一律走 pickThr + 单测。
 	// 同币双命中 → 弃单（与旧 multi_strategy 一致）
 	if sigS != nil && sigL != nil {
 		return nil

@@ -14,7 +14,7 @@
    "side": "sell",
    "thr": 0.3,
    "thr_strong": 0.35,
-   "thr_up": 0.18,
+   "thr_up": 0.15,
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,

@@ -40,6 +40,29 @@ func TestTrendFromDaily(t *testing.T) {
 	}
 }
 
+// [S3] coinTrendBook: get/update/stale 语义 + 未灌=未知。
+func TestCoinTrendBook(t *testing.T) {
+	b := &coinTrendBook{m: map[string]*coinTrendEntry{}}
+	if _, ok := b.get("X"); ok {
+		t.Fatalf("未灌必须 ok=false")
+	}
+	b.update("X", 0.05, true)
+	if chg, ok := b.get("X"); !ok || chg != 0.05 {
+		t.Fatalf("灌后应命中: %.3f %v", chg, ok)
+	}
+	b.update("X", -0.01, false)
+	if _, ok := b.get("X"); ok {
+		t.Fatalf("ok=false 须透传")
+	}
+	st := b.stale([]string{"X", "Y"}, 5, -1) // minAge=-1 → 恒陈旧(测试时序无关, 防flaky)
+	if len(st) != 2 {
+		t.Fatalf("stale 应含 X,Y: %v", st)
+	}
+	if st2 := b.stale([]string{"X"}, 5, 3600000); len(st2) != 0 {
+		t.Fatalf("1h内刚灌的不该陈旧: %v", st2)
+	}
+}
+
 // [G1] g1LongBlock 三闸全表: 时段/BTC30d/LR共识, fail-closed 语义。
 func TestG1LongBlock(t *testing.T) {
 	b := &V2Bridge{}

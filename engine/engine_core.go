@@ -453,6 +453,8 @@ func (e *Engine) Start() error {
 				}()
 			}
 			e.addLog("[缓存] 4H预热结束, 5m/1H 后台刷新已启动")
+			// [S3 2026-10-01] 每币30d趋势启动灌簿 (限速~4/s, 419币≈2分钟)
+			go e.seedCoinTrends()
 		}()
 		var warmMu sync.Mutex
 		warmed := 0
@@ -737,6 +739,8 @@ func (e *Engine) mainLoop() {
 			// [G1 2026-10-01] BTC30d 因果趋势簿 (内部30分钟节流, 单请求)。
 			// 首轮立即拉: 拉到前多头 fail-closed / 空头 fail-open。
 			e.refreshBtcTrend()
+			// [S3 2026-10-01] 每币30d趋势簿轮询 (每分钟2币, 全池≈3.5h一轮)
+			e.refreshCoinTrends()
 		}
 		// if cycle%12 == 0 {
 		// 	if atomic.CompareAndSwapInt32(&e._refreshing15m, 0, 1) {

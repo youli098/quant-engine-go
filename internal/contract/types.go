@@ -98,7 +98,11 @@ type MarketCtx struct {
 	// Btc30dOK=false = 未知(预热/API失败): 多头 fail-closed, 空头 fail-open。
 	Btc30dChg float64
 	Btc30dOK  bool
-	Price     float64
+	// Coin30dChg 本币30天趋势 (同口径)。[S3] 空单裁判=BTC涨 且 本币涨 才收紧 (双涨)。
+	// Coin30dOK=false → fail-open (按非涨处理, 不收紧)。
+	Coin30dChg float64
+	Coin30dOK  bool
+	Price      float64
 }
 
 // OHLC 与 okx.Candle 字段对齐 (避免 internal 依赖 okx 包)
