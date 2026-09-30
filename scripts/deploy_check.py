@@ -282,7 +282,7 @@ REGISTRY = [
     ('flex 杠杆 leverage', '10', 'json', 'configs/config.flex.json', 'account.leverage=10'),
     ('flex lr_short 入场 thr', '0.3', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.3'),
     ('flex lr_short thr_strong(G1急跌)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
-    ('flex lr_short thr_up(U2涨段超高分)', '0.15', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.15'),
+    ('flex lr_short thr_up(E24涨段空0.82)', '0.18', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.18'),
     ('flex lgb_long_r12 thr(G1)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.9'),
     ('双门槛 effThr 在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'func effThr\('),
     ('U2 空头涨段闸在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'Btc30dOK && ctx\.Btc30dChg > 0'),
