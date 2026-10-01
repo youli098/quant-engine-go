@@ -336,8 +336,10 @@ func (e *Engine) scanCycle() {
 		return
 	}
 
-	// [P1-5] 显式口径: margin = 权益 × stake_pct(0.10), 不再走 config margin_per_pos_pct。
-	targetPerPos := totalEquity * StakePct
+	// [2026-10-01 用户拍板] 单仓资金换回昨天口径: margin = 权益 × 0.5(名义50%)×强度×余额因子,
+	//   再被下方"权益/槽数×0.95"封顶压到 ~19% 权益/仓 —— 与昨天实盘(赚钱的234版时期)一致。
+	//   原因: 大保证金=超额保证金 → 强平价被推远(10%口径时强平贴身, INFQ 1.3%强平送钱)。
+	targetPerPos := totalEquity * 0.5
 	// [2026-08-17 修复] 统一用 totalEq 算每仓保证金（不再卡 paperBal）
 	// 满仓时 paperBal 极低 → availPerSlot 远小于 targetPerPos → 新仓保证金缩水
 	fixedMarginPerPos := targetPerPos
