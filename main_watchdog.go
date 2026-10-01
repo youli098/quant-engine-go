@@ -10,12 +10,12 @@ import (
 // [2026-10-01 P0-3] 硬编码路径改 env 配置(原 16-17 行写死两台机器的绝对路径,
 // 换机器/挪目录即静默失效)。两个变量都带默认值(=原硬编码路径, 行为不变), 可用 env 覆盖:
 //
-//	QUANT_WATCHDOG_PY  看门狗脚本路径   默认 C:/Users/A/Desktop/text/proxy-watchdog/proxy_watchdog.py
+//	QUANT_WATCHDOG_PY  看门狗脚本路径   默认 <项目目录>/proxy-watchdog/proxy_watchdog.py (2026-10-01 随项目内迁)
 //	QUANT_PYTHONW      pythonw 解释器  默认 D:\python3.13.7\pythonw.exe (隐藏运行)
 //
 // 找不到一律 logWarn 说明原因和所查路径, 不再静默跳过/静默回退。
 const (
-	defaultWatchdogScript = `C:/Users/A/Desktop/text/proxy-watchdog/proxy_watchdog.py`
+	defaultWatchdogScript = `C:/Users/A/Desktop/text/quant-engine-go-v2-refactor/proxy-watchdog/proxy_watchdog.py`
 	defaultPythonw        = `D:\python3.13.7\pythonw.exe`
 )
 
