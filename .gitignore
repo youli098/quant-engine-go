@@ -20,3 +20,4 @@ trades.db*
 engine.log
 alerts.log
 *.exe~
+proxy-watchdog/
