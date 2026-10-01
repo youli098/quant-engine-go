@@ -185,7 +185,7 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
 			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
 		}
-		st, err := lgb_long_r12.New(resolve(s.Model), s.Thr, e)
+		st, err := lgb_long_r12.New(resolve(s.Model), s.Thr, s.ThrHi, e)
 		if err != nil { // [非关键] degrade
 			logError("v2-bridge", "[v2桥] lgb_long_r12 加载失败(该侧关闭): %v", err)
 		} else {
@@ -277,6 +277,12 @@ func (e *Engine) portfolioStateForGates() risk.PortfolioState {
 	}
 	if e.executor != nil {
 		st.Held, st.CdUntil, st.LossStreak, st.OpenCount = e.executor.RiskStateSnapshot()
+		// [A方案] 多单床位: 统计当前多单数供 maxLongPosGate 用
+		for _, p := range e.executor.GetPositions() {
+			if p.Side == "buy" {
+				st.LongCount++
+			}
+		}
 	}
 	st.MaxPos = e.getDynamicMaxPos()
 	st.Equity = e.getTotalEq()

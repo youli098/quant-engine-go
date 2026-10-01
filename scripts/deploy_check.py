@@ -297,7 +297,8 @@ REGISTRY = [
     ('S3 每币趋势簿在岗', 'engine/coin_trend.go', 'grep', 'engine/coin_trend.go', r'func \(b \*coinTrendBook\) get\('),
     ('S3 趋势簿接线(主循环)', 'engine/engine_core.go', 'grep', 'engine/engine_core.go', r'e\.refreshCoinTrends\(\)'),
     ('S3 供给器接线(桥)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'func \(b \*V2Bridge\) SetCoinTrendProvider\('),
-    ('flex lgb_long_r12 thr(G1)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.9'),
+    ('flex lgb_long_r12 thr(A方案带下限)', '0.85', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.85'),
+    ('flex lgb_long_r12 thr_hi(A方案带上限)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr_hi=0.9'),
     ('双门槛 effThr 在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'func effThr\('),
     ('U2 空头涨段闸在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'Btc30dOK && ctx\.Btc30dChg > 0'),
     ('U2 pickThr 三态在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'func pickThr\('),
@@ -361,6 +362,8 @@ FLEX_GATES_EXPECTED = {
     'vol_gate_k': 0,
     'chase_short_on': False,
     'chase_short_pct': 1.5,
+    'btc_day_long_on': True,
+    'max_long_pos': 2,
 }
 
 

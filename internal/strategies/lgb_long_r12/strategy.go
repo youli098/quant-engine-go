@@ -86,11 +86,12 @@ type Strategy struct {
 	pack  *lgb_long.LGBLongPack
 	exec  contract.ExecParams
 	floor float64  // 分数下限 [真源=config.flex thr; <=0 走 minScoreFloor 默认]
+	ceil  float64  // 分数上限 [A方案 2026-10-01] config.flex thr_hi; 0=无上限。0.85-0.90带=多单赚钱带(拒0.90+狂热尾巴)
 	gates sync.Map // symbol → *perCoinGate
 }
 
 // New 加载 rel12 模型包 (格式与 lgb_long pack 同构).
-func New(packPath string, floor float64, exec contract.ExecParams) (*Strategy, error) {
+func New(packPath string, floor, ceil float64, exec contract.ExecParams) (*Strategy, error) {
 	p, err := lgb_long.LoadLGBLongPack(packPath)
 	if err != nil {
 		return nil, err
@@ -132,7 +133,7 @@ func New(packPath string, floor float64, exec contract.ExecParams) (*Strategy, e
 	if th := p.Thresholds; th.LongP > 0 && th.LongP != floor {
 		log.Printf("[r12参数] ⚠ pack.best_thresholds.long=%.2f 与生效下限 %.2f 漂移 — 以 config.flex thr 为准", th.LongP, floor)
 	}
-	s := &Strategy{pack: p, exec: exec, floor: floor}
+	s := &Strategy{pack: p, exec: exec, floor: floor, ceil: ceil}
 	// [2026-09-27 P0] 恢复门历史 + 周期落盘 — 否则重启清零, 门永远开不了
 	s.LoadGates()
 	s.startGatePersist()
@@ -232,6 +233,9 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	//   环形覆盖 ~300 次评估后污染样本全部替换.
 	if p < s.floor {
 		return nil
+	}
+	if s.ceil > 0 && p >= s.ceil {
+		return nil // [A方案] 分数带上限: 0.90+狂热尾巴拒(分桶实证=亏钱档)
 	}
 	if gv, _ := s.gates.LoadOrStore(ctx.Symbol, &perCoinGate{}); gv != nil {
 		if !gv.(*perCoinGate).observe(p) {

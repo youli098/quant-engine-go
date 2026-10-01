@@ -21,6 +21,7 @@ type PortfolioState struct {
 	NsPerDayBar   int64
 	BtcVolRatio   float64 // BTC 1h 振幅/ATR%; 0=无数据
 	Conflict      bool    // 本 bar 多空同响 (conflictGate 读取)
+	LongCount     int     // [A方案] 当前多单数 (maxLongPosGate 读取)
 }
 
 // Gate 纯函数门: 不做 IO
@@ -45,6 +46,8 @@ type Config struct {
 	VolGateK           float64 `json:"vol_gate_k"` // 0=off
 	ChaseShort         bool    `json:"chase_short"`
 	ChaseShortPct      float64 `json:"chase_short_pct"`
+	BtcDayLongOn       bool    `json:"btc_day_long_on"` // [A方案] 只在 BTC 当日涨时开多
+	MaxLongPos         int     `json:"max_long_pos"`    // [A方案] 多单床位上限; 0=不限
 }
 
 // Default 现役对齐默认: G4/G5 ON, G3/G6/G7 OFF (回测证据见 spec)
@@ -71,6 +74,8 @@ func NewPipeline(cfg Config) *Pipeline {
 		conflictGate{on: cfg.ConflictDrop},
 		sessionGate{on: cfg.Session, buy: cfg.SessionBuy, sell: cfg.SessionSell},
 		btcUpPauseShortGate{on: cfg.BtcUpPauseShort, pct: cfg.BtcUpPausePct},
+		btcDayLongGate{on: cfg.BtcDayLongOn},   // [A方案] 多单只在BTC涨日(回测判赢格)
+		maxLongPosGate{max: cfg.MaxLongPos},    // [A方案] 多单床位(保空单床位)
 		lossCooldownGate{on: cfg.LossCooldown, n: cfg.LossN, bars: cfg.LossBars},
 		// vol/chase 默认配置控制, 实现见 gate_optional.go
 		volGateKGate{k: cfg.VolGateK},

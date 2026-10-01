@@ -68,6 +68,43 @@ func (g btcUpPauseShortGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 	return true, ""
 }
 
+// btcDayLongGate [A方案 2026-10-01] 多单只在 BTC 当日涨时开 (回测判赢格: rel12up 多单仅涨日赚钱)。
+//   与 btcUpPauseShortGate 对称: 该门管空(BTC涨2%禁空), 本门管多(BTC跌日禁多)。
+//   fail-open: 无 BTC 数据不拦 (与现役门一致)。
+type btcDayLongGate struct{ on bool }
+
+func (g btcDayLongGate) Name() string  { return "btc_day_long" }
+func (g btcDayLongGate) Enabled() bool { return g.on }
+func (g btcDayLongGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if sig.Side != contract.SideBuy {
+		return true, ""
+	}
+	if st.BtcDayOpen <= 0 || st.BtcPrice <= 0 {
+		return true, ""
+	}
+	chg := (st.BtcPrice/st.BtcDayOpen - 1) * 100
+	if chg < 0 {
+		return false, fmt.Sprintf("BTC day %+.2f%% < 0", chg)
+	}
+	return true, ""
+}
+
+// maxLongPosGate [A方案 2026-10-01] 多单床位上限 (默认2): 保赚钱空单的床位, 防多单挤仓。
+//   max<=0 = 不限。
+type maxLongPosGate struct{ max int }
+
+func (g maxLongPosGate) Name() string  { return "max_long_pos" }
+func (g maxLongPosGate) Enabled() bool { return g.max > 0 }
+func (g maxLongPosGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if sig.Side != contract.SideBuy {
+		return true, ""
+	}
+	if st.LongCount >= g.max {
+		return false, fmt.Sprintf("多单床位满 %d/%d", st.LongCount, g.max)
+	}
+	return true, ""
+}
+
 type lossCooldownGate struct {
 	on   bool
 	n    int

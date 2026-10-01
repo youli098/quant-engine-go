@@ -21,6 +21,9 @@ type Strat struct {
 	Model   string  `json:"model"`
 	Side    string  `json:"side"`
 	Thr     float64 `json:"thr"`
+	// ThrHi [A方案 2026-10-01] 多单分数带上限: thr <= p < thr_hi 才开多 (0.85-0.90带=赚钱带,
+	//   拒 0.90+ 狂热尾巴)。0=无上限。仅 lgb_long_r12 使用。
+	ThrHi float64 `json:"thr_hi"`
 	// ThrUp [S3 2026-10-01] 双涨(BTC30d涨 且 本币30d涨)空单门槛: p<ThrUp(conf>0.85 严格>, 现役0.15)才放行;
 	//   0=双涨全禁(T4)。[真话] 不是"BTC涨段禁空"(硬禁已删), 非双涨/趋势未知走基准 thr。
 	ThrUp float64 `json:"thr_up"`
@@ -50,6 +53,8 @@ type Gates struct {
 	VolGateK       float64 `json:"vol_gate_k"`
 	ChaseShortOn   bool    `json:"chase_short_on"`
 	ChaseShortPct  float64 `json:"chase_short_pct"`
+	BtcDayLongOn   bool    `json:"btc_day_long_on"` // [A方案] 多单只在BTC当日涨时开
+	MaxLongPos     int     `json:"max_long_pos"`    // [A方案] 多单床位上限; 0=不限
 }
 
 type Flex struct {
@@ -85,5 +90,6 @@ func (f *Flex) Risk() risk.Config {
 		LossCooldown: f.Gates.LossCooldownOn, LossN: f.Gates.LossN, LossBars: f.Gates.LossBars,
 		VolGateK:   f.Gates.VolGateK,
 		ChaseShort: f.Gates.ChaseShortOn, ChaseShortPct: f.Gates.ChaseShortPct,
+		BtcDayLongOn: f.Gates.BtcDayLongOn, MaxLongPos: f.Gates.MaxLongPos,
 	}
 }

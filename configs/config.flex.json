@@ -35,10 +35,11 @@
    }
   },
   "lgb_long_r12": {
-   "enabled": true,
-   "model": "model_pack_lgb_long_rel12.json",
-   "side": "buy",
-   "thr": 0.90,
+  "enabled": true,
+  "model": "model_pack_lgb_long_rel12.json",
+  "side": "buy",
+  "thr": 0.85,
+  "thr_hi": 0.9,
    "exec": {
     "sl_atr": 8,
     "sl_cap_pct": 8,
@@ -50,6 +51,8 @@
  "gates": {
   "side_lock": true,
   "conflict_drop": true,
+  "btc_day_long_on": true,
+  "max_long_pos": 2,
   "session": false,
   "btc_up_pause_short_on": true,
   "btc_up_pause_pct": 2.0,
