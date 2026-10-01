@@ -2,9 +2,11 @@ package main
 
 import (
 	osSignal "os/signal"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -37,6 +39,29 @@ func logError(module, format string, args ...interface{}) {
 	log.Printf("[ERROR] [%s] %s", module, fmt.Sprintf(format, args...))
 }
 
+// httpSrv 全局 HTTP 服务器句柄: 退出信号处理器需要它来做优雅关停,
+// 否则 http.ListenAndServe 永久阻塞, 进程收了信号也退不出去 (P0-3)。
+var httpSrv *http.Server
+
+// main 启动顺序 [2026-10-01 修正] —— 以本函数实际代码为准 (README 2.3 的顺序已过时):
+//
+//	看门狗最先(startProxyWatchdog + watchdogHeartbeat)
+//	→ config(config.Load + "注入前快照"日志)
+//	→ risk(applyRiskConfig → signal.ReloadRiskParams, 顺序不可换)
+//	→ pack(QUANT_SIGNAL=lr: model_pack_mtf7b; ml: v6 模型)
+//	→ db(trades.db)
+//	→ engine(engine.New + SetDemoMode + SetLREngine/SetMLEngine + 配置指纹)
+//	→ bridge(QUANT_V2: v2 桥 SetV2Bridge + 扫描阈值注入)
+//	→ reconcile(engine.StartReconcileHook, 每24h只读对账)
+//	→ HTTP(:8081, ListenAndServe; 退出走 Shutdown 真退出)
+//
+// 两点常被记错:
+//   - WS 行情订阅【不在】启动路径: 启动只创建 frontendWS 对象挂到 mux 上;
+//     真正的行情 WS 订阅/主循环/预热都挂在 eng.Start() 里, 由前端
+//     /api/autotrade/start 触发 (handleStart → eng.Start())。
+//   - 趋势簿(BTC30d / 每币30d)在 4H 预热【完成后】才灌:
+//     seedCoinTrends 挂在 4H 预热 goroutine 的 defer 里, BTC30d 由主循环
+//     每分钟的 refreshBtcTrend 首轮拉起 —— 启动瞬间没有趋势簿。
 func main() {
 	// 崩溃日志：捕获所有panic写入文件
 	logFile, _ := os.OpenFile(exeRelative("engine.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
@@ -64,18 +89,44 @@ func main() {
 	}()
 
 	// 信号处理：优雅退出（不直接os.Exit,让defer执行）
-	sigCh := make(chan os.Signal, 1)
+	// [2026-10-01 P0-3 关停竞态修复] 旧实现三个问题:
+	//   ① http.ListenAndServe 永久阻塞 main, 收到信号后 main 永不返回,
+	//     defer(logFile/tradeDB) 全部不执行, 进程退不出去只能被杀;
+	//   ② sigCh 只被读一次, 之后信号投进无人消费的 channel 被吞 ——
+	//     第二次 Ctrl+C "按了没反应";
+	//   ③ 停机与异步开仓流水线无收敛等待, 退出瞬间可能仍有开仓单在路上。
+	// 现在: 首个信号 → eng.Stop()(置全局 stop 位) → 有界等待开仓流水线收敛 →
+	//   Shutdown HTTP(让 ListenAndServe 返回, main 正常走完, defer 执行, 真退出);
+	//   第二个信号 → 立即 os.Exit(1) 强退, 绝不吞。
+	sigCh := make(chan os.Signal, 2)
 	quitCh := make(chan struct{})
 	osSignal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		<-sigCh
 		logInfo("main", "[信号] 收到退出信号，正在停止...")
+		go func() { // 第二个 Ctrl+C: 不再被吞, 立即强制退出
+			<-sigCh
+			logWarn("main", "[信号] 再次收到退出信号, 强制退出(跳过优雅收敛)")
+			os.Exit(1)
+		}()
 		if eng != nil {
-			eng.Stop()
+			eng.Stop() // [P0-3] 置全局 stop 位(流水线自查) + 落盘缓存 + 持仓警告
+			// 退出前等异步开仓流水线收敛(有界: 超时也退, 硬兜底是第二个信号强退)
+			if !eng.WaitOpenPipeline(20 * time.Second) {
+				logWarn("main", "[信号] 开仓流水线 20s 未收敛, 放弃等待继续退出(可能残留 1 笔在途开仓, 请到 OKX 核对)")
+			}
 		}
 		close(quitCh)
+		// 关停 HTTP: ListenAndServe 返回 → main 正常返回 → defer 执行 → 进程真退出
+		if httpSrv != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if serr := httpSrv.Shutdown(ctx); serr != nil {
+				logWarn("main", "[信号] HTTP优雅关停失败: %v (强制关闭)", serr)
+				_ = httpSrv.Close()
+			}
+		}
 	}()
-	// main函数结束时quitCh被读取,defer正常执行
 
 	logInfo("main", "[启动] 引擎启动中...")
 	// [2026-09-11] 启动配置dump: 让"双击exe是否生效"可直接从日志核对
@@ -318,7 +369,9 @@ func main() {
 		}
 	}
 
-	// 启动前端WebSocket（挂到主mux上，同一个端口8081）
+	// 创建前端WS服务对象（挂到主mux上，同一个端口8081）
+	// [2026-10-01 注释修正] 这里只是创建对象+挂路由, 不是启动行情WS订阅 ——
+	//   行情 WS 订阅/主循环在 eng.Start() 里, 由前端 /api/autotrade/start 触发。
 	frontendWS = engine.NewFrontendWSServer("")
 	eng.SetFrontendWS(frontendWS)
 
@@ -442,9 +495,21 @@ func main() {
 		time.Sleep(500 * time.Millisecond)
 		openBrowser("http://localhost:8081")
 	}()
-	if err := http.ListenAndServe(addr, originGuard(mux)); err != nil {
+	// [2026-10-01 P0-3] http.Server 化: ListenAndServe 永久阻塞 → 收信号后由
+	//   信号处理器 Shutdown, 使本函数能正常返回(defer 执行, 真退出)。
+	httpSrv = &http.Server{Addr: addr, Handler: originGuard(mux)}
+	// 启动期间(上面那一长串初始化中)就来了退出信号: 信号处理器已 close(quitCh),
+	//   但彼时 httpSrv 还是 nil 关停不到 —— 这里补一刀, 不再开监听直接退出。
+	select {
+	case <-quitCh:
+		logInfo("main", "[退出] 启动期间已收到退出信号, 不再监听 %s", addr)
+		return
+	default:
+	}
+	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("HTTP服务器失败: %v", err)
 	}
+	logInfo("main", "[退出] HTTP服务器已关闭, 引擎进程正常退出")
 }
 
 // openBrowser 自动打开浏览器

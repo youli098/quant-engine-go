@@ -33,12 +33,12 @@ type LRThresholds struct {
 	ShortPLong float64 `json:"short_p_long"` // p < ShortPLong → 做空 (champion 0.30)
 }
 
-// LRExecution 出场/仓位参数 (champion: SL8/TP12/hold240min — exp176 联合网格)
+// LRExecution 出场/仓位参数 (champion: SL8/TP16/hold360min — exp179 预注册验证, TP12 已被否决)
 type LRExecution struct {
 	SLAtr     float64 `json:"sl_atr"`      // 止损 = SLAtr × ATR14(价格单位)
 	SLCapPct  float64 `json:"sl_cap_pct"`  // 止损上限% (LEV10 强平距×0.8 = 8%)
 	TPAtr     float64 `json:"tp_atr"`      // 止盈 = TPAtr × ATR14
-	MaxHoldMin int    `json:"max_hold_min"` // 持仓上限分钟 (champion 240)
+	MaxHoldMin int    `json:"max_hold_min"` // 持仓上限分钟 (champion 360)
 	Lev       float64 `json:"lev"`
 	Stake     float64 `json:"stake"`
 	MaxPos    int     `json:"max_pos"`

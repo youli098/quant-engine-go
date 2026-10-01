@@ -128,7 +128,7 @@ func NewClient(apiKey, secretKey, passphrase, proxyURL string) *Client {
 	transport := &http.Transport{
 		ForceAttemptHTTP2: false,
 		// [审计#52] 最低 TLS1.2
-		TLSClientConfig:   &tls.Config{NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12},
+		TLSClientConfig:     &tls.Config{NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12},
 		MaxIdleConns:        200,
 		MaxIdleConnsPerHost: 100,
 		MaxConnsPerHost:     200,
@@ -583,8 +583,8 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 			continue
 		}
 		var outer struct {
-			Code string            
-			Data []json.RawMessage 
+			Code string
+			Data []json.RawMessage
 		}
 		if err := json.Unmarshal(body, &outer); err != nil {
 			pagesFailed++
@@ -871,11 +871,12 @@ func (c *Client) getCandlesPage(instID, bar string, limit int, cursor string) ([
 		if len(item) < 6 {
 			continue
 		}
-		// [审计#21] confirm=="0" 为未收盘 K 线，丢弃
-		if len(item) >= 9 {
-			if s, ok := item[8].(string); ok && s == "0" {
-				continue
-			}
+		// [审计#21] confirm=="0" 为未收盘 K 线，丢弃。
+		// [P2 修复] 原 `len(item) >= 9 && item[8]` 固定下标: OKX 各 candles 端点/历史版本
+		// 字段数会漂移(6/7/8/9/10 列, confirm 不一定在下标 8), 漏检时未收盘 bar 混入,
+		// 「丢最后一根」的日线口径被污染。改为 range 扫描查 confirm 字段(见 candleConfirm)。
+		if s, ok := candleConfirm(item); ok && s == "0" {
+			continue
 		}
 		ts := int64(parseFloat(item[0]))
 		o, h, l, cl := parseFloat(item[1]), parseFloat(item[2]), parseFloat(item[3]), parseFloat(item[4])
@@ -891,6 +892,24 @@ func (c *Client) getCandlesPage(instID, bar string, limit int, cursor string) ([
 		candles[i], candles[j] = candles[j], candles[i]
 	}
 	return candles, nil
+}
+
+// candleConfirm 用 range 扫描定位 K 线行里的 confirm 字段(值域只可能是 "0"/"1")。
+// OKX 文档里 confirm 是最后一列(9 列时在下标 8), 但历史端点/旧版本字段数会漂移
+// (6/7/8/9/10 列), 固定下标会漏检或误读。前 6 列是 ts/o/h/l/close/vol, 不可能是
+// confirm; 越靠近行尾越可信 → 后出现的标记覆盖先出现的。扫不到=无 confirm 信息,
+// 按已收盘保留(与原 len>=9 时的宽松行为一致)。
+func candleConfirm(item []interface{}) (string, bool) {
+	s, found := "", false
+	for i, f := range item {
+		if i < 6 {
+			continue
+		}
+		if v, ok := f.(string); ok && (v == "0" || v == "1") {
+			s, found = v, true
+		}
+	}
+	return s, found
 }
 
 // GetBestBidAsk 取盘口最优买卖价（原样返回交易所的价格字符串，天然对齐 tickSz）
@@ -1355,15 +1374,15 @@ func (c *Client) GetOrderState(instID, ordID string) (string, error) {
 // 旧代码传错字段名 → OKX 找不到 triggerPx → 返回 51000 "Parameter triggerPx error"。
 func (c *Client) PlaceTriggerOrder(instID, side, posSide, sz, slTriggerPx, slOrdPx string) (*AlgoOrderResult, error) {
 	body := map[string]string{
-		"instId":     instID,
-		"tdMode":     "isolated",
-		"side":       side,
-		"posSide":    posSide,
-		"ordType":    "trigger",
-		"sz":         sz,
-		"triggerPx":  slTriggerPx,
-		"orderPx":    slOrdPx,
-		"stpMode":    "cancel_taker",
+		"instId":    instID,
+		"tdMode":    "isolated",
+		"side":      side,
+		"posSide":   posSide,
+		"ordType":   "trigger",
+		"sz":        sz,
+		"triggerPx": slTriggerPx,
+		"orderPx":   slOrdPx,
+		"stpMode":   "cancel_taker",
 		// [审计#45] 算法单同样带幂等键
 		"clOrdId": newClOrdID(),
 	}

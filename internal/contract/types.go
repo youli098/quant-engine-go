@@ -94,7 +94,9 @@ type MarketCtx struct {
 	// 质量包双门槛的 regime 输入: >0=涨regime。engine/v2_bridge.go 灌入。
 	PoolRet24h float64
 	// Btc30dChg BTC 30天趋势 (最近【已完成】日线收盘 vs 30日前, 严格因果)。
-	//   >0=涨段: G1 空头禁开 / 多头放行前置条件。
+	//   >0=涨段: 多头放行前置条件 (g1LongBlock ②)。
+	//   [真话] 空头【不】硬禁 —— "G1 涨段空头禁开"已删, 照抄即架空 U2/E24 涨段放行;
+	//   空头方向性裁判 = lr_short.pickThr 双涨(BTC30d涨 且 本币30d涨)收紧 thrUp。
 	// Btc30dOK=false = 未知(预热/API失败): 多头 fail-closed, 空头 fail-open。
 	Btc30dChg float64
 	Btc30dOK  bool

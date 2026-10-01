@@ -224,12 +224,13 @@ func (e *Engine) freshPrice(symbol string) *MarketData {
 		// 否则进入REST兜底(下面逻辑)
 	}
 	// 过期/缺失/冻结 → REST 兜底（单币节流：10秒内已兜过就不再打，见 freshPriceThrottle）
+	// [P2] 节流键统一裸名归一: 同一币的裸名/全名共用一个节流位, 否则换个名字写法就绕过节流。
 	e.wsFreezeMu.Lock()
-	if now, ok := e.wsPriceLastREST[symbol]; ok && time.Now().Unix()-now < int64(freshPriceThrottle.Seconds()) {
+	if now, ok := e.wsPriceLastREST[strings.TrimSuffix(symbol, "-SWAP")]; ok && time.Now().Unix()-now < int64(freshPriceThrottle.Seconds()) {
 		e.wsFreezeMu.Unlock()
 		return md
 	}
-	e.wsPriceLastREST[symbol] = time.Now().Unix()
+	e.wsPriceLastREST[strings.TrimSuffix(symbol, "-SWAP")] = time.Now().Unix()
 	e.wsFreezeMu.Unlock()
 	px, err := e.client.GetTickerPrice(symbol)
 	if err != nil || px <= 0 { // [非关键] degrade
@@ -308,6 +309,9 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 		}
 	}
 	expired := make([]string, 0, len(all))
+	// staleNorm 裸名归一的「过期判定」集合(只在此处判定一次)：
+	// batch 过期计数、持仓币即时补价都必须用同一口径，否则各算各的(见下方 P2 修复)。
+	staleNorm := make(map[string]bool, len(all))
 	for sym, md := range all {
 		// 方案D: WS价格冻结检测(和freshPrice一致)
 		// Timestamp新鲜但Price卡死(假活跃)也要视为过期, 走REST兜底/重连
@@ -322,6 +326,7 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 		priceMoved := time.Now().Unix()-lastChange <= int64(priceStaleMax.Seconds())
 
 		if md == nil || md.Price <= 0 || time.Since(md.Timestamp) > priceStaleMax || !priceMoved {
+			staleNorm[strings.TrimSuffix(sym, "-SWAP")] = true // [P2] 记录过期判定(裸名归一), 下方 batch 计数/持仓补价共用
 			if !symSet[sym] {
 				// [2026-08-18 Fix] 持仓币即使不在扫描列表也不删：
 				// 持仓币被前端过滤/下架后不在e.symbols里，但WS仍推送其价格。
@@ -353,7 +358,10 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 	e.mu.RUnlock()
 	for i, s := range syms {
 		bid := i / bsz
-		if md, ok := all[s]; ok && (md == nil || md.Price <= 0 || time.Since(md.Timestamp) > priceStaleMax) {
+		// [P2 修复] 过期判定与上方逐币判定对齐: 原来漏了 !priceMoved(价格冻结/假活跃),
+		// 冻结币 Timestamp 新鲜 → 不计入 batch 过期数 → ≥阈值重连失灵, 冻结币只能慢慢 REST 补。
+		// 现在直接用同一口径的 staleNorm(裸名归一, 含 priceMoved 冻结判定)。
+		if _, ok := all[s]; ok && staleNorm[strings.TrimSuffix(s, "-SWAP")] {
 			batchExpired[bid]++
 		}
 	}
@@ -380,16 +388,31 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 		}
 		expired = kept
 	}
-	// 持仓币即时REST补：绕过全局60秒冷却，只针对几个持仓币(不撞限流)，
-	// 确保持仓监控永远用实时价(几百ms级)，不等WS重连。
+	// 持仓币即时REST补：只补「已过期」的持仓币, 确保持仓监控用实时价(几百ms级), 不等WS重连。
+	// [P2 修复] 原来对持仓币无条件连发 GetTickerPrice: 未过期也补(WS价本来就新鲜白打一发),
+	// 且无单币节流 —— broadcast/scan/L1 多调用点 × N持仓 每轮连发, 打爆公共限速桶(20/2s)。
+	// 现在: ①过期(含priceMoved冻结判定, 同 expired 口径)才补; ②过 freshPriceThrottle(10s) 单币节流。
 	for sym := range heldSyms {
+		if !staleNorm[strings.TrimSuffix(sym, "-SWAP")] {
+			continue // 未过期: WS价新鲜/价格在动, 不补
+		}
 		md := all[sym]
-		// 方案D: 这里sym已在expired列表(含priceMoved冻结判断), 不再用Timestamp二次过滤,
+		// 方案D: 过期判定已含priceMoved冻结判断, 不再用Timestamp二次过滤,
 		// 否则Price冻结但Timestamp新鲜的sym会被排除在REST兜底外。只检查价有效即可REST刷新。
 		if md != nil && md.Price > 0 {
+			// [P2] freshPriceThrottle 单币节流(与 freshPrice 同一张表/同一口径, 裸名归一):
+			// 10s 内该币已 REST 兜过就不再打。
+			e.wsFreezeMu.Lock()
+			if last, ok := e.wsPriceLastREST[strings.TrimSuffix(sym, "-SWAP")]; ok && time.Now().Unix()-last < int64(freshPriceThrottle.Seconds()) {
+				e.wsFreezeMu.Unlock()
+				continue
+			}
+			e.wsPriceLastREST[strings.TrimSuffix(sym, "-SWAP")] = time.Now().Unix()
+			e.wsFreezeMu.Unlock()
 			if px, err := e.client.GetTickerPrice(sym); err == nil && px > 0 {
 				e.ws.UpdatePrice(sym, px)
 				all[sym] = &MarketData{Symbol: sym, Price: px, Timestamp: time.Now()}
+				staleNorm[strings.TrimSuffix(sym, "-SWAP")] = false // 已补, 不再进下方批量兜底/过期计数
 			} else {
 				// [P2-13] 原静默吞错: 持仓币REST补价失败时监控继续用旧价, 必须留痕
 				logWarnThrottled("err-heldrest-"+sym, 60*time.Second, "engine-price",
@@ -400,7 +423,7 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 	if len(expired) == 0 {
 		return all
 	}
-	// 全局兜底冷却：60秒内只兜底一轮，避免 WS 大面积静默时各调用点(broadcast/scan/L1)
+	// 全局兜底冷却：20秒内只兜底一轮，避免 WS 大面积静默时各调用点(broadcast/scan/L1)
 	// 每轮各补20个 → REST 风暴打爆限流。用 atomic CAS 抢这一轮的资格。
 	now := time.Now().Unix()
 	last := atomic.LoadInt64(&e.lastFallbackRound)
@@ -428,7 +451,11 @@ func (e *Engine) freshAllPrices() map[string]*MarketData {
 	}
 	for i := 0; i < limit; i++ {
 		sym := expired[i]
-		px := batch[sym]
+		// [P1-8 修复] GetTickersBatch 的 map key=裸名(GetTickersBatch 内 TrimSuffix),
+		// 而 expired 里的 key 来自价格地图(裸名/全名混存) —— 直接 batch[sym] 会让全名 key
+		// 一半查不到 → 回退逐币 GetTickerPrice, 批量接口形同虚设, 又打爆限速桶。
+		// lookup 统一 TrimSuffix 归一后再查。
+		px := batch[strings.TrimSuffix(sym, "-SWAP")]
 		var err error
 		if px <= 0 {
 			px, err = e.client.GetTickerPrice(sym)

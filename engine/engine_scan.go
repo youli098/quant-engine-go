@@ -62,7 +62,7 @@ func (e *Engine) scanCycle() {
 		e.lastWasFull = false
 	}
 	// 可用余额不足以开最低仓：仍可评估（保持与回放的信号覆盖），但 Phase2 禁止开仓。
-	balTooLow := e.getPaperBal() < 0.5
+	// [P1-4] 余额判定移到 Phase2 开仓闸处做, 并且 <$1 时强制同步(见下), 不信陈旧 paperBal。
 
 	// 预提取黑名单（一次加锁，Phase 1 goroutine不碰executor锁）
 	e.executor.PrepareCooldownSnapshot()
@@ -286,7 +286,13 @@ func (e *Engine) scanCycle() {
 		}
 		return
 	}
-	if balTooLow {
+	// [P1-4 修复] 余额<$1 强制同步(阻塞刷新余额, 不信陈旧 paperBal):
+	//   paperBal 是缓存值(上次 SyncBalance/开仓后写入), 平仓返还保证金、外部资金变动后
+	//   可能陈旧 —— 信陈旧低值会误判「余额不足」而停开仓。判定前先阻塞刷新一次再看。
+	if e.getPaperBal() < 1.0 {
+		e.SyncBalance()
+	}
+	if e.getPaperBal() < 0.5 {
 		e.addLog(fmt.Sprintf("[跳过开仓] 可用余额$%.2f < $0.5（本轮已评估 %d 候选）",
 			e.getPaperBal(), len(candidates)))
 		return
@@ -301,11 +307,12 @@ func (e *Engine) scanCycle() {
 	if numToOpen <= 0 {
 		return
 	}
-	// 每仓目标保证金 = 总权益 × marginPerPosPct（随余额自动缩放）
-	//   $113权益 × 20% = $22.6/仓   $50权益 × 20% = $10/仓   $10权益 × 20% = $2/仓
-	// 旧写法 totalEquity*0.95/maxPos 也是按权益算的，但下游 calcPositionSizeFixed
-	// 里的"名义值 ≤ 权益50%"上限会把它压回 $3.5，等于白算。那条上限已改成
-	// 账户总杠杆刹车。
+	// [P1-5 仓位口径] 每仓目标保证金 = 总权益 × stake_pct(StakePct=0.10, 随余额自动缩放)。
+	//   $113权益 → $11.3/仓   $50权益 → $5/仓   $10权益 → $1/仓
+	// 旧链路用 config margin_per_pos_pct=0.5(名义50%)×强度×余额因子, 再被下方"权益/槽数×0.95"
+	//   封顶压到 ~19% 权益/仓 —— 名义口径与真实口径差 2.6 倍, 审计/对账永远对不上。
+	// 现改为显式口径: margin = 权益 × stake_pct(0.10); 单仓封顶(权益/槽数×0.95)保留在下方 maxPerPos。
+	// 下游 calcPositionSizeFixed 的名义值上限已改成账户总杠杆刹车, 不再压回。
 	totalEquity := e.getTotalEq()
 	if totalEquity <= 0 {
 		totalEquity = e.getPaperBal()
@@ -329,7 +336,8 @@ func (e *Engine) scanCycle() {
 		return
 	}
 
-	targetPerPos := totalEquity * e.marginPerPosPct
+	// [P1-5] 显式口径: margin = 权益 × stake_pct(0.10), 不再走 config margin_per_pos_pct。
+	targetPerPos := totalEquity * StakePct
 	// [2026-08-17 修复] 统一用 totalEq 算每仓保证金（不再卡 paperBal）
 	// 满仓时 paperBal 极低 → availPerSlot 远小于 targetPerPos → 新仓保证金缩水
 	fixedMarginPerPos := targetPerPos
@@ -451,17 +459,6 @@ func (e *Engine) scanCycle() {
 		e.addLog(fmt.Sprintf("[保证金] %s score=%.2f→$%.2f (基准$%.2f×强度%.1f×余额%.1f)",
 			c.symbol, c.sig.Score, dynamicMargin, fixedMarginPerPos, scoreFactor, balanceFactor))
 
-		// 封顶: 单仓保证金不超过 总权益/目标仓位数×0.95。
-		// 根因: 上面用totalEq算预算(dynamicMargin含scoreFactor×balanceFactor放大到1.92倍),
-		// 但开仓扣的是paperBal——第一仓吃掉后后续仓availBal变小, 越开越小(多仓不均)。
-		// 封顶后单仓=总权益/仓位数, 既防超开(4仓超权益)又防后续仓缩水。
-		maxPerPosCap := totalEquity / float64(max(1, e.getDynamicMaxPos())) * MarginSafetyPct
-		if dynamicMargin > maxPerPosCap {
-			e.addLog(fmt.Sprintf("[保证金] %s $%.2f 超出单仓上限$%.2f, 封顶",
-				c.symbol, dynamicMargin, maxPerPosCap))
-			dynamicMargin = maxPerPosCap
-		}
-
 		// 总杠杆刹车: 所有仓保证金之和 ≤ 总权益×1.0（2026-09-02 从0.98放宽到1.0:
 		// 0.98时3仓已用$9.09+本次$2.18=$11.27 > $11.08×0.98=$10.86, 差$0.41开不了仓;
 		// 1.0留$0余量让仓位能开满, 但仍有单笔5%风险检查兜底）
@@ -512,6 +509,13 @@ func (e *Engine) scanCycle() {
 				// [P0-1] 禁止抬到 lotSz 硬开：低于 minSz 直接跳过
 				if minSz := e.minSzOf(c.symbol); size < minSz {
 					e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后 %g < minSz %g", c.symbol, size, minSz))
+					continue
+				}
+				// [P2 修复] 风险缩仓后复查 min_notional: 缩后名义可能跌破$5下限,
+				//   手续费覆盖不了 → 与上方 min_notional 检查同口径走拒单分支, 不硬开。
+				if notionalAfter := size * c.price * e.ctValOf(c.symbol); notionalAfter < minNotional {
+					e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
+						c.symbol, notionalAfter, minNotional))
 					continue
 				}
 				e.addLog(fmt.Sprintf("[风险限额] %s 名义风险$%.2f>阈值$%.2f(%.0f%%账户), 缩减%.0f%% %g→%g张",
@@ -611,13 +615,15 @@ func (e *Engine) scanCycle() {
 			//   回滚的直接理由: 0.3 会让信号量下降, 而当前首要目标是先把做多侧
 			//   的分数口径修对、把样本跑出来; 在错误的分布上加过滤器, 只会把
 			//   "样本不足"和"过滤器太严"两个原因搅在一起, 分不清是谁的锅。
-			//   现在净效果: 死水日闸(已删)与本条(默认0)均关闭。
-			//   需要时勿改代码, 设环境变量 ATR_MIN=0.3 即可; 记住它是**逐个信号**
-			//   判据, 语义与原来那个"整轮熔断"的死水日闸不同。
 			// [2026-09-28 P0] 默认值 0→0.3: 回测 106 天双跑验证 ATR≥0.3% 整体权益 2.38→4.89(+105%),
 			//   做空胜率 57%→67%, 砍掉 25% 噪音单(低 ATR 死水期信号 EV≈0)。0.5% 太狠会砍好单。
+			// [2026-10-01 P2] 默认值 0.3→0.05(ATRFloorPct): 0.3 对做多侧太狠, 0.05 只砍
+			//   真正的死水(≈0)信号。现净效果: 死水日闸(已删)关闭, 本条按默认 0.05 生效
+			//   (config.json risk.ATR_MIN=0.05 启动时注入 env, 与默认一致)。
+			//   需要更严勿改代码, 设环境变量 ATR_MIN=0.3 即可; 记住它是**逐个信号**
+			//   判据, 语义与原来那个"整轮熔断"的死水日闸不同。
 			if am := envFloat("ATR_MIN", ATRFloorPct); am > 0 && c.sig.AtrPct < am {
-				// [2026-09-25 #16] 拦截原裸continue。ATR_MIN 默认0(关闭), 一旦打开必须能看到它拦了谁。
+				// [2026-09-25 #16] 拦截原裸continue。ATR_MIN 默认0.05, 命中必须能看到它拦了谁。
 				e.addLog(fmt.Sprintf("[ATR拦截] %s atr=%.3f%% < %.2f", c.symbol, c.sig.AtrPct, am))
 				continue
 			}
@@ -636,6 +642,12 @@ func (e *Engine) scanCycle() {
 					e.addLog(fmt.Sprintf("[跳过] %s 组合风控缩放后 %g < minSz %g", c.symbol, size, minSz))
 					continue
 				}
+				// [P2 修复] 风险缩仓后复查 min_notional: 缩后名义跌破$5走拒单分支, 不硬开
+				if notionalAfter := size * c.price * e.ctValOf(c.symbol); notionalAfter < minNotional {
+					e.addLog(fmt.Sprintf("[跳过] %s 组合风控缩放后名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
+						c.symbol, notionalAfter, minNotional))
+					continue
+				}
 				e.addLog(fmt.Sprintf("[组合风控] %s 仓位缩放 %.0f%% %g→%g张",
 					c.symbol, riskScale*100, origSize, size))
 			}
@@ -650,6 +662,18 @@ func (e *Engine) scanCycle() {
 			done := make(chan struct{}, 1)
 			go func() {
 				defer func() { done <- struct{}{} }()
+				// [P1-3 修复] 下单前复检: 60s 超时后本 goroutine 不会被取消, 迟到仍会
+				//   OpenPosition 下单 → 与主循环后续开仓叠加超开(实测超开6仓)。
+				//   真正下单前再查一次槽位与停止状态(IsStopping), 槽满/停机则放弃下单,
+				//   不让「已超时被放弃的意图」变成真实订单。
+				if e.IsStopping() {
+					err = fmt.Errorf("引擎停止中, 放弃下单")
+					return
+				}
+				if nPos := len(e.executor.GetPositions()); nPos >= e.getDynamicMaxPos() {
+					err = fmt.Errorf("下单前复检槽位已满(%d/%d), 放弃下单", nPos, e.getDynamicMaxPos())
+					return
+				}
 				outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price)
 			}()
 			select {
@@ -669,9 +693,24 @@ func (e *Engine) scanCycle() {
 					nSame, c.symbol, c.sig.Direction, strings.Join(openedDirSyms[c.sig.Direction], ","))
 			}
 		}
-		outcome, err, _ := openWithTimeout(size)
+		// [P1-3 修复] 开仓前复检: 逐候选评估期间槽位/引擎状态可能已变(并发平仓、停机、
+		//   上一候选的超时迟到单)。下单前最后一道闸, 槽满/停机则放弃本轮开仓。
+		if e.IsStopping() {
+			e.addLog(fmt.Sprintf("[跳过] %s 引擎停止中, 本轮不开仓", c.symbol))
+			break
+		}
+		if nPos := len(e.executor.GetPositions()); nPos >= e.getDynamicMaxPos() {
+			e.addLog(fmt.Sprintf("[满仓] %s 开仓前复检槽位已满 %d/%d, 放弃开仓", c.symbol, nPos, e.getDynamicMaxPos()))
+			break
+		}
+		outcome, err, ok := openWithTimeout(size)
 		if err != nil { // [关键] fail-fast
 			e.addLog(fmt.Sprintf("[开仓失败] %s: %v", c.symbol, err))
+			// [P1-3] 超时(60s)后 goroutine 不会被取消, 迟到仍可能下单成交占槽。
+			//   本轮停止开新仓, 防止继续叠加「意图已放弃但订单可能落地」→ 超开。
+			if !ok {
+				break
+			}
 			if strings.Contains(err.Error(), "51001") {
 				// [2026-08-31修复] 51001=合约不存在, 但开仓时设置杠杆/下单瞬时失败也可能带51001
 				// (OKX限流/临时状态/数据延迟)。无差别24h永久拉黑会吞掉大量有效信号。
@@ -704,6 +743,13 @@ func (e *Engine) scanCycle() {
 			if strings.Contains(err.Error(), "51008") {
 				// 余额不足：预算算的$22保证金在OKX端实际可用余额不够
 				avail := e.getPaperBal()
+				// [P1-4 修复] 余额<$1 强制同步(阻塞刷新, 不信陈旧 paperBal):
+				//   此处 paperBal 是开仓前的缓存值, 可能已被并发扣减/返还, 信陈旧值
+				//   会用错的基数反推重试张数或误 break。
+				if avail < 1.0 {
+					e.SyncBalance()
+					avail = e.getPaperBal()
+				}
 				if avail <= minMarginPerPos {
 					e.addLog(fmt.Sprintf("[余额不足] %s 可用余额$%.2f < 下限$%.2f, 跳过", c.symbol, avail, minMarginPerPos))
 					break

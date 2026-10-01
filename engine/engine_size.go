@@ -80,14 +80,17 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	if lever < 2 {
 		lever = 2
 	}
-	// 合约自身杠杆上限：股票类合约（MSFT/ADBE等）只有5-20x，
-	// 超了 SetLeverage 报 59102，之后下单必然失败。
-	if instLever := e.maxLeverOf(sig.Symbol); instLever >= 1 && float64(int(lever)) > instLever {
-		lever = instLever
-	}
 	// [2026-09-01 修复] math.Round替代int()截断：杠杆14.9999应取15而非14
 	// 避免浮点精度导致杠杆偏低→保证金占用偏高→资金效率降低
-	return int(math.Round(lever))
+	lev := int(math.Round(lever))
+	// 合约自身杠杆上限：股票类合约（MSFT/ADBE等）只有5-20x，
+	// 超了 SetLeverage 报 59102，之后下单必然失败。
+	// [P3 修复] 上限必须夹在取整**之后**：旧顺序「先夹后Round」会让 10.6(instLever=10)
+	// Round 成 11 越过合约上限 → 59102。取整后再截断，保证返回值不越 instLever。
+	if instLever := e.maxLeverOf(sig.Symbol); instLever >= 1 && float64(lev) > instLever {
+		lev = int(instLever)
+	}
+	return lev
 }
 
 // maxLeverOf 查合约允许的最大杠杆（0=查不到）
@@ -271,7 +274,7 @@ func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage in
 	}
 	maxNotionalByMargin := marginPerPos * float64(leverage)
 	// 改用 totalEq（总权益）而非 paperBal（扣减后可用余额）：
-	// 预算 fixedMargin 本就是按 totalEq 算的（Phase2 targetPerPos=totalEquity×margin_per_pos_pct），
+	// 预算 fixedMargin 本就是按 totalEq 算的（Phase2 targetPerPos=totalEquity×stake_pct(0.10)），
 	// 若这里再用 paperBal 卡关，前面仓开完会把可用余额吃光，后面仓被砍到$1~2（ZRO实测13张/$1.9）。
 	// 改用 totalEq 后每个仓都按预算独立开，顺序不再影响单仓大小。账户总杠杆由 maxNotionalByAccount 兜底。
 	maxNotionalByAvailable := totalEq * MarginSafetyPct * float64(leverage)

@@ -15,6 +15,57 @@ import (
 	"time"
 )
 
+// === [2026-10-01 P0-3 关停竞态] 全局 stop 位 ===
+//
+// 动机: 旧关停路径只在 Stop() 末尾把 e.running 置 false, 而异步开仓流水线
+// (engine_scan.go 的 openWithTimeout goroutine, 60s 超时后仍可能继续下单)与各
+// 后台任务并不都感知它 —— 退出瞬间可能仍有一笔开仓在路上(停机后又下新单,
+// 之后再没人给它补 OCO)。这里提供进程级 stop 位:
+//
+//	SetStopping() 置位(eng.Stop() 第一件事调它); Start() 清零
+//	(UI 停止→再启动 / handleUpdateSymbols 的 Stop/Restart 循环必须能恢复)。
+//	IsStopping() 复用既有方法(engine_types.go P1-3, 语义 !running),
+//	SetStopping 同步把 running 置 false, 保证 SetStopping() ⟹ IsStopping()==true,
+//	开仓流水线(如 openWithTimeout goroutine 下单前复检)自查即停。
+//
+// 只新增方法, 不改 engine_scan.go。
+var _stopping int32
+
+// SetStopping 置全局停止位(幂等, 并发安全): _stopping=1 且 running=false。
+// running 一并清掉是为了让既有 IsStopping()(=!running) 立即为真 —— 两个来源
+// 必须同步, 否则 stop 位与 IsStopping() 会给出矛盾答案。
+func (e *Engine) SetStopping() {
+	atomic.StoreInt32(&_stopping, 1)
+	e.mu.Lock()
+	e.running = false
+	e.mu.Unlock()
+}
+
+// Stopping 全局停止位读取(纯 stop 位, 不看 running): 供包内/进程级关停判断。
+func (e *Engine) Stopping() bool {
+	return atomic.LoadInt32(&_stopping) == 1
+}
+
+// WaitOpenPipeline 等异步开仓流水线收敛 [P0-3]。返回 true=已收敛, false=超时未收敛。
+//
+// "开仓流水线" = mainLoop → scanCycle(Phase1 并行评估 → Phase2 openWithTimeout 开仓尝试)。
+// openWithTimeout 的 60s 等待对 scanCycle 是同步 join 的, 故 _scanning 清零即覆盖
+// 所有"未超时"的在途开仓。已超时被放弃的 OpenPosition goroutine(engine_scan.go
+// 60s 超时后撒手)外部无法追踪 —— 那部分只能靠 IsStopping() 位让流水线自查兜底,
+// 以及调用方(main.go)的第二个退出信号强退。
+func (e *Engine) WaitOpenPipeline(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if atomic.LoadInt32(&e._scanning) == 0 {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *trade.Executor, symbols []string, maxPos, leverage int, fee float64, marginPerPosPct, maxAccountLeverage float64, wsCandidateLimit int) *Engine {
 	if marginPerPosPct <= 0 {
 		marginPerPosPct = 0.20
@@ -104,6 +155,9 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 
 // Start 启动引擎
 func (e *Engine) Start() error {
+	// [2026-10-01 P0-3] 重启清零全局 stop 位: UI 停止→再启动 / handleUpdateSymbols 的
+	//   Stop/Restart 循环必须能恢复运行; 不清零则 Stop 后 mainLoop 会被 Stopping() 永久闸死。
+	atomic.StoreInt32(&_stopping, 0)
 	e.addLog("[启动诊断] Start() 已进入")
 	go e.fundingRefreshLoop()
 	e.mu.Lock()
@@ -353,6 +407,10 @@ func (e *Engine) Start() error {
 			}
 			e.mu.RUnlock()
 			for _, sym := range toReconcile {
+				if e.IsStopping() { // [P0-3] 关停竞态: 停机过程中不再补挂新单(下单流水线感知 stop 位)
+					logInfo("engine-core", "[启动对账] 已请求关停, 中止补挂OCO")
+					return
+				}
 				if algos, aerr := e.client.GetPendingProtectAlgos(sym); aerr == nil && len(algos) > 0 {
 					if id, ok := algos[0]["algoId"].(string); ok && id != "" {
 						e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.AlgoID = id })
@@ -560,13 +618,18 @@ func (e *Engine) Start() error {
 
 // Stop 停止引擎
 func (e *Engine) Stop() {
-	// [2026-09-17 审计F6] 停止前必须把"仍有持仓"讲清楚: 引擎停止 = 超时出场/评分器/
-	//   监控对账全部停止, 持仓只剩交易所侧 OCO 保护。若 OCO 因故缺失(见裸奔看门狗),
-	//   仓位即无保护。今日事故(09-17 09:25 用户停机, 5 笔空单仍在 OKX)暴露了
-	//   "停机时持仓状态不可见"的问题 —— 此处补一条醒目清单。
+	// [2026-10-01 P0-3 关停竞态] 快照必须在 SetStopping 之前: SetStopping 会把
+	//   running 置 false, 若先置位再读, 下面 F6 的"仍有持仓"清单会被跳过。
 	e.mu.RLock()
 	running := e.running
 	e.mu.RUnlock()
+	// [P0-3] 置全局 stop 位: 让异步开仓流水线/主循环立即感知关停,
+	//   不再发起新的扫描与开仓 (e.running 只有主循环看得到, 异步侧看不到)。
+	e.SetStopping()
+	// [2026-09-17 审计F6] 停止前必须把"仍有持仓"讲清楚: 引擎停止 = 超时出场/评分器/
+	//   监控对账全部停止, 持仓只剩交易所侧 OCO 保护。若 OCO 因故缺失(见裸奔看门狗),
+	//   仓位即无保护。今日事故(09-17 09:25 用户停机, 5 笔空单仍在 OKX)暴露了
+	//   现象: "停机时持仓状态不可见"的问题 —— 此处补一条醒目清单。(running 快照见函数开头)
 	if running && e.executor != nil {
 		positions := e.executor.GetPositions()
 		if len(positions) > 0 {
@@ -630,7 +693,7 @@ func (e *Engine) mainLoop() {
 	for {
 		atomic.StoreInt64(&e._lastMainLoopBeat, time.Now().Unix())
 		e.mu.RLock()
-		if !e.running {
+		if !e.running || e.Stopping() { // [P0-3] 全局 stop 位也闸主循环: 关停后不再发起新一轮扫描/开仓
 			e.mu.RUnlock()
 			return
 		}
@@ -640,7 +703,9 @@ func (e *Engine) mainLoop() {
 
 		// 扫描信号
 		t0 := time.Now()
+		atomic.StoreInt32(&e._scanning, 1) // [P0-3] 开仓流水线在途标记, 供 WaitOpenPipeline 收敛等待
 		e.scanCycle()
+		atomic.StoreInt32(&e._scanning, 0)
 		scanMs := time.Since(t0).Milliseconds()
 
 		// 监控告警检查（同步，轻量操作）

@@ -3,18 +3,25 @@ package lr_short
 
 import (
 	"fmt"
+	"log"
 	"sync"
 
 	"quant-engine/internal/contract"
 	"quant-engine/signal"
 )
 
+// logWarn 包内日志 (与 trade/engine 同格式)。本包不依赖 engine 包 (engine 反向依赖本包, 防 import 环)。
+func logWarn(module, format string, args ...interface{}) {
+	log.Printf("[WARN ] [%s] %s", module, fmt.Sprintf(format, args...))
+}
+
 type Strategy struct {
 	pack      *LRPack
 	exec      contract.ExecParams
 	thr       float64 // p_long < thr → sell (基准: 平稳/弱跌)
 	thrStrong float64 // [G1] 急跌段(池24h<-1%)放宽门槛; 0=关闭
-	thrUp     float64 // [U2] BTC30d涨段空单门槛(超高分); 0=涨段全禁(T4)
+	thrUp     float64 // [S3] 双涨(BTC30d涨 且 本币30d涨)空单门槛(超高分); 0=双涨全禁(T4)。
+	//   [真话] 不是"BTC涨段禁空": 涨段硬禁已删, 空头方向性裁判唯一入口=pickThr 双涨收紧。
 
 	lastPMu sync.Mutex
 	lastP   map[string]lastPRec
@@ -27,19 +34,21 @@ type lastPRec struct {
 }
 
 // pickThr [S3 2026-10-01] 空单门槛三态 (裁判=BTC30d 与 本币30d 双涨才收紧):
-//   upBoth=true: thrUp<=0 → 全禁(T4); thrUp>0 → 收紧到 thrUp (现役0.15=conf0.85, 不得放宽于基准)。
+//   upBoth=true: thrUp<=0 → 全禁(T4); thrUp>0 → 收紧到 thrUp (现役0.15=conf>0.85 严格>, 不得放宽于基准)。
 //   upBoth=false/未知: 基准 effThr (急跌 thrStrong=0.35, 其余 0.30)。
 //   E28: 该"每币有发言权"设计是用户理论主张, OOS总利润+103% vs S1 +74%; E29: 日线采样保留~90%效果。
 //   非涨段/趋势未知: effThr (急跌 thrStrong=0.35, 其余 thr=0.30; 未知 fail-open)。
-//   [边界注] 回测口径 conf>=0.85 (p<=0.15) 含边界; 此处 p>=thr 拒绝, p=0.15 恰好拒绝 —— 浮点恰等于0.15为零测度, 可忽略。
-func pickThr(thr, thrStrong, thrUp, poolRet24h float64, btcUp bool) (float64, bool) {
-	if btcUp {
+//   [边界口径 统一] 决策严格 >: p<thr ⇔ conf>1-thr, 现役双涨 conf>0.85 (不含边界), p==thr 拒绝。
+//     回测口径 conf>=0.85(含边界)与本实现的边界差=浮点零测度。
+//   [参数名] upBoth = BTC30d涨 且 本币30d涨 (双涨), 不是单看 BTC。
+func pickThr(thr, thrStrong, thrUp, poolRet24h float64, upBoth bool) (float64, bool) {
+	if upBoth {
 		if thrUp <= 0 {
 			return 0, false
 		}
 		t := thrUp
 		if t > thr {
-			t = thr // 永不放宽于基准
+			t = thr // 兜底: 永不放宽于基准 (New() 已钳制+logWarn, 此处防直构实例)
 		}
 		return t, true
 	}
@@ -51,7 +60,8 @@ func pickThr(thr, thrStrong, thrUp, poolRet24h float64, btcUp bool) (float64, bo
 //   急跌段 (池24h < -1%) 动量延续 → 放宽到 thrStrong (conf>=0.65);
 //   其余 (平稳/弱跌) → thr (conf>=0.70)。
 //   thrStrong <= 0 = 关闭 (恒用 thr)。
-//   [注] 旧"涨regime收紧 thrUp"被 G1 的 BTC30d涨段硬禁空取代 (E21: 硬禁>收紧)。
+//   [真话] "涨段硬禁空"(G1时代)已删 —— 那版把 U2/E24 涨段放行整个架空;
+//   现役空头方向性裁判 = pickThr 双涨收紧 thrUp, 本函数只服务非双涨/趋势未知场景。
 func effThr(thr, thrStrong, poolRet24h float64) float64 {
 	if thrStrong > 0 && poolRet24h < -0.01 {
 		return thrStrong
@@ -66,6 +76,13 @@ func New(packPath string, thr, thrStrong, thrUp float64, exec contract.ExecParam
 	}
 	if thr <= 0 {
 		thr = p.Thresholds.ShortPLong
+	}
+	// [P1-10 2026-10-01] thrUp>thr 语义自相矛盾: "收紧门槛"比基准还宽 = 实际放宽。
+	//   旧实现只在 pickThr 里静默 min(thr) 钳制, 配置错误全程无感。此处钳制并 logWarn 留痕。
+	if thrUp > thr {
+		logWarn("lr_short", "[lr_short] thr_up=%.4f > thr=%.4f 会放宽而非收紧, 钳制为 %.4f —— 请修 config (thr_up 应 < thr)",
+			thrUp, thr, thr)
+		thrUp = thr
 	}
 	// 逐字段缺省回填模型包默认 (config 可只覆盖部分字段)
 	def := contract.ExecParams{
@@ -150,6 +167,7 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	//   E28/29 OOS: 日线口径 2.74笔/天 +0.069%/笔, 总利润+103% (S1对照+74%); 必须限价maker纪律。
 	upBoth := ctx.Btc30dOK && ctx.Btc30dChg > 0 && ctx.Coin30dOK && ctx.Coin30dChg > 0
 	thr, allow := pickThr(s.thr, s.thrStrong, s.thrUp, ctx.PoolRet24h, upBoth)
+	// [边界口径 统一] 严格 >: 放行 ⇔ p<thr ⇔ conf>1-thr (现役双涨 conf>0.85 不含边界)。p==thr 拒绝。
 	if !allow || p >= thr {
 		return nil
 	}

@@ -471,7 +471,8 @@ func (e *Engine) SyncBalance() {
 	}
 }
 
-// SetLeverage 设置杠杆倍数
+// SetLeverage 设置杠杆倍数 (intent 口径: 只改意图/设置值, 写进 e.leverage 供 GetStatus 展示;
+// 实际生效杠杆由 trade/executor.go OpenPosition 与交易所限额决定, 可能被降档 —— 实值见持仓 lever / trades 行 leverage)
 func (e *Engine) SetLeverage(lever string) {
 	var l int
 	fmt.Sscanf(lever, "%d", &l)
@@ -648,11 +649,15 @@ func (e *Engine) GetStatus() map[string]interface{} {
 	if atomic.LoadInt32(&e.demoMode) == 1 {
 		mode = "demo"
 	}
+	// [口径标注 2026-10-01] leverage = intent(意图/设置值), 不是实际生效杠杆:
+	//   开仓可被交易所限额降档(trade/executor.go OpenPosition 降档后才是真正生效值),
+	//   实值口径见持仓 lever / leverage_actual 与 /api/trades 明细行 leverage (docs/parameters.md §5.2)。
 	return map[string]interface{}{
 		"running":    e.running,
 		"mode":       mode,
 		"tradeType":  "contract",
-		"leverage":   fmt.Sprintf("%d", e.leverage),
+		"leverage":   fmt.Sprintf("%d", e.leverage), // 旧字段(保留兼容): intent 口径
+		"leverage_intent": e.leverage,               // [口径标注] intent = 设置值, 非实值
 		"marginMode": "isolated",
 		"balance":    e.getPaperBal(),
 		"totalEq":    e.getTotalEq(),

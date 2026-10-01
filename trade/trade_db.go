@@ -28,6 +28,10 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 	db.Exec("PRAGMA synchronous=NORMAL")
 	db.Exec("PRAGMA cache_size=1000")
 	// 创建表
+	// [2026-09-30 P0-2 重复行风暴] 表级 UNIQUE 交易指纹(symbol, entry_time, exit_time, account):
+	// 同一笔成交在同账户下只允许一行。配合 INSERT OR IGNORE, 重复插入静默跳过 ——
+	// 此前补录行 exit_time 一律写"插入时刻", 指纹每轮同步都漂移 → 同一笔被反复补录(实测 832 行只剩 100 笔)。
+	// 老库走下方 CREATE UNIQUE INDEX 迁移(ALTER TABLE 加不了 UNIQUE 约束)。
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS trades (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,10 +47,13 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 			exit_time DATETIME,
 			leverage INTEGER,
 			fee REAL,
+			fee_rate REAL,
 			version TEXT DEFAULT 'unknown',
 			cfg_hash TEXT DEFAULT '',
+			account TEXT DEFAULT 'unknown',
 			is_system INTEGER DEFAULT 1,
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE (symbol, entry_time, exit_time, account)
 		)
 	`)
 	if err != nil {
@@ -107,12 +114,79 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 			return nil, err
 		}
 	}
+	// [2026-09-30 P1-6 fee 量纲] 老库补 fee_rate 列。
+	// 动机: fee 一列被写进两种量纲 —— 引擎路径落 config 费率(0.0004), 真账同步落 OKX USDT 金额(-0.05),
+	// 同列混存不可求和、不可比较。现口径: fee=USDT 金额(真账口径), fee_rate=费率(小数), 各存各的。
+	var feeRateCount int
+	err = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('trades') WHERE name='fee_rate'`).Scan(&feeRateCount)
+	if err != nil {
+		return nil, err
+	}
+	if feeRateCount == 0 {
+		if _, err := db.Exec(`ALTER TABLE trades ADD COLUMN fee_rate REAL`); err != nil {
+			return nil, err
+		}
+	}
+	// [2026-09-30 P0-2 重复行风暴] 老库补唯一指纹索引(与建表 UNIQUE 等效; ALTER TABLE 加不了 UNIQUE 约束)。
+	// 库里已有重复行时建索引会失败 —— 不阻断启动, 但要喊出来: 未建成前 INSERT OR IGNORE 无去重效果,
+	// 请先跑 scratch/trades_db_dedupe.py(按 symbol+entry_time 保留最新去重)再重启。
+	if _, idxErr := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_uniq_fp ON trades(symbol, entry_time, exit_time, account)`); idxErr != nil {
+		log.Printf("[DB] 唯一指纹索引建立失败(库内存在重复行?): %v —重复行清理前去重防护不生效, 请先运行 trades_db_dedupe.py", idxErr)
+	}
 	return &TradeDB{db: db}, nil
+}
+
+// tradeRecord 落库字段集 — 量纲写死在字段名上, 不再靠调用方口头约定。
+type tradeRecord struct {
+	Symbol, Side           string
+	EntryPrice, ExitPrice  float64
+	Size                   float64
+	PnL, PnlPct            float64
+	CloseReason            string
+	Leverage               int
+	FeeAmount              float64  // USDT 金额(OKX fee 口径, 含符号); 未知=0
+	FeeRate                *float64 // 费率(小数, 如 0.0004); 未知=nil → 落 NULL
+	EntryTime, ExitTime    time.Time
+	Version, Account, CfgHash string
+	IsSystem               int
+}
+
+// insertRecord 所有写入路径的唯一入口: INSERT OR IGNORE + UNIQUE 指纹去重。
+// 返回实际写入行数(0 = 命中唯一指纹被忽略)。忽略事件是否要告警由调用方决定。
+//   [2026-09-25 3-7] created_at 显式写本地时间。
+//   原来走 SQLite 的 DEFAULT CURRENT_TIMESTAMP —— 那是 UTC，而 entry_time /
+//   exit_time 传的是本地时间(+0800)。同一行两个时刻差 8 小时，做时间对齐分析
+//   时必踩（实测教训：按 created_at 分组算日内盈亏，凌晨的仓全跑到前一天下午）。
+//   现在同一行的三个时间列全部 +0800。历史行的 created_at 仍是 UTC ——
+//   只有本版本(v2.1.13)之后的新行是本地时间，分析老数据时注意。
+func (t *TradeDB) insertRecord(r tradeRecord) (int64, error) {
+	res, err := t.db.Exec(`
+		INSERT OR IGNORE INTO trades (symbol, side, entry_price, exit_price, size, pnl, pnl_pct, close_reason, entry_time, exit_time, leverage, fee, fee_rate, version, account, is_system, cfg_hash, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, r.Symbol, r.Side, r.EntryPrice, r.ExitPrice, r.Size, r.PnL, r.PnlPct, r.CloseReason,
+		r.EntryTime, r.ExitTime, r.Leverage, r.FeeAmount, r.FeeRate, r.Version, r.Account, r.IsSystem, r.CfgHash, time.Now())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // InsertTrade 插入交易记录 (account: "demo"=模拟盘 / "live"=实盘, 空串按 unknown 落库)
 // cfgHash: 配置指纹(模型+阈值+risk段), 空串按空落库(老调用方兼容)
-func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, pnl, pnlPct float64, closeReason string, leverage int, fee float64, entryTime time.Time, version string, account string, cfgHash string) error {
+//
+// exitTime: 显式平仓时间(可选; 缺省/零值 = now)。
+//   [2026-09-30 P0-2 重复行风暴] 补录/对账路径必须显式传 OKX uTime —— 原实现 exit_time 一律
+//   落"插入时刻", UNIQUE(symbol,entry_time,exit_time,account) 指纹每轮同步都漂移, 同一笔被反复补录。
+//   显式传入时指纹权威: 重复一律 INSERT OR IGNORE 静默跳过。
+//   缺省(合成 now)时指纹不权威: exit_time 是写入时刻不是真平仓时刻, 同 tick 的两笔不同成交
+//   会撞指纹(同币+同 entry_time) —— 撞上时以 +1ns 消歧重试而不是吞掉成交
+//   (09-28 同分钟同盈亏不同成交被去重吞掉 = 整笔丢账实证, 该口径由 entry_time_fix_test 守住)。
+//
+// fee: 费率(小数, 如 0.0004), 落 fee_rate 列。
+//   [2026-09-30 P1-6 fee 量纲统一] fee 列只存 USDT 金额: 金额由真账同步(补录/UpdateTradeTruth)
+//   按 OKX fee 回写; 引擎路径金额未知(CtVal 不在本层), fee 列落 0, 不再把费率当金额混进同一列
+//   (0.0004 与 -0.05 同列不可求和)。executor.go 传的正是 config 费率, 语义在此分流。
+func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, pnl, pnlPct float64, closeReason string, leverage int, fee float64, entryTime time.Time, version string, account string, cfgHash string, exitTime ...time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if version == "" {
@@ -121,22 +195,38 @@ func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, 
 	if account == "" {
 		account = "unknown"
 	}
-	// [2026-09-25 3-7] created_at 显式写本地时间。
-	//   原来走 SQLite 的 DEFAULT CURRENT_TIMESTAMP —— 那是 UTC，而 entry_time /
-	//   exit_time 传的是本地时间(+0800)。同一行两个时刻差 8 小时，做时间对齐分析
-	//   时必踩（实测教训：按 created_at 分组算日内盈亏，凌晨的仓全跑到前一天下午）。
-	//   现在同一行的三个时间列全部 +0800。历史行的 created_at 仍是 UTC ——
-	//   只有本版本(v2.1.13)之后的新行是本地时间，分析老数据时注意。
-	_, err := t.db.Exec(`
-		INSERT INTO trades (symbol, side, entry_price, exit_price, size, pnl, pnl_pct, close_reason, entry_time, exit_time, leverage, fee, version, account, is_system, cfg_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, symbol, side, entryPrice, exitPrice, size, pnl, pnlPct, closeReason,
-		entryTime, time.Now(), leverage, fee, version, account, 1, cfgHash, time.Now())
+	explicit := len(exitTime) > 0 && !exitTime[0].IsZero()
+	exitTs := time.Now()
+	if explicit {
+		exitTs = exitTime[0]
+	}
+	rec := tradeRecord{
+		Symbol: symbol, Side: side,
+		EntryPrice: entryPrice, ExitPrice: exitPrice,
+		Size: size, PnL: pnl, PnlPct: pnlPct,
+		CloseReason: closeReason, Leverage: leverage,
+		FeeAmount: 0, FeeRate: &fee,
+		EntryTime: entryTime, ExitTime: exitTs,
+		Version: version, Account: account, CfgHash: cfgHash, IsSystem: 1,
+	}
+	n, err := t.insertRecord(rec)
+	if err == nil && n == 0 && !explicit {
+		// 合成 exit_time 撞指纹: 同 tick 不同成交都得活, +1ns 消歧重试(展示精度无感)
+		for k := 1; k <= 32 && n == 0; k++ {
+			rec.ExitTime = exitTs.Add(time.Duration(k) * time.Nanosecond)
+			n, err = t.insertRecord(rec)
+		}
+	}
 	if err != nil {
 		// [吞错清理] ①错误日志补上下文: symbol/side/close_reason/account
 		log.Printf("[DB] 插入交易记录失败 %s %s reason=%s account=%s entry=%s: %v", symbol, side, closeReason, account, entryTime.Format("2006-01-02 15:04:05"), err)
+		return err
 	}
-	return err
+	if n == 0 {
+		log.Printf("[DB] 唯一指纹重复, 插入被忽略: %s %s reason=%s account=%s entry=%s exit=%s",
+			symbol, side, closeReason, account, entryTime.Format("2006-01-02 15:04:05"), exitTs.Format("2006-01-02 15:04:05"))
+	}
+	return nil
 }
 
 // statsFilter WHERE 片段 + 绑定参数: exit_price>0 为历史有效成交; account 空串=不过滤(兼容旧调用).

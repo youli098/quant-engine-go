@@ -58,7 +58,11 @@ func (e *Engine) refreshBtcTrend() {
 	}
 	cs, err := e.client.GetCandles("BTC-USDT-SWAP", "1D", 40)
 	if err != nil || len(cs) == 0 {
-		// 保留旧值 (簿里已有的继续用); 从未成功过=未知
+		// [P3 注释澄清] 失败路径的真实行为:
+		//  1) 簿里旧值继续生效(get 照常返回), 从未成功过=未知(ok=false);
+		//  2) 不推 v2Bridge —— 桥里保留上一次 SetBtcTrend 的值, 不会被失败覆盖;
+		//  3) last 不前移 → 30 分钟节流不生效, 下个主循环周期立即重试,
+		//     避免 API 抖动期间还要干等 30 分钟才拿到 BTC 趋势。
 		logError("engine", "[btc30d] 日线拉取失败(保留旧值): err=%v n=%d", err, len(cs))
 		return
 	}

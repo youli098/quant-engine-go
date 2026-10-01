@@ -4,18 +4,21 @@
 
 校验项:
   A. 币池一致性: 真源 = pack.CoinList() (model_pack_mtf7b.json "models" 币表,
-     419 币; main.go:192 `cfg.Symbols = pack.CoinList()` 在 LR 模式无条件覆盖
+     419 币; main.go:246 `cfg.Symbols = pack.CoinList()` 在 LR 模式无条件覆盖
      config.symbols) vs 前端展示 (frontend/smart_coins.json) vs 阈值文件
      per_coin 覆盖率 (thresholds_go.json; 缺失时退回 pack 自带 per-coin 模型表)。
      config.symbols 是遗留字段, 不一致只给 INFO; sym_pool_150 引擎运行时不读,
      降 INFO; 阈值 per_coin 覆盖率 < 80% 才 FAIL。
-  B. 模型文件: configs/config.flex.json 引用的 model 文件存在; sha256 记录进
-     models/model_hash.txt 并复核 (漂移即 FAIL); root 与 models/ 下同名 pack 的
-     execution 参数一致。
+  B. 模型文件: configs/config.flex.json 引用的 model 文件存在; sha256 与
+     models/model_hash.txt **只读**复核 (漂移即 FAIL, 未登记给 WARN; 自检不回写
+     hash 文件 —— 回写会把"复核"变成"自证", 漂移被自动追认); root 与 models/
+     下同名 pack 的 execution 参数一致。
   C. 阈值文件字段完整: 每个 model pack 具备 long / short / hold 三类字段
      (thresholds.long_p 或 best_thresholds; thresholds.short_p_long; execution.max_hold_min)。
   D. 参数注册表一致性: docs/parameters.md 的关键常量与代码/配置逐条比对
-     (json 取值 + grep 源码断言)。
+     (json 取值 + grep 源码断言); 另含部署钉值断言: configs/config.flex.json
+     gates 整段、config.json risk.SL_ABS_CAP=6 / risk.MAX_RISK_PCT=0.07 /
+     max_positions=5 / mr_fee=0.0004, 以及 mr_fee 与 cost_bp=21.32 的口径一致性。
 
 用法: python scripts/deploy_check.py     (REPO_ROOT 可用环境变量覆盖)
 输出: PASS/WARN/FAIL 明细表; 有任何 FAIL 时退出码 1。
@@ -90,7 +93,7 @@ def check_pools():
     v6 = list(load_json(os.path.join(REPO, 'symbols_v6.json')))
 
     print('== A. 币池数量 (真源: pack.CoinList() = %s models) ==' % PACK_FILE)
-    print('%-42s %5d 币  <-- 真源 (main.go:192 cfg.Symbols = pack.CoinList())'
+    print('%-42s %5d 币  <-- 真源 (main.go:246 cfg.Symbols = pack.CoinList())'
           % ('model_pack_mtf7b.json models', len(pack_set)))
     print('%-42s %5d 币  (遗留字段, LR 模式被 pack.CoinList() 覆盖)' % ('config.json symbols', len(cfg_syms)))
     for name, s in (('frontend/smart_coins.json (union)', fe_set),
@@ -152,7 +155,7 @@ def check_pools():
     # A6 config.symbols = 遗留字段 (main.go:192 LR 模式被 pack.CoinList() 覆盖) — 只给 INFO
     miss_cfg = sorted(set(cfg_syms) - pack_set)
     add('INFO', 'A6 config_symbols_legacy',
-        'config.symbols %d 币为遗留字段(LR 模式被覆盖, main.go:192), 其中 %d 个不在真源 %s — 不参与判定'
+        'config.symbols %d 币为遗留字段(LR 模式被覆盖, main.go:246), 其中 %d 个不在真源 %s — 不参与判定'
         % (len(cfg_syms), len(miss_cfg), [m.split('-')[0] for m in miss_cfg[:5]]))
 
 
@@ -181,7 +184,8 @@ def check_models():
         if os.path.isfile(p):
             model_files.append(p)
 
-    # B2 hash 记录/复核
+    # B2 hash 只读复核 [2026-10-01 只读化] 不再回写 models/model_hash.txt:
+    #    回写会让"复核"变"自证"(漂移被自动追认)。未登记文件只报 WARN, 人工登记。
     recorded = {}
     if os.path.isfile(HASH_FILE):
         with open(HASH_FILE, encoding='utf-8') as f:
@@ -202,16 +206,12 @@ def check_models():
             matched += 1
     if changed:
         add('FAIL', 'B2 model_hash', 'hash 漂移: ' + '; '.join(changed))
+    elif new_records:
+        add('WARN', 'B2 model_hash',
+            'hash 一致 %d 个; %d 个未登记(只读不回写, 需人工登记): %s'
+            % (matched, len(new_records), [n for n, _ in new_records]))
     else:
-        add('PASS', 'B2 model_hash', 'hash 一致 %d 个, 新记录 %d 个' % (matched, len(new_records)))
-    all_records = dict(recorded)
-    all_records.update(dict(new_records))
-    os.makedirs(os.path.dirname(HASH_FILE), exist_ok=True)
-    with open(HASH_FILE, 'w', encoding='utf-8') as f:
-        f.write('# model 文件 sha256 记录 (scripts/deploy_check.py 生成/复核)\n')
-        f.write('# 格式: <sha256>  <repo 相对路径>\n')
-        for name in sorted(all_records):
-            f.write('%s  %s\n' % (all_records[name], name))
+        add('PASS', 'B2 model_hash', 'hash 一致 %d 个 (只读复核, 未回写 %s)' % (matched, rel(HASH_FILE)))
 
     # B3 同名 pack 的 root / models/ 副本一致性
     for name in ('model_pack_mtf7b.json', 'model_pack_lgb_long.json'):
@@ -263,13 +263,13 @@ def check_threshold_fields():
 
 REGISTRY = [
     # (参数, 期望值, 位置, 类型, 目标, 模式/取值路径)
-    ('SL 公式 sl=SLAtr*atrPct', 'signal/lr_router.go:153', 'grep', 'signal/lr_router.go', r'sl := lre\.pack\.Execution\.SLAtr \* atrPct'),
-    ('SL 上限截断 cap', 'signal/lr_router.go:154-156', 'grep', 'signal/lr_router.go', r'SLCapPct; cap > 0 && sl > cap'),
-    ('TP 公式 tp=TPAtr*atrPct', 'signal/lr_router.go:157', 'grep', 'signal/lr_router.go', r'tp := lre\.pack\.Execution\.TPAtr \* atrPct'),
-    ('强平距公式 liqDist', 'trade/executor.go:235', 'grep', 'trade/executor.go', r'liqDist := \(1\.0/float64\(leverage\) - mmr\) \* 100'),
-    ('强平收窄 safetyRatio', 'trade/executor.go:265 (0.95)', 'grep', 'trade/executor.go', r'safetyRatio = 0\.95'),
-    ('强平收窄 minSL', 'trade/executor.go:267 min(0.2,0.9*liqDist)', 'grep', 'trade/executor.go', r'minSL := math\.Min\(0\.2, liqDist\*0\.9\)'),
-    ('币池真源 cfg.Symbols=pack.CoinList()', 'main.go:192', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
+    ('SL 公式 sl=SLAtr*atrPct', 'signal/lr_router.go:155', 'grep', 'signal/lr_router.go', r'sl := lre\.pack\.Execution\.SLAtr \* atrPct'),
+    ('SL 上限截断 cap', 'signal/lr_router.go:156-157', 'grep', 'signal/lr_router.go', r'SLCapPct; cap > 0 && sl > cap'),
+    ('TP 公式 tp=TPAtr*atrPct', 'signal/lr_router.go:159', 'grep', 'signal/lr_router.go', r'tp := lre\.pack\.Execution\.TPAtr \* atrPct'),
+    ('强平距公式 liqDist', 'trade/executor.go:284', 'grep', 'trade/executor.go', r'liqDist := \(1\.0/float64\(leverage\) - mmr\) \* 100'),
+    ('强平收窄 safetyRatio', 'trade/executor.go:320 (0.95)', 'grep', 'trade/executor.go', r'safetyRatio = 0\.95'),
+    ('强平收窄 minSL', 'trade/executor.go:322 min(0.2,0.9*liqDist)', 'grep', 'trade/executor.go', r'minSL := math\.Min\(0\.2, liqDist\*0\.9\)'),
+    ('币池真源 cfg.Symbols=pack.CoinList()', 'main.go:246', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('CoinList=models 币表', 'signal/lr_pack.go:118', 'grep', 'signal/lr_pack.go', r'func \(p \*LRPack\) CoinList\(\) \[\]string'),
     ('入场阈值 short_p_long', '0.3', 'json', 'model_pack_mtf7b.json', 'thresholds.short_p_long=0.3'),
     ('SL 倍数 sl_atr', '8', 'json', 'model_pack_mtf7b.json', 'execution.sl_atr=8'),
@@ -284,8 +284,12 @@ REGISTRY = [
     ('flex lr_short thr_strong(G1急跌)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
     ('flex lr_short thr_up(E52-B涨段空0.85放行)', '0.15', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.15'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.05', 'json', 'config.json', 'risk.ATR_MIN=0.05'),
-    ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'if sl < 2\.0'),
-    ('TP地板4.0%(E46-D3)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'if tp > 0 && tp < 4\.0'),
+    ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
+    ('risk MAX_RISK_PCT(部署钉值)', '0.07', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.07'),
+    ('max_positions(部署钉值)', '5', 'json', 'config.json', 'max_positions=5'),
+    ('mr_fee(记账费率, 口径见parameters.md §5.3)', '0.0004', 'json', 'config.json', 'mr_fee=0.0004'),
+    ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
+    ('TP地板4.0%(E46-D3)', 'engine/v2_bridge.go tpFloorPct 用法', 'grep', 'engine/v2_bridge.go', r'if tp > 0 && tp < tpFloorPct'),
     ('杠杆base10(一般档)', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'base := 10\.0'),
     ('杠杆硬顶15(高确定性档)', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'maxLeverHard = 15\.0'),
     ('杠杆conviction分档在岗', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'lever := base \+ 5\.0\*conviction'),
@@ -341,6 +345,62 @@ def check_registry():
                 '%s == %s (实际 %s) [%s]' % (param, expected, shown, target))
 
 
+
+# ================================================================ D+. 部署钉值/口径断言
+
+# configs/config.flex.json gates 整段期望值 (逐键断言; 缺键/改值/多余键一律 FAIL)。
+FLEX_GATES_EXPECTED = {
+    'side_lock': True,
+    'conflict_drop': True,
+    'session': False,
+    'btc_up_pause_short_on': True,
+    'btc_up_pause_pct': 2.0,
+    'loss_cooldown_on': True,
+    'loss_n': 2,
+    'loss_bars': 288,
+    'vol_gate_k': 0,
+    'chase_short_on': False,
+    'chase_short_pct': 1.5,
+}
+
+
+def check_flex_gates():
+    """config.flex gates 整段一致性: 每个期望键必须存在且相等, 不允许多余键。"""
+    flex = load_json(os.path.join(REPO, 'configs', 'config.flex.json'))
+    gates = flex.get('gates', {})
+    bad = []
+    for k in sorted(FLEX_GATES_EXPECTED):
+        want = FLEX_GATES_EXPECTED[k]
+        got = gates.get(k, '<缺失>')
+        if got != want:
+            bad.append('%s 期望=%r 实际=%r' % (k, want, got))
+    extra = sorted(set(gates) - set(FLEX_GATES_EXPECTED))
+    if extra:
+        bad.append('多余键: %s' % extra)
+    add('PASS' if not bad else 'FAIL', 'D flex_gates',
+        'gates 整段一致 (%d 键)' % len(FLEX_GATES_EXPECTED) if not bad else '; '.join(bad))
+
+
+def check_cost_consistency():
+    """mr_fee 与 cost_bp=21.32 口径一致: 打包回测成本(21.32bp/笔)必须覆盖双边手续费。
+
+    mr_fee=0.0004 是实盘记账费率(4bp/边, 双边 8bp), cost_bp 是费率+点差+滑点的
+    打包近似 —— 两者口径不同但必须自洽: 2*mr_fee*1e4 <= cost_bp == 21.32。
+    """
+    cfg = load_json(os.path.join(REPO, 'config.json'))
+    pack = load_json(os.path.join(REPO, PACK_FILE))
+    fee = cfg.get('mr_fee')
+    cost_bp = pack.get('execution', {}).get('cost_bp')
+    if fee is None or cost_bp is None:
+        add('FAIL', 'D cost_consistency', 'mr_fee=%r 或 cost_bp=%r 缺失' % (fee, cost_bp))
+        return
+    roundtrip_bp = float(fee) * 2 * 10000
+    ok = abs(float(cost_bp) - 21.32) < 1e-9 and roundtrip_bp <= float(cost_bp)
+    add('PASS' if ok else 'FAIL', 'D cost_consistency',
+        'mr_fee=%.4f(双边 %.2fbp) ≤ cost_bp=%.2fbp(须=21.32 打包口径)'
+        % (fee, roundtrip_bp, cost_bp))
+
+
 # ================================================================ main
 
 def main():
@@ -349,6 +409,8 @@ def main():
     check_models()
     check_threshold_fields()
     check_registry()
+    check_flex_gates()
+    check_cost_consistency()
 
     order = {'FAIL': 0, 'WARN': 1, 'PASS': 2, 'INFO': 3}
     print('\n== 自检结果 ==')

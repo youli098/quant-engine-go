@@ -428,6 +428,36 @@ func TestGetCandles_丢弃未收盘bar(t *testing.T) {
 	}
 }
 
+// [P2 修复] confirm 字段位置漂移: 不再假设下标 8, range 扫描定位。
+func TestGetCandles_confirm字段漂移仍过滤(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code": "0",
+			"data": [][]interface{}{
+				// OKX 返回倒序(新→旧), 解析后反转为正序。7 列旧格式 confirm 在下标 6
+				// (原 len>=9 判定会漏检 → 未收盘 bar 混入)
+				{"1700000120000", "1", "2", "0.5", "1.5", "10", "1"},
+				// 无 confirm 列(仅6列) → 无从判断, 按已收盘保留
+				{"1700000060000", "1", "2", "0.5", "1.5", "10"},
+				{"1700000000000", "1", "2", "0.5", "1.5", "10", "0"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := newAuditClient(t, srv)
+	cs, err := c.GetCandles("BTC-USDT-SWAP", "1m", 10)
+	if err != nil {
+		t.Fatalf("GetCandles: %v", err)
+	}
+	if len(cs) != 2 {
+		t.Fatalf("7列 confirm=0 那根应被滤掉, 无 confirm 列的保留, 实际 %d 根", len(cs))
+	}
+	if cs[0].Ts != 1700000060000 || cs[1].Ts != 1700000120000 {
+		t.Fatalf("保留的 ts 应为 1700000060000/1700000120000, 实际 %d/%d", cs[0].Ts, cs[1].Ts)
+	}
+}
+
 // ---- #22 GetPendingAlgos 翻页 ----
 
 func TestGetPendingAlgos_翻页拉全量(t *testing.T) {

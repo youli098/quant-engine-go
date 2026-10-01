@@ -39,7 +39,10 @@ type V2Bridge struct {
 	regimeRet map[string]float64
 
 	// [2026-10-01 G1] BTC30d 因果趋势 (engine/btc_trend.go 灌入):
-	//   >0=涨段 → 空头禁开 + 多头放行前置; ok=false → 多头fail-closed/空头fail-open。
+	//   >0=涨段 → 多头放行前置 (g1LongBlock ②)。
+	//   [事故档案] 空头【不】硬禁 —— G1"涨段空头禁开"已删, 照抄即复发架空事故;
+	//   空头方向性裁判 = lr_short.pickThr 双涨(BTC30d涨 且 本币30d涨)收紧 thrUp。
+	//   ok=false → 多头fail-closed/空头fail-open。
 	btcMu  sync.RWMutex
 	btcChg float64
 	btcOK  bool
@@ -73,8 +76,12 @@ const g1ConsensusMin = 0.6
 //   6/9段 最差-0.18% B条款过线)。返回 ""=放行, 否则=拦截原因。
 //   ① 北京 21-23 点禁多 (E19 分桶: 21-23 多单n=63全亏, PF<1)
 //   ② BTC30d 涨段才开多 (只涨段; 未知 fail-closed)
-//   ③ LR 双模型共识 p_up>=0.5 (两模型特征独立, 共识降错误相关)
+//   ③ LR 双模型共识 p_up>=0.6 (g1ConsensusMin, E34 "必须赞成"; 两模型特征独立, 共识降错误相关)
 func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool) string {
+	// [P3 边缘注] 21-23 闸按【bar Ts】的小时判定 (nowMs=最后已收盘 5m bar 的 Ts), 不是墙钟:
+	//   边缘 bar 归属由 Ts 落点决定 —— Ts=20:55 算 20 点(放行), Ts∈[21:00,23:00) 禁,
+	//   Ts=23:00 起放行; 相对墙钟最多滞后一根 bar(5min), 与回测按 bar 时间分桶同口径。
+	//   Asia/Shanghai 固定 UTC+8 无夏令时, 无 DST 跳变。
 	h := time.UnixMilli(nowMs).In(risk.AsiaShanghai).Hour()
 	if h == 21 || h == 22 {
 		return fmt.Sprintf("北京%d点在21-23禁多时段", h)
@@ -199,6 +206,7 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 func (b *V2Bridge) Active() bool { return b != nil && (b.lr != nil || b.lgb != nil || b.r12 != nil) }
 
 // Thresholds 返回两侧实际决策阈值, 供扫描摘要统计注入(保持"统计口径 = 决策口径")。
+//   long = 多头模型 p/score 空间; short = **conf 空间 1-thr** (RecordScanProb 的 sp=1-p), 见函数内注。
 //
 // [2026-09-25 修复] v2 桥接管后, 唯一会调 signal.SetScanThresholds 的地方
 //   (main.go 旧 LGB 分支) 被 `if v2On` 跳过, 而 LR 模式又不加载 v6、SetMLEngine 也不执行
@@ -216,7 +224,11 @@ func (b *V2Bridge) Thresholds() (long, short float64) {
 		long = b.r12.Threshold()
 	}
 	if b.lr != nil {
-		short = b.lr.Threshold()
+		// [P1-9 2026-10-01] 注入 conf 空间的 1-thr, 不是 p 空间的 thr:
+		//   lr_short.RecordScanProb(p, 1-p) 的 sp=conf(=1-p), 决策口径是 p<thr ⇔ conf>1-thr。
+		//   旧实现把 p 空间 thr=0.30 直接给 conf 比较 → sp>=0.30 几乎恒真
+		//   → [扫描摘要] 过阈值虚高 (统计口径≠决策口径)。现注入 1-thr(≈0.70) 对齐。
+		short = 1.0 - b.lr.Threshold()
 	}
 	return long, short
 }
@@ -243,8 +255,13 @@ func (e *Engine) SetV2Bridge(b *V2Bridge) {
 	//     btcUpPauseShortGate 因为 BtcDayOpen/BtcPrice=0 直接 fail-open 返回 true。
 	//   config.flex.json 里这两个门都是 enabled=true, 实际一个都没生效过。
 	b.SetPortfolioStateProvider(e.portfolioStateForGates)
+	// [S3/P0-1 2026-10-01] 本币30d趋势接线。此前 SetCoinTrendProvider 全仓 0 调用
+	//   → b.coinTrendFn 恒 nil → ctx.Coin30dOK 恒 false → upBoth 恒 false
+	//   → pickThr 双涨收紧 (thrUp) 永不触发 (S3 裁判整体失效)。在此接线, 同包直取趋势簿。
+	b.SetCoinTrendProvider(e.coinTrend.get)
 	if b.Active() {
 		e.addLog("[v2桥] internal/strategies + risk.Pipeline 已接入生产扫描")
+		e.addLog("[v2桥] 本币30d趋势已接线 (S3 双涨裁判: BTC30d涨 且 本币30d涨 → thrUp 收紧)")
 	}
 }
 
@@ -376,6 +393,53 @@ func (b *V2Bridge) BootstrapGates(c5m, c1H, c4H map[string][]okx.Candle) (int, i
 	return b.r12.BootstrapGates(m5, m1, m4)
 }
 
+// buildCtx 组装策略评估上下文。[P0-1] 抽出独立方法: 集成测试与生产 Evaluate 走同一灌入路径
+// (coinTrendFn/BTC趋势/regime), 测试观测到的 Coin30dOK 即真路径口径。
+func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H []okx.Candle, poolMom [3]float64, nowMs int64) contract.MarketCtx {
+	// [2026-09-30 质量包] 登记本币24h收益并取全池中位 → 喂双门槛 (无未来函数)。
+	b.feedRegime(symbol, eval)
+	b.btcMu.RLock()
+	btcChg, btcOK := b.btcChg, b.btcOK
+	b.btcMu.RUnlock()
+	coinChg, coinOK := 0.0, false
+	if b.coinTrendFn != nil {
+		coinChg, coinOK = b.coinTrendFn(symbol)
+	}
+	return contract.MarketCtx{
+		Symbol:     symbol,
+		NowMs:      nowMs,
+		C5m:        candlesToOHLC(eval),
+		C1H:        candlesToOHLC(c1H),
+		C4H:        candlesToOHLC(c4H),
+		PoolMom:    poolMom,
+		PoolRet24h: b.poolRegime(),
+		Btc30dChg:  btcChg,
+		Btc30dOK:   btcOK,
+		Coin30dChg: coinChg,
+		Coin30dOK:  coinOK,
+		Price:      currentPrice,
+	}
+}
+
+// lrConsensus [P0-7 2026-10-01] 多头共识闸 (g1LongBlock ③) 输入。
+//   旧实现硬依赖 lr 实例: lr_short 未启用/加载失败 → lrPOK 恒 false → ③恒 fail-closed
+//   → 多头全灭 (缺 lr 配置 ≠ 多头必须死)。降级口径: lr 缺失时 logWarn + score 自证放行 ——
+//   多头模型自身 score 已过其阈值 (sigL≠nil 即自证), 以自身 score 充当共识证据;
+//   现役多头阈值 lgb 0.74 / r12 0.90 均 > g1ConsensusMin(0.6) → 实际放行。
+//   lr 在场时维持 fail-closed 原语义 (同bar出分 + p>=0.6), 不变。
+func (b *V2Bridge) lrConsensus(sigL *contract.Signal, lrP float64, lrOK bool) (float64, bool) {
+	if b.lr != nil {
+		return lrP, lrOK
+	}
+	score := 0.0
+	if sigL != nil {
+		score = sigL.Score
+	}
+	logWarnThrottled("g1-lr-nil", 30*time.Minute, "v2-bridge",
+		"[G1多闸] lr 实例缺失(lr_short 未启用/加载失败), LR共识闸降级 score 自证放行 (score=%.4f, 21-23/BTC30d 两闸不变)", score)
+	return score, true
+}
+
 // Evaluate 走 v2 策略 + Pipeline，返回 executor 可用的 signal.Signal。
 // 分侧锁: lr 只 sell / lgb 只 buy; 同币双命中 → 弃单。
 func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H []okx.Candle, poolMom [3]float64) *signal.Signal {
@@ -393,29 +457,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		return nil
 	}
 	nowMs := eval[len(eval)-1].Ts
-	// [2026-09-30 质量包] 登记本币24h收益并取全池中位 → 喂双门槛 (无未来函数)。
-	b.feedRegime(symbol, eval)
-	b.btcMu.RLock()
-	btcChg, btcOK := b.btcChg, b.btcOK
-	b.btcMu.RUnlock()
-	coinChg, coinOK := 0.0, false
-	if b.coinTrendFn != nil {
-		coinChg, coinOK = b.coinTrendFn(symbol)
-	}
-	ctx := contract.MarketCtx{
-		Symbol:     symbol,
-		NowMs:      nowMs,
-		C5m:        candlesToOHLC(eval),
-		C1H:        candlesToOHLC(c1H),
-		C4H:        candlesToOHLC(c4H),
-		PoolMom:    poolMom,
-		PoolRet24h: b.poolRegime(),
-		Btc30dChg:  btcChg,
-		Btc30dOK:   btcOK,
-		Coin30dChg: coinChg,
-		Coin30dOK:  coinOK,
-		Price:      currentPrice,
-	}
+	ctx := b.buildCtx(symbol, currentPrice, eval, c1H, c4H, poolMom, nowMs)
 
 	var sigS, sigL *contract.Signal
 	var lrP float64
@@ -431,7 +473,8 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	}
 	// [U3 2026-10-01] 多头三闸不变 (21-23禁/BTC30d涨段/LR共识) — 多头裁判维持BTC (E28隔离变量口径)
 	if sigL != nil {
-		if why := b.g1LongBlock(nowMs, lrP, lrPOK); why != "" {
+		cP, cOK := b.lrConsensus(sigL, lrP, lrPOK) // [P0-7] lr 缺失 → score 自证放行, 不得硬依赖 lr 实例
+		if why := b.g1LongBlock(nowMs, cP, cOK); why != "" {
 			logInfo("v2-bridge", "[G1多闸] %s 拦截: %s", symbol, why)
 			sigL = nil
 		}
@@ -469,20 +512,30 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		return nil
 	}
 	ex := cs.Exec
+	// [P1-11 2026-10-01] SL 顺序修正: 先地板后 cap —— floor 再 min(cap), 终值恒 ≤ cap。
+	//   旧顺序 (cap 后 floor): cap<地板时地板顶破 cap, 实际止损比声明上限还宽。
+	//   地板>cap = 配置自相矛盾 → logWarn 留痕 (现役 cap=8 > 地板2.0 无实伤, 防未来配错)。
+	const slFloorPct, tpFloorPct = 2.0, 4.0
 	sl := ex.SLAtr * atrPct
-	if ex.SLCapPct > 0 && sl > ex.SLCapPct {
-		sl = ex.SLCapPct
-	}
 	// [2026-10-01 E38-D3 止损地板] 旧下限0.2%(P0-3死水日tick对齐)太薄——冻结币(SHLD ATR=0.025%)
 	// 到手0.20%贴身止损, 被插针+薄盘口2.5倍穿仓(0.21%止损实亏0.54%)。回测E38: C3+地板1.0/2.0%
 	// 训练+46%PF2.23 测试+203%每笔0.284%最差季-0.02%, 全指标碾压无地板版(C3+43/+201), 量零损失。
-	if sl < 2.0 {
-		sl = 2.0 // [2026-10-01 E46-D3 地板抬升] 1.0→2.0%: 8h标签下1.0%≈1.2倍噪音带易被抖掉(用户INFQ案例), 2.0%地板测试+215%每笔0.313%最差季0.00%零亏损季, 量零损失
+	if sl < slFloorPct {
+		sl = slFloorPct // [2026-10-01 E46-D3 地板抬升] 1.0→2.0%: 8h标签下1.0%≈1.2倍噪音带易被抖掉(用户INFQ案例), 2.0%地板测试+215%每笔0.313%最差季0.00%零亏损季, 量零损失
+	}
+	if ex.SLCapPct > 0 {
+		if slFloorPct > ex.SLCapPct {
+			logWarn("v2-bridge", "[v2桥][SL] 地板%.1f%%>cap%.1f%% (配置自相矛盾): floor后min(cap)生效, 终值=%.1f%% —— 请修 config",
+				slFloorPct, ex.SLCapPct, ex.SLCapPct)
+		}
+		if sl > ex.SLCapPct {
+			sl = ex.SLCapPct
+		}
 	}
 	tp := ex.TPAtr * atrPct
-	// 止盈地板2.0%与SL地板配对(保住2:1), 单独抬SL会被迷你止盈反杀(E35教训)
-	if tp > 0 && tp < 4.0 {
-		tp = 4.0 // [E46] 止盈地板同比例2.0→4.0%(保2:1盈亏比)
+	// 止盈地板与SL地板配对(保住2:1), 单独抬SL会被迷你止盈反杀(E35教训)。TP 无 cap 字段, 只有地板。
+	if tp > 0 && tp < tpFloorPct {
+		tp = tpFloorPct // [E46] 止盈地板同比例2.0→4.0%(保2:1盈亏比)
 	}
 
 	direction := "buy"

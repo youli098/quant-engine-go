@@ -1,13 +1,17 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"quant-engine/okx"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
 
 func handleBalance(w http.ResponseWriter, r *http.Request) {
@@ -233,13 +237,16 @@ func handlePortfolio(w http.ResponseWriter, r *http.Request) {
 		if p.Size == 0 {
 			continue
 		}
+		// [口径标注 2026-10-01] lever/leverage_actual = 实值(OKX 持仓实际生效杠杆,
+		// 降档后); 与 GetStatus 的 leverage(intent 设置值)是两个口径 (docs/parameters.md §5.2)。
 		items = append(items, map[string]interface{}{
 			"symbol":   p.Symbol,
 			"side":     p.Side,
 			"size":     p.Size,
 			"avgPrice": p.AvgPrice,
 			"upl":      p.UnrealizedPnl,
-			"lever":    p.Leverage,
+			"lever":    p.Leverage,          // 旧字段(保留兼容): 实值口径
+			"leverage_actual": p.Leverage,   // [口径标注] 实值 = 实际生效杠杆
 		})
 	}
 	writeJSON(w, map[string]interface{}{
@@ -318,7 +325,12 @@ func handleMLStats(w http.ResponseWriter, r *http.Request) {
 	stats["trade_wins"] = wins
 	stats["trade_losses"] = losses
 	stats["trade_win_rate"] = fmt.Sprintf("%.1f", wr)
-	stats["trade_pnl_pct"] = fmt.Sprintf("%.2f", pnl)
+	// [口径标注 2026-10-01] trade_pnl_pct 是历史误名: 值=累计美元盈亏(USD, GetTradeStats
+	//   SUM(pnl))而不是百分比。前端已按字符串消费该键, 旧字段保留兼容(值不动)。
+	//   正名键 trade_pnl_usdt 同值; 真实盈亏百分比(保证金收益率口径)见 /api/trades 明细行
+	//   pnl_pct_real。三口径详见 docs/parameters.md §5.1。
+	stats["trade_pnl_pct"] = fmt.Sprintf("%.2f", pnl)   // 旧字段(实为 USD 累计盈亏), 保留兼容
+	stats["trade_pnl_usdt"] = fmt.Sprintf("%.2f", pnl)  // 正名: 美元口径累计盈亏
 	writeJSON(w, stats)
 }
 
@@ -343,7 +355,96 @@ func handleTradeHistory(w http.ResponseWriter, r *http.Request) {
 	if trades == nil {
 		trades = []map[string]interface{}{}
 	}
+	enrichTradesFeeLeverage(trades) // 补 fee / leverage / pnl_pct_real (真实盈亏%), 旧字段不动
 	writeJSON(w, map[string]interface{}{"trades": trades})
+}
+
+// === /api/trades 明细行口径补全 (fee / leverage / pnl_pct_real) ===
+//
+// [2026-10-01 口径修复] trade.GetRecentTrades 的 SQL 不含 fee/leverage 两列, 本次改动
+// 禁改 trade 包, 故在 API 层用只读连接 (mode=ro) 按 (symbol, 出场价, pnl) 补齐:
+//
+//	fee          — trades.fee 列; 口径不纯: 未对账行=mr_fee 费率估算(0.0004),
+//	               对账真账回写行(UpdateTradeTruth)=OKX 真实费(USD 金额), 见 parameters.md §5.3
+//	leverage     — trades.leverage 列 = 开仓实际生效杠杆(实值, 降档后),
+//	               非 GetStatus 的 intent 口径 (parameters.md §5.2)
+//	pnl_pct_real — 真实盈亏% = pnl_pct(价格口径) × leverage(实值) = 保证金收益率;
+//	               老行杠杆缺失(<=0)时为 null。旧字段 pnl/pnl_pct 一律保留原值 (§5.1 三口径)。
+//
+// 只读、失败静默降级(字段缺席即可), 绝不写库。
+
+var (
+	feeLevOnce sync.Once
+	feeLevDB   *sql.DB
+)
+
+func tradeDBReadOnly() *sql.DB {
+	feeLevOnce.Do(func() {
+		db, err := sql.Open("sqlite", "file:"+exeRelative("trades.db")+"?mode=ro")
+		if err != nil {
+			logInfo("api", "[trades补全] 打开 trades.db(只读)失败: %v", err)
+			return
+		}
+		feeLevDB = db
+	})
+	return feeLevDB
+}
+
+func tradeRowKey(sym string, px, pnl float64) string {
+	return sym + "|" + fmt.Sprintf("%.8f|%.4f", px, pnl)
+}
+
+func enrichTradesFeeLeverage(trades []map[string]interface{}) {
+	if len(trades) == 0 {
+		return
+	}
+	db := tradeDBReadOnly()
+	if db == nil {
+		return
+	}
+	rows, err := db.Query(`SELECT symbol, exit_price, pnl, fee, leverage FROM trades WHERE exit_price > 0`)
+	if err != nil {
+		logInfo("api", "[trades补全] 查询失败(降级为字段缺席): %v", err)
+		return
+	}
+	defer rows.Close()
+	type feeLev struct {
+		fee float64
+		lev int64
+	}
+	idx := make(map[string]feeLev, 256)
+	for rows.Next() {
+		var sym string
+		var px, pnl, fee float64
+		var lev sql.NullInt64
+		if err := rows.Scan(&sym, &px, &pnl, &fee, &lev); err != nil {
+			continue
+		}
+		idx[tradeRowKey(sym, px, pnl)] = feeLev{fee: fee, lev: lev.Int64}
+	}
+	for _, t := range trades {
+		sym, _ := t["symbol"].(string)
+		px, _ := t["exit_price"].(float64)
+		pnlStr, _ := t["pnl"].(string)
+		var pnl float64
+		fmt.Sscanf(pnlStr, "%f", &pnl)
+		e, ok := idx[tradeRowKey(sym, px, pnl)]
+		if !ok {
+			continue
+		}
+		t["fee"] = e.fee          // 口径见上: 未对账=费率估算, 对账后=OKX 真实费(USD)
+		if e.lev > 0 {
+			t["leverage"] = e.lev // 实值: 开仓实际生效杠杆
+			if pctStr, ok := t["pnl_pct"].(string); ok {
+				var pct float64
+				fmt.Sscanf(pctStr, "%f", &pct)
+				// 真实 pnl_pct = 价格口径% × 实际杠杆 = 保证金收益率 (未扣费)
+				t["pnl_pct_real"] = pct * float64(e.lev)
+			}
+		} else {
+			t["pnl_pct_real"] = nil // 老行杠杆缺失, 不猜
+		}
+	}
 }
 
 func handleTradeStats(w http.ResponseWriter, r *http.Request) {

@@ -38,7 +38,8 @@ type Engine struct {
 	maxPos              int
 	leverage            int
 	fee                 float64
-	marginPerPosPct     float64 // 每仓目标保证金占总权益比例（config: margin_per_pos_pct）
+	marginPerPosPct     float64 // [P1-5 已弃用] 原每仓目标保证金占总权益比例（config: margin_per_pos_pct）。
+	//   现 sizing 链路显式用 StakePct（margin = 权益 × 10%），本字段不再参与计算，仅为兼容保留。
 	maxAccountLeverage  float64 // 全账户名义值/权益 上限（config: max_account_leverage）
 	wsCandidateLimit    int     // WS候选订阅上限(config: ws_candidate_limit, 默认120, 单IP推流安全区)
 	paperBalBits        uint64  // 存储float64的bit pattern,用atomic读写(可用余额)
@@ -192,6 +193,17 @@ func (e *Engine) getDynamicMaxPos() int {
 	// 持仓数超过max_positions后，上限被拉到当前值，限制形同虚设（如max=4却开了5仓）。
 	// 删除后：余额下降→dyn降低→remainingSlots为负→停止开新仓，不影响已有持仓监控。
 	return dyn
+}
+
+// IsStopping [P1-3] 引擎是否已停止/停止中（Stop()/SetStopping() 会把 running 置 false）。
+// openWithTimeout 的 goroutine 在真正 OpenPosition 下单前必须复检：
+// 60s 超时后该 goroutine 不会被取消，迟到仍会下单 → 与主循环后续开仓叠加超开。
+// 契约(见 engine_core.go P0-3): SetStopping() ⟹ IsStopping()==true（SetStopping 同步清
+// running，保证全局 stop 位与本方法不矛盾）；Start() 重新置 running 后恢复 false。
+func (e *Engine) IsStopping() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return !e.running
 }
 
 // paperBal原子读写（多goroutine安全）- 可用余额

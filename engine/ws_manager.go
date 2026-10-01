@@ -58,6 +58,8 @@ type WSManager struct {
 	generation        int64 // 代际号：每次Start自增，旧wsLoop发现代际变了就退出，防goroutine泄漏
 	lastStartTime     int64 // 最后一次Start的Unix时间戳(atomic用, 暖机期判断)
 	restRunning       int32 // REST兜底goroutine唯一标志：0=无实例 1=已运行(atomic保护，防Start密集调用时累积)
+	restSeq           int64 // REST实例发号器(atomic): 每次拉起发一个唯一代号
+	restOwner         int64 // 当前存活REST实例的代号(atomic): 旧实例靠代号失配自退, 不碰全局标志
 	// wsConnsByBatch: batchID -> 当前连接，用于按batch主动重连（过期币过多时）。
 	wsConnsBatchMu     sync.Mutex
 	wsConnsByBatch     map[int]*websocket.Conn
@@ -229,7 +231,13 @@ func (w *WSManager) startUpdateWorkers(n int) {
 
 // goRefreshTickersREST 独立拉起批量 REST 兜底（不受 WS 代际切换影响）
 func (w *WSManager) goRefreshTickersREST() {
-	go w.refreshTickersREST(0)
+	// [P2 CAS竞态修复] 每个实例发一个唯一代号并登记为 owner。实例退出判定只认
+	// 「代号还是不是我的」+ running, 绝不自己 Store(0) 清全局标志 —— 标志的
+	// 置位(CAS in Start)/复位(Stop) 成对管理, 堵死「旧实例退出清标志把新实例清掉」
+	// 与「Start 撞上旧实例未退 → CAS 失败不拉新 → 全局 0 实例」两个竞态窗口。
+	token := atomic.AddInt64(&w.restSeq, 1)
+	atomic.StoreInt64(&w.restOwner, token)
+	go w.refreshTickersREST(token)
 }
 
 // Stop 停止WS
@@ -241,6 +249,13 @@ func (w *WSManager) Stop() {
 	}
 	w.wsConns = nil
 	w.mu.Unlock()
+	// [P2 CAS竞态修复] 顺序关键: 先置 running=false(上面), 再复位 restRunning=0。
+	// 原实现只靠 refreshTickersREST 退出时 Store(0): Stop→Start 窗口里 Start 的 CAS(0→1)
+	// 撞上「旧实例还没退出(标志仍为1)」→ CAS 失败不拉新 → 旧实例随即退出并清标志 →
+	// 全局 0 个 REST 实例且永远没人再拉起 → 全市场冻价。
+	// 现在 Stop 保证任何后续 Start 必能 CAS 成功拉起新实例; 旧实例靠实例代号失配自退,
+	// 不会与新实例长期并存(见 goRefreshTickersREST/restAlive)。
+	atomic.StoreInt32(&w.restRunning, 0)
 	// [2026-08-29 F-06 Fix] 停止行情更新worker pool
 	select {
 	case <-w.workerStopCh:
@@ -779,9 +794,9 @@ func parseInt64(s string) int64 {
 // refreshTickersREST 定时拉OKX全市场SWAP实时价, 批量写priceCache
 // 解决WS单IP推流上限导致423币订阅大面积冻价(100%冻结)的问题
 // REST批量接口(market/tickers?instType=SWAP)一次返回438合约, 无WS冻价限制
-// 【2026-08-13 v1.34.50 修复】gen 代际号: 循环内检查 w.generation != gen 即自退,
-// 防止切盘(SetDemo→Stop→Start)时旧 goroutine 与新 goroutine 叠加泄漏(每次切盘+1个)。
-func (w *WSManager) refreshTickersREST(gen int64) {
+// token: 本实例代号(goRefreshTickersREST 发号), 循环守卫只认自己的代号 —— 代号失配
+// 说明 Stop→Start 已由新实例接管, 本实例自退且【不动】restRunning 标志(见 restAlive)。
+func (w *WSManager) refreshTickersREST(token int64) {
 	// [修复] 无代理也启动 REST 补价: market/tickers 是公开接口, 直连可用。
 	// 原实现无代理直接 return, 导致 WS 假活时无兜底 -> 全市场冻价 -> 0 信号。
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -820,7 +835,8 @@ func (w *WSManager) refreshTickersREST(gen int64) {
 	// 诊断：仅 REST 失败时打印错误（成功不刷屏）。正常每轮静默刷新全市场价。
 	failCnt := 0
 	round := 0
-	for w.running && (gen == 0 || w.generation == gen) {
+	// [P2 CAS竞态修复] 循环守卫改用实例代号归属判定(见 restAlive), 不再读 gen/自行清标志。
+	for w.restAlive(token) {
 		// 每轮刷新符号集，确保前端改符号池后 REST 自动覆盖最新全集
 		buildSymSet()
 		round++
@@ -897,11 +913,32 @@ func (w *WSManager) refreshTickersREST(gen int64) {
 					PrevPrice:   prevPrice,
 				}
 				w.priceCache[t.InstID] = md
+				// [P2 修复] 原来只写全名 key: WS 路径(UpdatePrice/readMessages)是裸名+全名双写,
+				// REST 路径只写全名 → 裸名 key 的消费侧查到的是 WS 旧价/查不到。双写对齐。
+				w.priceCache[strings.TrimSuffix(t.InstID, "-SWAP")] = md
 			}
 			w.mu.Unlock()
 		}()
 		time.Sleep(3 * time.Second)
 	}
-	// 循环退出（Stop 设 running=false）→ 复位标志，允许下次 Start 重新拉起唯一实例
-	atomic.StoreInt32(&w.restRunning, 0)
+	// [P2 CAS竞态修复] 退出【不】复位 restRunning: 标志生命周期与 Stop(Store 0)/
+	// Start(CAS 置 1) 成对管理。原实现在这里 Store(0), Stop→Start 窗口期会把
+	// 新实例的标志清掉(或让 Start 的 CAS 落空), 形成 0 实例冻价/双实例叠加。
+}
+
+// restAlive [P2 CAS竞态修复] REST 兜底实例归属判定。
+// 只看「owner 是不是我」+ running, 绝不写 restRunning —— 旧实例一旦自行清标志,
+// 就会误清新实例的标志(下次 Start 拉起第三个)或让 Start 的 CAS 落空(0 实例)。
+// 不变量: running==true 期间 restRunning 恒为 1 且 owner 恒指向存活实例:
+//
+//	Stop: running=false → Store(restRunning,0); Start: CAS(0→1) 成功才发号拉起。
+//	旧实例在下一轮守卫发现 owner 已易主 → 自退(最多多跑一轮, 无害幂等写)。
+func (w *WSManager) restAlive(token int64) bool {
+	if atomic.LoadInt64(&w.restOwner) != token {
+		return false // 已被 Stop→Start 的新实例接管, 本实例退出(标志归新实例管)
+	}
+	w.mu.RLock()
+	running := w.running
+	w.mu.RUnlock()
+	return running
 }

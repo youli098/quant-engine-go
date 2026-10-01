@@ -70,6 +70,12 @@ type Executor struct {
 	recordedKeysMu  sync.Mutex       // 保护recordedKeys
 	makerFailUntil  map[string]time.Time // [2026-09-25 maker冷却] 同币maker超时撤单后的冷却到期时间
 	makerFailMu     sync.Mutex           // 保护makerFailUntil
+
+	ocoOpMu   sync.Mutex             // [P2 OCO查重TOCTOU] 保护 ocoOpLock 池本身
+	ocoOpLock map[string]*sync.Mutex // symbol 级"查重+挂单"互斥锁池(懒初始化, 不经 NewExecutor 的实例也安全)
+
+	retightenMu   sync.Mutex      // [P2 retighten单飞] 保护 retightenBusy
+	retightenBusy map[string]bool // 同 symbol 收紧在飞标记(懒初始化): 同symbol不重叠
 }
 
 // Position 持仓记录
@@ -208,6 +214,49 @@ func (e *Executor) markMakerFail(sym string) {
 	logWarn("executor", "[maker冷却] %s 超时撤单，%.0f 分钟内放弃该币新信号", sym, cdMin)
 }
 
+// lockOCOPlace [P2 OCO查重TOCTOU] symbol 级互斥: "查重(GetPendingProtectAlgos)+挂单"
+// 整段在同一把 per-symbol 锁内执行, 返回解锁函数。
+// 原先查重与挂单之间隔着网络往返, 两个 goroutine 并发时都查到"无单"→双挂→
+// 两单都触发时第二单在 net 模式反向开仓。锁只按 symbol 粒度, 不挡其他币。
+func (e *Executor) lockOCOPlace(sym string) func() {
+	e.ocoOpMu.Lock()
+	if e.ocoOpLock == nil {
+		e.ocoOpLock = make(map[string]*sync.Mutex)
+	}
+	m := e.ocoOpLock[sym]
+	if m == nil {
+		m = &sync.Mutex{}
+		e.ocoOpLock[sym] = m
+	}
+	e.ocoOpMu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+// tryBeginRetighten / endRetighten [P2 retighten单飞去重] 同 symbol 的收紧不重叠:
+// SyncFromOKX 每轮都可能对同一仓起 retighten goroutine(内含撤单+换挂数次网络往返),
+// 重叠执行会互相撤对方刚挂的单/重复换 OCO。已在飞 → 本轮直接跳过, 下一轮再试。
+func (e *Executor) tryBeginRetighten(sym string) bool {
+	e.retightenMu.Lock()
+	defer e.retightenMu.Unlock()
+	if e.retightenBusy == nil {
+		e.retightenBusy = make(map[string]bool)
+	}
+	if e.retightenBusy[sym] {
+		return false
+	}
+	e.retightenBusy[sym] = true
+	return true
+}
+
+func (e *Executor) endRetighten(sym string) {
+	e.retightenMu.Lock()
+	if e.retightenBusy != nil {
+		e.retightenBusy[sym] = false
+	}
+	e.retightenMu.Unlock()
+}
+
 // clampSLToLiquidation 仅当止损会落在强平线之外时，才把它收窄到强平线以内。
 //
 // 恒等式：强平距离(%) = (1/杠杆 - mmr) × 100
@@ -261,10 +310,20 @@ func (e *Executor) clampSLToLiquidation(symbol string, leverage int, slPct float
 //   25x/mmr2% → 强平距 2.0%；20x/mmr3% → 1.0%；30x/mmr2% → 1.33%。
 //   这时 2% 的下限会把止损顶到强平线**外面**，恰好造成约束 1 想避免的结局。
 //   下限因此改成 min(0.2%, 0.9×强平距)：永远留在强平线内。
+//
+// [P1-1 SL地板] 下限从 2.0% 降到 0.2% 后, 强平收窄会静默压穿 2.0% SL 地板,
+//   开出 0.2% 止损仓(开仓即被噪声扫)。现在由 OpenPosition 的 SL 地板拒单闸兜住:
+//   收窄完成后 SL < slFloorPct(2.0%) 直接拒单, 不再静默开仓。见 slFloorPct。
+const slFloorPct = 2.0 // [P1-1] SL地板(%): 收窄后低于它 → [SL地板拒单], 不开0.2%止损仓
+
 func clampSLTarget(liqDist, slPct float64) float64 {
 	const safetyRatio = 0.95 // 5%缓冲（2026-08-17: 用户要求从0.8提到0.95，杠杆优先止损跟着走）
 	targetSL := liqDist * safetyRatio
 	minSL := math.Min(0.2, liqDist*0.9)
+	// [P2 死代码注释] 下面这个抬升分支恒不触发(minSL 只剩文档意义, 勿当生效逻辑依赖):
+	// minSL=min(0.2, 0.9×liqDist) ≤ 0.9×liqDist < 0.95×liqDist=targetSL, 对任意 liqDist>0
+	// 都有 targetSL ≥ minSL; liqDist=0 时两边都是 0, < 也不成立。保留代码只为表达
+	// "下限 0.2% 可挂单下限"的约束意图(真正兜住 0/负值的是 slSafetyCap 的同款下限)。
 	if targetSL < minSL {
 		targetSL = minSL
 	}
@@ -643,6 +702,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	//
 	// 位置要求：必须在上面的降档之后。强平距离依赖 leverage，若用降档前的旧杠杆
 	// 计算（14x→上限6%），降到 5x 后实际可容纳 16%，止损会被白白收紧。
+	slPctBeforeClamp := slPct
 	slPct = e.clampSLToLiquidation(sig.Symbol, leverage, slPct)
 
 	// [P0-2 SL强平距断言·防线①] 估算侧保守强平距: liqDist−buffer(buffer=max(2×mmr, 15%×liqDist)),
@@ -650,6 +710,18 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	// 动机(ONE 强平事故): 估算强平距 6.11% vs 实际 5.52%, 旧 0.95×liqDist 把 SL 挂在
 	// 5.81% = 实际强平线外侧 → 先强平+罚款 1.73U。在 clampSLToLiquidation 之上只收紧不放宽。
 	slPct = e.clampSLConservative(sig.Symbol, leverage, slPct)
+
+	// [P1-1 SL地板拒单] 收窄完成后 SL < 2.0% 地板 → 拒单, 不开 0.2% 止损仓。
+	// 收窄链(clampSLToLiquidation/clampSLConservative→slSafetyCap)的兜底下限只有 0.2%
+	// (可挂单下限, 不是安全值): 高杠杆下 SL 被压到 0.2% = 噪声止损, 开仓即被一根针扫掉,
+	// 白付 taker 费 + 进冷却。旧逻辑把 2.0% 地板静默压穿照常开仓; 现改为明确拒单:
+	// 返回错误由调用方放弃该信号, 日志醒目标出 [SL地板拒单]。
+	if slPct < slFloorPct {
+		logError("executor", "[SL地板拒单] %s %dx 强平收窄后SL=%.2f%% < 地板%.1f%%(收窄前%.2f%%), 拒绝开仓(不开0.2%%止损仓)",
+			sig.Symbol, leverage, slPct, slFloorPct, slPctBeforeClamp)
+		return out, fmt.Errorf("[SL地板拒单] %s: 强平收窄后SL %.2f%% < %.1f%%地板(收窄前%.2f%%, %dx)",
+			sig.Symbol, slPct, slFloorPct, slPctBeforeClamp, leverage)
+	}
 
 	// 计算止损止盈（用当前价而非信号价）
 	sl, tp := calcStopsRef(currentPrice, sig.RefPx, sig.Direction, slPct, tpPct)
@@ -903,8 +975,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	if result == nil || result.OrderID == "" {
 		return out, fmt.Errorf("下单返回空OrderID(疑似OKX异常): %s", sig.Symbol)
 	}
-	log.Printf("[开仓] %s %s 价格=%s 张数=%s 杠杆=%dx SL=%.1f%% TP=%.1f%% ordId=%s",
-		sig.Symbol, sig.Direction, pxStr, szStr, leverage, sig.SLPct, sig.TPPct, result.OrderID)
+	// [P2] 日志打真实 SL/TP(收窄后的 slPct/tpPct 与实际挂单价 sl/tp), 不再打信号原值
+	// sig.SLPct/sig.TPPct —— 那是收窄前的意图值, 高杠杆下与实际挂单差几倍, 误导排障。
+	log.Printf("[开仓] %s %s 价格=%s 张数=%s 杠杆=%dx SL=%.2f%%(=%s) TP=%.2f%%(=%s) ordId=%s",
+		sig.Symbol, sig.Direction, pxStr, szStr, leverage, slPct, formatPrice(sl), tpPct, formatPrice(tp), result.OrderID)
 
 	atomic.AddInt32(&e.pendingCount, 1) // 限价单挂出，pending+1
 
@@ -936,7 +1010,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 
 	// maker 外侧挂单超时撤单（不回退 taker 市价单）：
 	// 挂出的是 bid-tick / ask+tick 的 maker 单，可能长期不成交。
-	// 90 秒内未成交(filled)就撤单，放弃该信号——绝不下市价单补单。
+	// 200 秒内未成交(filled)就撤单(与下方 timeoutSec=200 一致, 原注释误写90秒)，放弃该信号——绝不下市价单补单。
 	// 撤单后清理本地持仓记录与 pendingCount，避免幽灵持仓。
 	ordID := result.OrderID
 	sym := sig.Symbol
@@ -1046,21 +1120,39 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			logError("executor", "[maker超时] %s 撤单失败但订单未成交(state=%s)，放弃信号不再回退市价", sym, state)
 			e.markMakerFail(sym) // [2026-09-25] 同币进入maker冷却
 			e.mu.Lock()
-				if p, ok := e.positions[sym]; ok && p == pos {
-					delete(e.positions, sym)
-				}
-				e.mu.Unlock()
-			}
-		} else {
-			logWarn("executor", "[maker超时] %s 超时未成交，撤单成功，放弃信号(不再市价追单)", sym)
-			// 撤单成功=订单被取消，确认未成交，清理本地记录
-			e.markMakerFail(sym) // [2026-09-25] 同币进入maker冷却
-			e.mu.Lock()
+			// [P2] 删记录前看 p.AlgoID(与上方 canceled 分支同一守卫): 部分成交后 placeOCO
+			// 已挂保护单时, 剩余量被撤也会走到这里, 但仓位真实存在且有OCO保护,
+			// 删记录=止盈/止损/超时全部失效 → 裸奔。
 			if p, ok := e.positions[sym]; ok && p == pos {
+				if p.AlgoID != "" {
+					algoID := p.AlgoID
+					e.mu.Unlock()
+					logWarn("executor", "[maker超时] %s 订单未成交但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
+					return
+				}
 				delete(e.positions, sym)
 			}
 			e.mu.Unlock()
 		}
+	} else {
+		logWarn("executor", "[maker超时] %s 超时未成交，撤单成功，放弃信号(不再市价追单)", sym)
+		// 撤单成功=订单被取消，确认未成交，清理本地记录
+		e.markMakerFail(sym) // [2026-09-25] 同币进入maker冷却
+		e.mu.Lock()
+		// [P2] 撤单成功删记录前同样看 p.AlgoID: 部分成交后 placeOCO 已挂保护单(algoId已填)时,
+		// 剩余未成交量被撤、订单收尾为 canceled, 但仓位真实存在且有OCO保护,
+		// 删记录会导致仓位裸奔(止盈/止损/超时全部失效)。保留本地记录, 由 placeOCO / SyncFromOKX 继续管理。
+		if p, ok := e.positions[sym]; ok && p == pos {
+			if p.AlgoID != "" {
+				algoID := p.AlgoID
+				e.mu.Unlock()
+				logWarn("executor", "[maker超时] %s 撤单成功但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
+				return
+			}
+			delete(e.positions, sym)
+		}
+		e.mu.Unlock()
+	}
 	}()
 
 	// 异步挂OCO止损止盈
@@ -1084,7 +1176,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 			// [2026-08-18 Fix] 确保goroutine退出时OCOManaging一定被清除，防止panic导致幽灵持仓永远清不掉
 			myPos.OCOManaging = false
 		}()
-		algoID, fillPrice := e.placeOCO(sig.Symbol, sig.Direction, size, slPct, tpPct, result.OrderID, myPos)
+		algoID, fillPrice, ocoSL, ocoTP := e.placeOCO(sig.Symbol, sig.Direction, size, slPct, tpPct, result.OrderID, myPos)
 		e.mu.Lock()
 		// [2026-08-17 修复] 正常路径不再递减 pendingCount（已移到 defer 统一处理）
 		// 身份校验：仓位还是不是我开的那一笔？
@@ -1204,7 +1296,15 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		// 用实际成交价更新入价和止损止盈
 		if fillPrice > 0 {
 			p.EntryPrice = fillPrice
-			if sig.Direction == "buy" {
+			// [P1-2a] 回写实际挂单SL/TP: placeOCO 内部对 SL 做了防线②收窄(tightenSLToExchangeLiqPx)
+			// 并把触发价远离市价取整, 真正挂出去的是 (ocoSL, ocoTP)。此处绝不能再按 slPct/tpPct
+			// 原值回算覆盖 —— 那是收窄前的宽值, 本地记录会比交易所实际挂单更宽, 后续防线②复核
+			// (p.StopLoss==sl 比对/越界判定)全部失真甚至重复换 OCO。仅当本次确实挂上了 OCO
+			// (algoID!="" 且 ocoSL>0) 才用实际挂单值, 否则保留原回算兜底(重试链还会再回写)。
+			if algoID != "" && ocoSL > 0 {
+				p.StopLoss = ocoSL
+				p.TakeProfit = ocoTP
+			} else if sig.Direction == "buy" {
 				p.StopLoss = fillPrice * (1 - slPct/100)
 				// TP=999 表示不挂止盈
 				if tpPct > 100 {
@@ -1248,8 +1348,9 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						(sig.Direction == "sell" && retrySL <= last)
 				}
 				var retryAlgoID string
+				var retryReused bool
 				if !crossed {
-					retryAlgoID, _ = e.PlaceOCOWithPrice(sig.Symbol, sig.Direction, size, retrySL, retryTP)
+					retryAlgoID, retryReused = e.placeOCOWithPrice(sig.Symbol, sig.Direction, size, retrySL, retryTP)
 				}
 				// 重获锁 + 重校身份
 				e.mu.Lock()
@@ -1274,9 +1375,15 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				}
 				if retryAlgoID != "" {
 					p.AlgoID = retryAlgoID
-					p.StopLoss = retrySL
-					p.TakeProfit = retryTP
-					logWarn("executor", "[OCO重试成功] %s algoId=%s SL=%s TP=%s", sig.Symbol, retryAlgoID, formatPrice(retrySL), formatPrice(retryTP))
+					// [P1-2b 同型] 查重复用旧单(reused)时挂的仍是旧SL/TP, 绝不能回写
+					// retrySL/retryTP —— 那会把本地记录伪装成"已按本次值挂单"(误报成功)。
+					if retryReused {
+						logWarn("executor", "[OCO重试] %s 复用已有旧单(algoId=%s), 未新挂, 不回写SL/TP", sig.Symbol, retryAlgoID)
+					} else {
+						p.StopLoss = retrySL
+						p.TakeProfit = retryTP
+						logWarn("executor", "[OCO重试成功] %s algoId=%s SL=%s TP=%s", sig.Symbol, retryAlgoID, formatPrice(retrySL), formatPrice(retryTP))
+					}
 					retryOK = true
 					break
 				}
@@ -1304,7 +1411,15 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				e.mu.Unlock()
 				// 延迟重试: 即便前面3次失败, 限流过后这次可能成功
 				time.Sleep(5 * time.Second)
-				retryAlgoID, _ := e.PlaceOCOWithPrice(sig.Symbol, sig.Direction, size, sl, tp)
+				// [P1-2a] 用 fillPrice 锚 retrySL/retryTP: 原来传的 sl/tp 是信号现价锚、
+				// 收窄前的旧值, 与真实成交价无关; 成功后回写还会用它覆盖掉正确 SL/TP。
+				// 锚点异常为0时退信号价(此刻在锁外, 不能读 p.EntryPrice)。
+				delayAnchor := fillPrice
+				if delayAnchor <= 0 {
+					delayAnchor = sig.Price
+				}
+				delaySL, delayTP := calcStopsRef(delayAnchor, sig.RefPx, sig.Direction, slPct, tpPct)
+				retryAlgoID, retryReused := e.placeOCOWithPrice(sig.Symbol, sig.Direction, size, delaySL, delayTP)
 				e.mu.Lock()
 				// 放锁期间仓位可能已被看门狗平掉或被新信号重开(placeOCO 最长 90s),
 				//   回写前必须重新校验身份, 否则会把老 algoId 写进新仓位。
@@ -1316,7 +1431,15 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				if retryAlgoID != "" {
 					p.AlgoID = retryAlgoID
 					p.NeedsStopGuard = false
-					logWarn("executor", "[OCO延迟重试成功] %s algoId=%s", sig.Symbol, retryAlgoID)
+					// [P1-2a] 成功后回写 StopLoss/TakeProfit(fillPrice锚的本次挂单值),
+					// 否则本地记录仍是信号现价锚的旧值; [P1-2b 同型] 复用旧单时不回写。
+					if retryReused {
+						logWarn("executor", "[OCO延迟重试] %s 复用已有旧单(algoId=%s), 未新挂, 不回写SL/TP", sig.Symbol, retryAlgoID)
+					} else {
+						p.StopLoss = delaySL
+						p.TakeProfit = delayTP
+						logWarn("executor", "[OCO延迟重试成功] %s algoId=%s SL=%s TP=%s", sig.Symbol, retryAlgoID, formatPrice(delaySL), formatPrice(delayTP))
+					}
 				} else {
 					logError("executor", "[OCO延迟重试仍失败] %s 交看门狗下一轮处理(不立即平)", sig.Symbol)
 				}
@@ -1339,11 +1462,15 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 
 // ============================================================================
 
-// placeOCO 挂OCO止损止盈（返回algoId和实际成交价）
+// placeOCO 挂OCO止损止盈（返回algoId、实际成交价、实际挂单SL/TP触发价）
 //
 // myPos 是调用方那一笔的 Position 指针，用来做身份校验：这个函数最长跑 300 秒，
 // 期间同一个币的仓位可能已经换人，不能按 symbol 盲写。
-func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct float64, ordID string, myPos *Position) (string, float64) {
+//
+// [P1-2a] 返回 placedSL/placedTP = 本次真正挂出去的触发价(防线②收窄+远离市价取整后),
+// 调用方回写本地 StopLoss/TakeProfit 必须用它, 不许再按 slPct/tpPct 原值回算覆盖。
+// 未挂单的返回路径两者都是 0。
+func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct float64, ordID string, myPos *Position) (string, float64, float64, float64) {
 	// [2026-08-20 Fix] 删除 taker 快速路径：所有路径统一走 maker 等成交
 	// 原 taker 路径假设"立即成交"，但限价单可能排队，导致 OCO 孤儿单。
 	// 修复：统一等 fills 确认成交后再挂 OCO。
@@ -1351,7 +1478,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	// [2026-08-19 P1-2修复] ordID为空防御：fills按OrderID匹配成交，空ID→永远查不到→仓位永久裸奔。
 	if ordID == "" {
 		logInfo("executor", "[OCO防御] %s ordID为空，无法查成交，直接返回由看门狗兜底", symbol)
-		return "", 0
+		return "", 0, 0, 0
 	}
 	// [2026-08-19 Fix] 不再预挂OCO，等限价单成交后再挂保护单。
 	// 原因：预挂OCO用信号价算SL/TP，成交价偏差大时OCO会被OKX拒(51280/51279)。
@@ -1395,7 +1522,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 				}
 				if state == "canceled" {
 					logWarn("executor", "[OCO] %s 订单已撤（maker超时），跳过OCO挂单", symbol)
-					return "", 0
+					return "", 0, 0, 0
 				}
 			}
 		}
@@ -1436,7 +1563,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 							}
 						}
 						logWarn("executor", "[撤单] %s 确认已撤（无仓位），跳过OCO挂单", symbol)
-						return "", 0
+						return "", 0, 0, 0
 					doneChecking:
 					}
 					if state == "filled" || state == "partially_filled" {
@@ -1444,20 +1571,20 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 						maybeFilled = true
 					} else {
 						logWarn("executor", "[撤单] %s 状态=%s（非成交），跳过OCO挂单", symbol, state)
-						return "", 0
+						return "", 0, 0, 0
 					}
 				} else {
 					// 查询失败，保守跳过（防孤儿单）
 					logError("executor", "[撤单] %s 查状态失败，保守跳过OCO挂单", symbol)
-					return "", 0
+					return "", 0, 0, 0
 				}
 			} else {
 				logError("executor", "[撤单] %s ordId=%s 失败: %v", symbol, ordID, err)
-				return "", 0
+				return "", 0, 0, 0
 			}
 		} else {
 			logWarn("executor", "[撤单] %s ordId=%s", symbol, ordID)
-			return "", 0
+			return "", 0, 0, 0
 		}
 	}
 	// 获取实际成交价和成交张数（带重试）
@@ -1527,7 +1654,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		// 但 maybeFilled(撤单报51400)时不能拿信号价蒙——订单可能根本没成交，
 		// 挂出孤儿OCO在net模式触发会反向开仓。交调用方的GetPositions核对分支处理。
 		if maybeFilled || expectedPrice <= 0 {
-			return "", 0
+			return "", 0, 0, 0
 		}
 		logError("executor", "[OCO] %s fills API获取失败，用信号价%.6f兜底挂OCO", symbol, expectedPrice)
 		fillPrice = expectedPrice
@@ -1621,14 +1748,18 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	// [2026-08-19 Fix] 不再预挂OCO，等限价单成交后再挂保护单
 	// [2026-08-19 修复P3] 查重失败≠无单：贸然挂可能双挂，两单都触发时第二单会在
 	// net模式下反向开仓。查询失败时本轮不挂，交重试链/看门狗处理。
+	// [P2 OCO查重TOCTOU] "查重+挂单"整段包进 symbol 级互斥(见 lockOCOPlace):
+	// 查重与挂单之间隔着网络往返, 并发的两条链都查到"无单"就会双挂。
+	unlockOCO := e.lockOCOPlace(symbol)
+	defer unlockOCO()
 	existing, exErr := e.client.GetPendingProtectAlgos(symbol)
 	if exErr != nil {
 		logError("executor", "[OCO] %s 查已有保护单失败(%v)，本轮不挂防双挂，交重试链", symbol, exErr)
-		return "", fillPrice
+		return "", fillPrice, 0, 0
 	}
 	if len(existing) > 0 {
 		logWarn("executor", "[OCO] %s 已有OCO单，跳过", symbol)
-		return "", fillPrice
+		return "", fillPrice, 0, 0
 	}
 
 	side := "sell"
@@ -1656,7 +1787,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	}
 	if (slAbove && slAdj <= mkt) || (!slAbove && slAdj >= mkt) {
 		logInfo("executor", "[OCO] %s SL=%v 非法侧 %v，交看门狗", symbol, slAdj, mkt)
-		return "", fillPrice
+		return "", fillPrice, 0, 0
 	}
 	slStr := formatPriceTickSz(slAdj, tickSz)
 	tpStr := formatPriceTickSz(tpAdj, tickSz)
@@ -1671,12 +1802,19 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	}
 	if err != nil {
 		logError("executor", "[OCO] 挂单失败 %s: %v", symbol, err)
-		return "", fillPrice
+		return "", fillPrice, 0, 0
 	}
 
+	// [P1-2a] 返回实际挂单触发价(字符串原样解析, 即 OKX 端真实 slTriggerPx/tpTriggerPx),
+	// 供调用方回写本地 StopLoss/TakeProfit —— 比 slPct/tpPct 原值回算更贴近真相。
+	placedSL := parsePx(slStr)
+	placedTP := 0.0
+	if tpAdj > 0 {
+		placedTP = parsePx(tpStr)
+	}
 	logInfo("executor", "[OCO] %s 已挂 SL=%s(市价) TP=%s(限价) algoId=%s",
 		symbol, formatPrice(slAdj), formatPrice(tpAdj), result.AlgoID)
-	return result.AlgoID, fillPrice
+	return result.AlgoID, fillPrice, placedSL, placedTP
 }
 
 // maxSpreadPct 盘口差价上限已从 config 读取（不写死），见 Executor.maxSpreadPct。
@@ -1715,9 +1853,11 @@ func tpLimitPx(tp, tickSz float64) string {
 // slOrdPxMarket 止损委托价固定市价。OKX 用 "-1" 表示市价委托。
 const slOrdPxMarket = "-1"
 
-// placeOCOWithPrice 用预计算的SL/TP直接挂OCO（重试用，不重新获取成交价）
-// PlaceOCOWithPrice 用预计算的SL/TP直接挂OCO（导出方法，供 engine 启动对账调用）
-func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl, tp float64) (string, float64) {
+// placeOCOWithPrice 用预计算的SL/TP直接挂OCO（重试用，不重新获取成交价）。
+// 返回 (algoId, reused): reused=true 表示查重后复用已有旧单 —— 本次并没有新挂,
+// 挂着的仍是旧单的 SL/TP。调用方(撤单失败后的重试/retighten)拿到 reused 时绝不能
+// 把本次的 SL/TP 回写进本地记录, 否则误报"已按新值挂单"(P1-2b)。
+func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl, tp float64) (string, bool) {
 	// [2026-08-24 修复] 校验TP相对当前市价合法性:
 	// OKX拒绝 TP触发价在市价另一侧(做空TP≥现价 / 做多TP≤现价), 报51277.
 	// 若越界则降到市价内侧0.1%(至少能挂上), 仍不合法则置0(只挂SL).
@@ -1755,18 +1895,23 @@ func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl,
 
 	// 确认没有已存在的OCO单（防重复挂单）。
 	// [2026-08-19 修复P3] 查询失败≠无单，失败时不挂（防双挂反向开仓），交看门狗。
+	// [P2 OCO查重TOCTOU] "查重+挂单"整段包进 symbol 级互斥(见 lockOCOPlace),
+	// 并发链路不会都查到"无单"后双挂。
+	unlockOCO := e.lockOCOPlace(symbol)
+	defer unlockOCO()
 	existing, exErr := e.client.GetPendingProtectAlgos(symbol)
 	if exErr != nil {
 		logError("executor", "[OCO重试] %s 查已有保护单失败(%v)，本轮不挂", symbol, exErr)
-		return "", 0
+		return "", false
 	}
 	if len(existing) > 0 {
 		if id, ok := existing[0]["algoId"].(string); ok && id != "" {
-			logInfo("executor", "[OCO] %s 已有OCO单(algoId=%s)，复用不重复挂", symbol, id)
-			return id, 0
+			// [P1-2b] 复用旧单标记 reused=true: 挂的仍是旧SL/TP, 调用方不得回写本次值
+			logInfo("executor", "[OCO] %s 已有OCO单(algoId=%s)，复用不重复挂(reused)", symbol, id)
+			return id, true
 		}
 		logWarn("executor", "[OCO] %s 已有OCO单但取不到algoId，跳过", symbol)
-		return "", 0
+		return "", false
 	}
 
 	side := "sell"
@@ -1804,7 +1949,7 @@ func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl,
 	}
 	if (slAbove && slAdj <= mkt) || (!slAbove && slAdj >= mkt) {
 		logWarn("executor", "[OCO重试] %s SL非法侧，跳过", symbol)
-		return "", 0
+		return "", false
 	}
 	slStr := formatPriceTickSz(slAdj, tickSz)
 
@@ -1819,12 +1964,20 @@ func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl,
 	}
 	if err != nil {
 		logError("executor", "[OCO重试] 挂单失败 %s: %v", symbol, err)
-		return "", 0
+		return "", false
 	}
 
 	logInfo("executor", "[OCO重试] %s 已挂 SL=%s(市价) TP=%s(限价) algoId=%s",
 		symbol, formatPrice(sl), formatPrice(tp), result.AlgoID)
-	return result.AlgoID, 0
+	return result.AlgoID, false
+}
+
+// PlaceOCOWithPrice 用预计算的SL/TP直接挂OCO（导出方法，供 engine 启动对账调用）。
+// 签名保持 (algoId, 0) 兼容 engine 调用方; 复用旧单与新挂在此不区分,
+// 需要 reused 标记的内部调用方请用 placeOCOWithPrice。
+func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl, tp float64) (string, float64) {
+	id, _ := e.placeOCOWithPrice(symbol, direction, size, sl, tp)
+	return id, 0
 }
 
 // reconcileByFills 查 OKX 成交记录拿真实平仓价，统一处理「仓位已不存在(51023)」场景。
@@ -3446,6 +3599,78 @@ func (e *Executor) SyncFromOKX() error {
 		}
 	}
 
+	// 4) [P2 持锁段网络IO移出锁外] 新持仓导入(恢复仓)所需的网络数据, 原先全在
+	//    e.mu.Lock() 之后的导入分支里调(GetTickerPrice / GetAllPendingProtectAlgos /
+	//    clampSLToLiquidation→GetMMR), 持锁做网络往返会把全局锁压住数秒,
+	//    开仓/看门狗/ClosePosition/前端全部冻结。改为锁外按 symbol 预取, 锁内纯内存应用。
+	type importPrep struct {
+		avgPx       float64 // OKX 返回的 AvgPrice 原值(告警日志用)
+		entry       float64 // 入场价: AvgPrice>0 用之, 否则 ticker 兜底(0=都取不到)
+		entryFromTk bool    // entry 来自 ticker 兜底
+		tickerErr   error   // ticker 查询错误(entry<=0 且取不到现价时打日志用)
+		curPx       float64 // ticker 现价(0=取不到), TP 侧越界校验用
+		slPct       float64 // SL%: OKX 保护单反查成功用之, 否则 config 默认
+		tpPct       float64
+		fromAlgo    bool // 命中 OKX 保护单反查(对应原循环的 break 点)
+		clamped     bool // 恢复仓 SL 被强平线收窄过(预取纯计算, 锁内只应用+打日志)
+		clampedSL   float64
+	}
+	// 一次网络调用拿全部保护单, 供所有恢复仓反查 SL/TP(原实现每仓各查一次)
+	allAlgos, allAlgosErr := e.client.GetAllPendingProtectAlgos()
+	if allAlgosErr != nil {
+		logError("executor", "[同步] 查挂起保护单失败(%v), 恢复仓用 config 默认 SL/TP", allAlgosErr)
+	}
+	importPreps := make(map[string]importPrep, len(positions))
+	for _, p := range positions {
+		if p.Symbol == "" {
+			continue
+		}
+		prep := importPrep{avgPx: p.AvgPrice, entry: p.AvgPrice, slPct: e.defaultSLPct, tpPct: e.defaultTPPct}
+		if cp, tErr := e.client.GetTickerPrice(p.Symbol); tErr == nil && cp > 0 {
+			prep.curPx = cp
+		} else {
+			prep.tickerErr = tErr
+		}
+		if prep.entry <= 0 && prep.curPx > 0 {
+			prep.entry = prep.curPx
+			prep.entryFromTk = true
+		}
+		if prep.entry > 0 && allAlgosErr == nil {
+			for _, a := range allAlgos {
+				if fmt.Sprint(a["instId"]) != p.Symbol {
+					continue
+				}
+				if v, ok := a["slTriggerPx"].(string); ok {
+					if slPx, e1 := strconv.ParseFloat(v, 64); e1 == nil && slPx > 0 {
+						prep.slPct = math.Abs(prep.entry-slPx) / prep.entry * 100
+					}
+				}
+				if v, ok := a["tpTriggerPx"].(string); ok {
+					if tpPx, e2 := strconv.ParseFloat(v, 64); e2 == nil && tpPx > 0 {
+						prep.tpPct = math.Abs(tpPx-prep.entry) / prep.entry * 100
+					}
+				}
+				prep.fromAlgo = true
+				break
+			}
+		}
+		// 恢复仓 SL 夹进强平线内 —— 与 clampSLToLiquidation 同款纯计算(liqDist=(1/L−mmr)×100),
+		// 不在锁内调它(它会打"[止损自适应]"日志且 GetMMR 冷缓存走网络), 应用时在锁内打日志。
+		if lev := int(p.Leverage); lev > 0 {
+			mmr := e.client.GetMMR(p.Symbol)
+			liqDist := (1.0/float64(lev) - mmr) * 100
+			clampedSL := 0.5
+			if liqDist > 0 {
+				clampedSL = clampSLTarget(liqDist, prep.slPct)
+			}
+			if clampedSL < prep.slPct {
+				prep.clamped = true
+				prep.clampedSL = clampedSL
+			}
+		}
+		importPreps[p.Symbol] = prep
+	}
+
 	// === 持锁应用（纯内存读写，不调网络）===
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -3462,6 +3687,9 @@ func (e *Executor) SyncFromOKX() error {
 	// [2026-08-18 Fix] OCOManaging超时保护：若placeOCO goroutine因panic退出但OCOManaging仍true，
 	// 或goroutine卡死超过3分钟仍未完成，强制清除标记并删本地记录，防止幽灵持仓永久残留。
 	const ocoManagingTimeout = 3 * time.Minute
+	if e.noPosRounds == nil { // 防御: 不经 NewExecutor 构造的实例(含单测)也安全
+		e.noPosRounds = make(map[string]int)
+	}
 	for sym := range ghostSyms {
 		localPos := e.positions[sym]
 		if localPos != nil && localPos.OCOManaging {
@@ -3469,15 +3697,30 @@ func (e *Executor) SyncFromOKX() error {
 			if time.Since(localPos.EntryTime) > ocoManagingTimeout {
 				logWarn("executor", "[同步] %s OCOManaging超过%v未清除，强制清理（疑似placeOCO goroutine异常退出）", sym, ocoManagingTimeout)
 				localPos.OCOManaging = false
+				e.noPosRounds[sym] = 1 // 3分钟超时已是最强确认, 免再等一轮防抖
 				// fallthrough to delete below
 			} else {
 				logWarn("executor", "[同步] %s placeOCO运行中，跳过不删", sym)
 				continue
 			}
 		}
+		// [P2 幽灵清理两轮防抖] OKX 查无此仓先计数保留, 连续2轮都查无才删。
+		// GetPositions 偶发抖动/限流会把还在的仓漏报, 单轮删除会把真实持仓当幽灵销账
+		// (Filled 仓被误记"OKX端强平/OCO触发"+误删 → 平仓链路全失效/重复开仓)。
+		// Filled 仓绝不单轮删; 与 size=0 分支共用 noPosRounds 计数(同为"OKX无仓"证据)。
+		if localPos != nil && e.noPosRounds[sym] < 1 {
+			e.noPosRounds[sym]++
+			if localPos.Filled {
+				logWarn("executor", "[同步] %s OKX查无此仓但本地Filled(首轮防抖,绝不单轮删), 保留下一轮确认", sym)
+			} else {
+				logInfo("executor", "[同步] %s OKX查无此仓(首轮防抖), 保留本地记录待下一轮确认", sym)
+			}
+			continue
+		}
 		if pendingSyms[sym] {
 			logInfo("executor", "[同步] %s 有pending限价单但OKX无仓位，删除本地记录(由placeOCO处理)", sym)
 			delete(e.positions, sym)
+			e.noPosRounds[sym] = 0
 			continue
 		}
 		// 本地已成交(Filled)的持仓，OKX端却没了 → 被强平/止损/OCO触发平掉了。
@@ -3526,6 +3769,7 @@ func (e *Executor) SyncFromOKX() error {
 		// SyncFromOKX 这条路径漏了。
 		e.blacklist[sym] = time.Now().Add(30 * time.Minute)
 		delete(e.positions, sym)
+		e.noPosRounds[sym] = 0 // 记录已删, 防抖计数归零(下次新记录从首轮重新数)
 	}
 
 	for _, p := range positions {
@@ -3573,6 +3817,7 @@ func (e *Executor) SyncFromOKX() error {
 						e.recordPending(lp, "OKX返回size=0确认平仓(同步补记)")
 					}
 					delete(e.positions, p.Symbol)
+					e.noPosRounds[p.Symbol] = 0 // 记录已删, 防抖计数归零
 				}
 			}
 			continue
@@ -3638,60 +3883,45 @@ func (e *Executor) SyncFromOKX() error {
 		//   全部退化为 config 固定值 = 止损止盈偏离训练口径。
 		//   修复: 重启前挂的 OCO/条件单在 OKX 上还活着 → 先反查它(交易所真相),
 		//   把 slTriggerPx/tpTriggerPx 换算回相对入场价的 %; 查不到才落 config 默认。
-		slPct := e.defaultSLPct
-		tpPct := e.defaultTPPct
+		// [P2 持锁段网络IO移出锁外] 本分支所需网络数据(GetTickerPrice/GetAllPendingProtectAlgos/
+		// GetMMR)已由上方 importPreps 在锁外预取, 这里只做纯内存应用。
+		prep, hasPrep := importPreps[p.Symbol]
+		if !hasPrep {
+			// 防御: 预取对所有 p.Symbol!="" 的行都建了条目, 正常不会缺; 缺了退纯数据, 不在锁内补网络
+			prep = importPrep{avgPx: p.AvgPrice, entry: p.AvgPrice, slPct: e.defaultSLPct, tpPct: e.defaultTPPct}
+		}
+		slPct := prep.slPct
+		tpPct := prep.tpPct
 		// [2026-09-25 1-4] 入场价兜底。OKX 偶发返回 avgPx=0/null（引擎重启恢复时
 		//   尤其容易碰到，实测 2026-09-12 已见过一次）。后果链：
 		//     EntryPrice=0 → calcStops 算出 sl=tp=0 → OCO 挂 0 价被拒 → 仓位裸奔；
 		//     且 px/0 = ±Inf → 空单被超时逻辑按"浮亏"延长挽留（见 CheckPositions）。
 		//   用当前 ticker 价兜底：真实入场价拿不到，用现价的误差 = 该仓从开仓到现在
 		//   的价格变动，比 0 好几个量级。取不到现价就保持 0，由看门狗兜底。
-		entry := p.AvgPrice
-		if entry <= 0 {
-			if cp, tErr := e.client.GetTickerPrice(p.Symbol); tErr == nil && cp > 0 {
-				entry = cp
+		entry := prep.entry
+		if prep.avgPx <= 0 {
+			if prep.entryFromTk {
 				logInfo("executor", "[同步告警] %s OKX返回AvgPrice=%.8f(非正), 用现价%.8f兜底入场价(误差=开仓至今涨幅)",
-					p.Symbol, p.AvgPrice, cp)
+					p.Symbol, prep.avgPx, prep.curPx)
 			} else {
 				logInfo("executor", "[同步告警] %s OKX返回AvgPrice=%.8f 且取现价失败(err=%v)，"+
-					"SL/TP 将退化为0，该仓由看门狗兜底", p.Symbol, p.AvgPrice, tErr)
+					"SL/TP 将退化为0，该仓由看门狗兜底", p.Symbol, prep.avgPx, prep.tickerErr)
 			}
 		}
-		if entry > 0 {
-			if algos, aerr := e.client.GetAllPendingProtectAlgos(); aerr == nil {
-				for _, a := range algos {
-					if fmt.Sprint(a["instId"]) != p.Symbol {
-						continue
-					}
-					if v, ok := a["slTriggerPx"].(string); ok {
-						if slPx, e1 := strconv.ParseFloat(v, 64); e1 == nil && slPx > 0 {
-							slPct = math.Abs(entry-slPx) / entry * 100
-						}
-					}
-					if v, ok := a["tpTriggerPx"].(string); ok {
-						if tpPx, e2 := strconv.ParseFloat(v, 64); e2 == nil && tpPx > 0 {
-							tpPct = math.Abs(tpPx-entry) / entry * 100
-						}
-					}
-					logInfo("executor", "[同步] %s 恢复仓从OKX保护单反查 SL=%.3f%% TP=%.3f%% (entry=%.8f)",
-						p.Symbol, slPct, tpPct, entry)
-					break
-				}
-			} else {
-				logError("executor", "[同步] %s 查挂起保护单失败(%v), 恢复仓用 config 默认 SL/TP", p.Symbol, aerr)
-			}
+		if entry > 0 && prep.fromAlgo {
+			logInfo("executor", "[同步] %s 恢复仓从OKX保护单反查 SL=%.3f%% TP=%.3f%% (entry=%.8f)",
+				p.Symbol, slPct, tpPct, entry)
 		}
 		// [2026-09-25 1-5] 恢复仓的止损同样要夹进取平线内。
 		//   开仓路径（OpenPosition）走的是 clampSLToLiquidation，唯独这条
 		//   "引擎重启后从 OKX 恢复"的路径直接拿 config 默认或从 OKX 反查的 SL%，
 		//   没有夹取。高杠杆币上 config 默认（如 8%）可能整个落在强平线外，
 		//   恢复出来的仓位于是挂着一张永远不触发的止损单 —— 直到被强平。
-		if lev := int(p.Leverage); lev > 0 {
-			if clamped := e.clampSLToLiquidation(p.Symbol, lev, slPct); clamped < slPct {
-				logInfo("executor", "[同步] %s 恢复仓止损 %.3f%% 落在强平线外(%dx)，收窄到 %.3f%%",
-					p.Symbol, slPct, lev, clamped)
-				slPct = clamped
-			}
+		//   (收窄的纯计算已在锁外预取, 见 importPreps)
+		if prep.clamped {
+			logInfo("executor", "[同步] %s 恢复仓止损 %.3f%% 落在强平线外(%dx)，收窄到 %.3f%%",
+				p.Symbol, slPct, int(p.Leverage), prep.clampedSL)
+			slPct = prep.clampedSL
 		}
 		sl, tp := calcStops(entry, side, slPct, tpPct)
 		// [P0-2 SL强平距断言·防线②] SyncFromOKX 恢复仓: OKX 返回了实际强平价 liqPx,
@@ -3708,7 +3938,8 @@ func (e *Executor) SyncFromOKX() error {
 		// [2026-08-24 修复] 同步回来的仓位价格可能已大幅移动:
 		// 做空仓若现价已跌破TP触发价(TP≥现价), OKX拒绝挂OCO(51277) → 仓位裸奔.
 		// 用当前ticker价校验, TP越过现价则降到现价下方0.1%(至少能挂上), 仍不合法则只挂SL.
-		if curPx, tErr := e.client.GetTickerPrice(p.Symbol); tErr == nil && curPx > 0 {
+		// (现价已在锁外预取 prep.curPx, 不在锁内调网络)
+		if curPx := prep.curPx; curPx > 0 {
 			if side == "sell" && tp >= curPx {
 				tp = curPx * 0.999
 				if tp >= curPx {
@@ -3762,6 +3993,7 @@ func (e *Executor) SyncFromOKX() error {
 			EntryTimeApprox: entryApprox,
 		}
 		e.positions[p.Symbol] = newPos
+		e.noPosRounds[p.Symbol] = 0 // 新记录从首轮重新数(防旧计数让幽灵清理单轮误删)
 		logInfo("executor", "[同步] %s 新持仓导入(size=%.4g %s), 启动OCO挂单goroutine", p.Symbol, effSize, side)
 
 		go func(pos *Position) {

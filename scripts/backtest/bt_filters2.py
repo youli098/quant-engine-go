@@ -3,10 +3,10 @@
 LR 空头过滤器回测 — 6 臂对照, 严格对齐 quant-engine-go-v2-refactor 实盘参数
   入场: p_long < 0.30 (model_pack_mtf7b.json thresholds.short_p_long), 信号bar收盘价入场
   出场: SL% = min(SLAtr(8)×ATR14%, SLCapPct(8)) → 强平收窄 clampSLTarget(liqDist)
-        TP% = TPAtr(12)×ATR14% (无上限)   [signal/lr_router.go:153-157, pack: sl_atr=8,sl_cap=8,tp_atr=12]
+        TP% = TPAtr(16)×ATR14% (无上限)   [signal/lr_router.go:154-159, pack: sl_atr=8,sl_cap=8,tp_atr=16]
   强平收窄: liqDist=(1/lev−mmr)×100; SL=min(SL, max(0.95×liqDist, min(0.2,0.9×liqDist)))
         [trade/executor.go:230-276]
-  超时: 48根5m = 240min 硬平 [pack execution.max_hold_min=240]
+  超时: 72根5m = 360min 硬平 [pack execution.max_hold_min=360]
   同bar SL/TP 双触发按先SL(保守)。成本双口径: 0.10%(实测) / 0.2132%(包cost_bp=21.32)。
 用法: python scripts/backtest/bt_filters2.py
 路径: BT_CACHE 指向 bt_build_cache.py 产出的 mmap 缓存 (默认 <本脚本目录>/btcache)
@@ -24,7 +24,8 @@ CACHE = os.environ.get('BT_CACHE', os.path.join(_HERE, 'btcache'))
 OUT   = os.environ.get('BT_OUT', _HERE)
 
 THR      = 0.30
-THR_UP   = 0.25          # 质量包: 涨regime(池24h中位>0)收紧门槛 (2026-09-30)
+THR_UP   = 0.15          # 双涨裁判(BTC30d 与 本币30d 双涨才收紧): p<0.15 才开, conf>0.85 严格>(不含边界)。
+                         # 对齐实盘 lr_short pickThr thr_up=0.15 (configs/config.flex.json), 非单看池涨regime (2026-10-01)
 SL_ATR   = 8.0
 SL_CAP   = 8.0
 TP_ATR   = 16.0          # exp179 预注册验证口径(TP12已否决), 2026-09-30 定版
@@ -222,7 +223,7 @@ def main():
         print(s); lines.append(s)
     P('数据窗: %s -> %s  bars=%d syms=%d' % (
         datetime.datetime.fromtimestamp(tl[0] / 1000), datetime.datetime.fromtimestamp(tl[-1] / 1000), len(tl), ns))
-    P('参数: THR=%.2f SL=min(%.0f*ATR%%,%.0f) TP=%.0f*ATR%% HOLD=%dbar(240min) lev=%.0f mmr=%.1f%% 同bar双触发先SL' % (
+    P('参数: THR=%.2f SL=min(%.0f*ATR%%,%.0f) TP=%.0f*ATR%% HOLD=%dbar(360min) lev=%.0f mmr=%.1f%% 同bar双触发先SL' % (
         THR, SL_ATR, SL_CAP, TP_ATR, HOLD_BARS, LEV, MMR * 100))
     nchunk = 24
     bounds = [(i * ns // nchunk, (i + 1) * ns // nchunk) for i in range(nchunk) if (i + 1) * ns // nchunk > i * ns // nchunk]

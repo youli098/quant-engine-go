@@ -63,6 +63,56 @@ func TestCoinTrendBook(t *testing.T) {
 	}
 }
 
+// [S3] coinTrendBook: get 新鲜度(>48h=未知 fail-open) + stale 轮转/连续失败降级。
+func TestCoinTrendBookFreshness(t *testing.T) {
+	b := &coinTrendBook{m: map[string]*coinTrendEntry{}}
+	b.update("X", 0.05, true)
+	b.m["X"].fetchedAt = time.Now().UnixMilli() - 49*60*60*1000 // 49h 前
+	if _, ok := b.get("X"); ok {
+		t.Fatalf("fetchedAt>48h 必须视为未知(fail-open)")
+	}
+	b.m["X"].fetchedAt = time.Now().UnixMilli() - 47*60*60*1000 // 47h 前
+	if chg, ok := b.get("X"); !ok || chg != 0.05 {
+		t.Fatalf("47h 内应命中: %.3f %v", chg, ok)
+	}
+}
+
+func TestCoinTrendStaleRotation(t *testing.T) {
+	b := &coinTrendBook{m: map[string]*coinTrendEntry{}}
+	syms := []string{"A", "B", "C"}
+	// 轮转: 连续 3 轮各取 1 个, 必须 A,B,C 轮着来(原来恒取头部 → A,B 饿死 C)
+	seen := map[string]bool{}
+	for i := 0; i < 3; i++ {
+		got := b.stale(syms, 1, -1)
+		if len(got) != 1 {
+			t.Fatalf("第%d轮应取1个: %v", i, got)
+		}
+		seen[got[0]] = true
+	}
+	if len(seen) != 3 {
+		t.Fatalf("3 轮应轮转覆盖 A,B,C, 实际 %v", seen)
+	}
+	// 连续失败币降级: A 连败 3 次后有别人可选就先跳过
+	b2 := &coinTrendBook{m: map[string]*coinTrendEntry{}}
+	for i := 0; i < coinTrendFailSkip; i++ {
+		b2.markFail("A")
+	}
+	for i := 0; i < 5; i++ { // 多跑几轮, 不许再选到 A(轮转起点会绕过 A)
+		if got := b2.stale(syms, 1, -1); got[0] == "A" {
+			t.Fatalf("连续失败币有别人可选时应跳过, 第%d轮却选了 A", i)
+		}
+	}
+	// 但只剩它时补位重试(永不放弃)
+	if got := b2.stale([]string{"A"}, 1, -1); len(got) != 1 || got[0] != "A" {
+		t.Fatalf("只剩连续失败币时应补位重试: %v", got)
+	}
+	// 拉取成功清零失败计数
+	b2.update("A", 0.01, true)
+	if b2.fail["A"] != 0 {
+		t.Fatalf("update 成功应清零连续失败计数: %d", b2.fail["A"])
+	}
+}
+
 // [G1] g1LongBlock 三闸全表: 时段/BTC30d/LR共识, fail-closed 语义。
 func TestG1LongBlock(t *testing.T) {
 	b := &V2Bridge{}

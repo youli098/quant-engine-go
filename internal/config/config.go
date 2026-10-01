@@ -21,7 +21,8 @@ type Strat struct {
 	Model   string  `json:"model"`
 	Side    string  `json:"side"`
 	Thr     float64 `json:"thr"`
-	// ThrUp [E24 2026-10-01] BTC30d涨段空单门槛: p<ThrUp(conf>0.82, 现役0.18)才放行; 0=涨段全禁(T4)。
+	// ThrUp [S3 2026-10-01] 双涨(BTC30d涨 且 本币30d涨)空单门槛: p<ThrUp(conf>0.85 严格>, 现役0.15)才放行;
+	//   0=双涨全禁(T4)。[真话] 不是"BTC涨段禁空"(硬禁已删), 非双涨/趋势未知走基准 thr。
 	ThrUp float64 `json:"thr_up"`
 	// ThrStrong G1: 急跌段(池24h<-1%)放宽门槛 (p < ThrStrong → sell, conf>0.65)。0=关闭。
 	ThrStrong float64 `json:"thr_strong"`

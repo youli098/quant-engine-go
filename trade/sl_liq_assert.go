@@ -178,6 +178,14 @@ func (e *Executor) tightenSLToExchangeLiqPx(symbol, direction string, ref, sl fl
 // 交易所真相优先: 若 OKX 上已挂的 OCO 其实合规(开仓链路的防线②已收紧过、只是本地
 // 记录偏宽), 只纠正本地记录, 不做撤单/换挂 —— 避免每轮同步都无谓换 OCO。
 func (e *Executor) retightenSLAgainstLiq(sym string, pos *Position, liqPx float64) {
+	// [P2 retighten单飞去重] 同 symbol 的收紧不重叠: 上一轮还在撤单/换挂时本轮直接跳过,
+	// 防两轮并发互相撤掉对方刚挂的新单/重复换 OCO(每次 SyncFromOKX 都可能起一轮)。
+	// 跳过是安全的: 越界状态还在, 下一轮会再判再收。
+	if !e.tryBeginRetighten(sym) {
+		logInfo("executor", "[SL越界] %s 上一轮收紧仍在进行, 本轮跳过(单飞去重)", sym)
+		return
+	}
+	defer e.endRetighten(sym)
 	e.mu.RLock()
 	cur, ok := e.positions[sym]
 	side, ref, sl, tp, sz, algoID := "", 0.0, 0.0, 0.0, 0.0, ""
@@ -227,13 +235,21 @@ func (e *Executor) retightenSLAgainstLiq(sym string, pos *Position, liqPx float6
 			logWarn("executor", "[SL越界] %s 撤旧OCO失败(algoId=%s): %v, 仍尝试挂新OCO(PlaceOCOWithPrice含查重)", sym, algoID, cerr)
 		}
 	}
-	newAlgo, _ := e.PlaceOCOWithPrice(sym, side, sz, newSL, tp)
+	newAlgo, reused := e.placeOCOWithPrice(sym, side, sz, newSL, tp)
 	e.mu.Lock()
 	if cur2, ok2 := e.positions[sym]; ok2 && cur2 == pos {
-		if newAlgo != "" {
+		switch {
+		case newAlgo != "" && reused:
+			// [P1-2b] 撤旧OCO失败后 placeOCOWithPrice 的"成功"其实是查重复用旧单:
+			// 挂着的仍是旧SL, 写 newSL 就是误报已收紧(本地记录说 SL 已收, 交易所其实没有)。
+			// 只回填 algoId(旧单ID=当前真实保护单), 不动 StopLoss; 越界还在, 下一轮继续收。
+			pos.AlgoID = newAlgo
+			logWarn("executor", "[SL越界] %s 撤旧OCO失败后复用旧单(algoId=%s), 实际SL未收窄(仍%s), 不回写新SL, 下一轮继续",
+				sym, newAlgo, formatPrice(sl))
+		case newAlgo != "":
 			pos.AlgoID = newAlgo
 			pos.StopLoss = newSL
-		} else {
+		default:
 			// 没换成(限流/查重失败/被撤) → 标记交看门狗确认真实保护状态
 			pos.NeedsStopGuard = true
 			logError("executor", "[SL越界] %s 收紧OCO未挂上, 标记NeedsStopGuard交看门狗", sym)

@@ -19,7 +19,10 @@ const (
 	StakePct           = 0.10  // 每仓权益占比
 	ScoreBase          = 0.5   // 信号强度基准分
 	MarginSafetyPct    = 0.95  // 单仓保证金封顶系数
-	MinMarginUsd       = 3.0   // 最小保证金(USD)
+	MinMarginUsd       = 3.0   // [口径澄清] 仅文档参考值, 全工程无代码引用(不参与任何计算)。
+	//   真正生效的单仓保证金下限是 engine_types.go 的 minMarginPerPos=$0.10(低于则跳过该候选),
+	//   calcPositionSizeFixed 内另有 $1 的 minMarginTarget 抬仓门槛; 配置 min_margin=0.1 同源。
+	//   勿把本常量当成 live 闸门改数值——改它没有任何效果。
 	MinNotionalUsd     = 5.0   // 最小名义价值(OKX 限制)
 )
 
@@ -27,7 +30,9 @@ const (
 const (
 	SLMinPct     = 0.2  // 止损百分比下限(防 tick 对齐吃掉)
 	TPMinPct     = 0.2  // 止盈百分比下限
-	ATRFloorPct  = 0.3  // ATR 入场门槛(%, 低于此值不开仓)
+	ATRFloorPct  = 0.05 // ATR 入场门槛(%, 低于此值不开仓; env ATR_MIN 可覆盖)。
+	//   [2026-10-01 P2] 默认 0.3→0.05: 0.3 对做多侧太狠, 0.05 只砍真正的死水(≈0)信号。
+	//   与 config.json risk.ATR_MIN=0.05 一致(启动时注入 env)。
 )
 
 // ===== 连亏冷却 =====

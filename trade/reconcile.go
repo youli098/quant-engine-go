@@ -9,7 +9,10 @@
 //	- uTime      = 平仓时刻 (返回按 uTime 倒序)
 //	- type=3     = 强平 (1=部分平仓 2=全部平仓 4=部分强平 5=ADL)
 //
-// 本文件只读对账: 绝不改账、绝不做任何自动停机/熔断/减仓动作, 差异只做报告与告警。
+// 本文件 = 对账引擎 + trades.db 真账回写辅助。原"本文件只读对账、绝不改账"已不成立
+// (UpdateTradeTruth 就在这里, 按 OKX 覆盖 trades.db 失真字段, 由 ledger_sync 调用)——
+// 真实铁律: 只改不删(回写仅覆盖 OKX 有真值的失真字段, 永不删除记录),
+// 绝不做任何自动停机/熔断/减仓动作; Reconcile() 本身纯只读, 差异只做报告与告警。
 package trade
 
 import (
@@ -22,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -72,6 +76,7 @@ type DBTrade struct {
 	ExitPrice   float64
 	Size        float64
 	PnL         float64
+	PnlPct      float64
 	Fee         float64
 	CloseReason string
 	Account     string
@@ -180,9 +185,91 @@ func DefaultReconcileOptions() ReconcileOptions {
 	}
 }
 
+// ============ 配对 (Reconcile 与 ledger_sync 共用, 口径强制一致) ============
+
+// pxMatch [P2 价格指纹] 两价格是否同一成交价(相对容差 1e-6)。任一方未知(<=0)视为不匹配。
+func pxMatch(a, b float64) bool {
+	if a <= 0 || b <= 0 {
+		return false
+	}
+	scale := math.Max(1, math.Max(math.Abs(a), math.Abs(b)))
+	return math.Abs(a-b) <= 1e-6*scale
+}
+
+// pairQuality 配对指纹质量分级(数字小=更可信):
+//
+//	0 = 价格指纹+盈亏指纹都对上(几乎必是同一笔)
+//	1 = 只有价格指纹对上
+//	2 = 只有盈亏指纹对上
+//	3 = 都没对上(仅时间邻近)
+//
+// [P2 贪心配对防错配] 同币多笔同窗口时, 纯"平仓时刻最近邻"贪心会拿错行, 而错的行会被
+// 真账覆盖(UpdateTradeTruth)= 记账损坏; 先看指纹再看时间。
+func pairQuality(okx *OKXPosition, db *DBTrade, opt ReconcileOptions) int {
+	px := pxMatch(db.EntryPrice, okx.OpenPx) && pxMatch(db.ExitPrice, okx.ClosePx)
+	pnl := abs(db.PnL-okx.RealizedPnl) <= opt.PnlTolerance
+	switch {
+	case px && pnl:
+		return 0
+	case px:
+		return 1
+	case pnl:
+		return 2
+	}
+	return 3
+}
+
+// matchOKXDB [P2 贪心配对防错配] OKX 平仓记录 ↔ DB 成交记录配对, 返回 map[okx下标]db下标。
+// 候选 = 同合约 + |DB exit_time − OKX uTime| ≤ MatchTolerance; 全局按
+// (指纹质量 价格>盈亏, 平仓时刻偏差, 下标) 排序后贪心独占配对 ——
+// 同币多笔时优先价格/盈亏指纹而不是谁离得近, 防止 4 笔同币微止损交叉错配。
+// 未出现在返回值里的 okx=漏单, 未被占用的 db=多单。
+func matchOKXDB(okxTrades []OKXPosition, dbTrades []DBTrade, opt ReconcileOptions) map[int]int {
+	type cand struct {
+		okxIdx, dbIdx int
+		quality       int
+		dt            time.Duration
+	}
+	var cands []cand
+	for i := range okxTrades {
+		for j := range dbTrades {
+			if !symbolEq(dbTrades[j].Symbol, okxTrades[i].InstID) {
+				continue
+			}
+			dt := absDur(dbTrades[j].ExitTime.Sub(okxTrades[i].UTime))
+			if dt > opt.MatchTolerance {
+				continue
+			}
+			cands = append(cands, cand{i, j, pairQuality(&okxTrades[i], &dbTrades[j], opt), dt})
+		}
+	}
+	sort.SliceStable(cands, func(a, b int) bool {
+		if cands[a].quality != cands[b].quality {
+			return cands[a].quality < cands[b].quality
+		}
+		if cands[a].dt != cands[b].dt {
+			return cands[a].dt < cands[b].dt
+		}
+		if cands[a].okxIdx != cands[b].okxIdx {
+			return cands[a].okxIdx < cands[b].okxIdx
+		}
+		return cands[a].dbIdx < cands[b].dbIdx
+	})
+	m := make(map[int]int, len(cands))
+	usedDB := make([]bool, len(dbTrades))
+	for _, c := range cands {
+		if _, taken := m[c.okxIdx]; taken || usedDB[c.dbIdx] {
+			continue
+		}
+		m[c.okxIdx] = c.dbIdx
+		usedDB[c.dbIdx] = true
+	}
+	return m
+}
+
 // Reconcile 逐笔对账: OKX(真相源) vs trades.db。
-// 配对策略: 同合约内贪心最近平仓时间(|DB exit_time − OKX uTime| ≤ MatchTolerance),
-// 已配对记录不再复用; 未配对 OKX 记录=漏单, 未配对 DB 记录=多单。
+// 配对策略 [P2 贪心配对防错配]: 同合约内先按价格/盈亏指纹、再按平仓时刻偏差全局贪心独占配对
+// (matchOKXDB, 与 ledger_sync 完全同口径); 未配对 OKX 记录=漏单, 未配对 DB 记录=多单。
 func Reconcile(okxTrades []OKXPosition, dbTrades []DBTrade, opt ReconcileOptions) *ReconcileReport {
 	if opt.MatchTolerance <= 0 {
 		opt.MatchTolerance = DefaultReconcileOptions().MatchTolerance
@@ -195,24 +282,13 @@ func Reconcile(okxTrades []OKXPosition, dbTrades []DBTrade, opt ReconcileOptions
 	}
 
 	rep := &ReconcileReport{GeneratedAt: time.Now(), OKXCount: len(okxTrades), DBCount: len(dbTrades)}
+	matched := matchOKXDB(okxTrades, dbTrades, opt)
 	usedDB := make([]bool, len(dbTrades))
 
 	for i := range okxTrades {
 		okx := &okxTrades[i]
-		best, bestDt := -1, opt.MatchTolerance
-		for j := range dbTrades {
-			if usedDB[j] {
-				continue
-			}
-			if !symbolEq(dbTrades[j].Symbol, okx.InstID) {
-				continue
-			}
-			dt := absDur(dbTrades[j].ExitTime.Sub(okx.UTime))
-			if dt <= bestDt {
-				best, bestDt = j, dt
-			}
-		}
-		if best < 0 {
+		best, ok := matched[i]
+		if !ok {
 			rep.Diffs = append(rep.Diffs, Diff{
 				Kind:   DiffMissingInDB,
 				Symbol: okx.InstID,
@@ -696,12 +772,17 @@ func parseCSTNoYear(s string) time.Time {
 // ============ trades.db 侧(真账回写) ============
 
 // UpdateTradeTruth [P0 2026-09-29 真账同步] 按 OKX positions-history 覆盖失真字段。
-// 只改 entry_time/exit_time/pnl/fee 四列(三类失真全在其中), 其他列不动。
-func (t *TradeDB) UpdateTradeTruth(id int64, entryTime, exitTime time.Time, pnl, fee float64) error {
+// 修 entry_time/exit_time/pnl/fee/exit_price/pnl_pct 六列(三类失真全在其中), 其他列不动。
+// [P1-7] 原来漏修 exit_price: PENDING/错价行配对后价格仍留假值(统计口径按 exit_price>0 过滤,假价会漏进 PF)。
+// [P2] pnl_pct 与真账同步: 只改 pnl 不改 pct 会让行内自相矛盾(盈亏修正了, 百分比还留旧值)。
+// exitPrice <= 0 表示"OKX 未给平仓价", 此时保留行内原价 —— 绝不把已知价抹成 0。
+// fee: USDT 金额(OKX fee 口径, 含符号) [P1-6]: fee 列只存金额, 费率在 fee_rate 列。
+func (t *TradeDB) UpdateTradeTruth(id int64, entryTime, exitTime time.Time, pnl, fee, exitPrice, pnlPct float64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_, err := t.db.Exec(`UPDATE trades SET entry_time=?, exit_time=?, pnl=?, fee=? WHERE id=?`,
-		entryTime, exitTime, pnl, fee, id)
+	_, err := t.db.Exec(`UPDATE trades SET entry_time=?, exit_time=?, pnl=?, fee=?,
+		exit_price=CASE WHEN ? > 0 THEN ? ELSE exit_price END, pnl_pct=? WHERE id=?`,
+		entryTime, exitTime, pnl, fee, exitPrice, exitPrice, pnlPct, id)
 	if err != nil {
 		log.Printf("[DB] 真账回写失败 id=%d: %v", id, err)
 	}
@@ -712,11 +793,21 @@ func (t *TradeDB) UpdateTradeTruth(id int64, entryTime, exitTime time.Time, pnl,
 
 // LoadTradesForReconcile 只读加载 trades 表投影(绝不写库)。
 // since 非零时按 exit_time 过滤(exit_time 缺失时退化用 entry_time)。
-func (t *TradeDB) LoadTradesForReconcile(since time.Time) ([]DBTrade, error) {
+// account 可选: 非空时按 WHERE account=? 过滤 —— [P1-6] 配对查询必须账户隔离,
+// 否则 live 的 OKX 台账会与 demo/unknown 的 DB 行跨账户错配(两盘漂移混记账本实证)。
+// 不传 = 不过滤(旧调用方兼容, 全量报告用; 配对路径一律传 account)。
+func (t *TradeDB) LoadTradesForReconcile(since time.Time, account ...string) ([]DBTrade, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	rows, err := t.db.Query(`SELECT id, symbol, side, entry_price, exit_price, size, pnl, fee,
-		close_reason, account, entry_time, exit_time FROM trades ORDER BY id`)
+	q := `SELECT id, symbol, side, entry_price, exit_price, size, pnl, pnl_pct, fee,
+		close_reason, account, entry_time, exit_time FROM trades`
+	var qargs []interface{}
+	if len(account) > 0 && account[0] != "" {
+		q += ` WHERE account = ?`
+		qargs = append(qargs, account[0])
+	}
+	q += ` ORDER BY id`
+	rows, err := t.db.Query(q, qargs...)
 	if err != nil {
 		return nil, fmt.Errorf("查询 trades 表失败: %w", err)
 	}
@@ -726,14 +817,14 @@ func (t *TradeDB) LoadTradesForReconcile(since time.Time) ([]DBTrade, error) {
 		var d DBTrade
 		// 可空列一律 Null* 扫描, 老库脏行(NULL)不得让整次对账炸掉
 		var entryRaw, exitRaw interface{}
-		var closeReason, account sql.NullString
-		var entryPx, exitPx, size, pnl, fee sql.NullFloat64
+		var closeReason, acct sql.NullString
+		var entryPx, exitPx, size, pnl, pnlPct, fee sql.NullFloat64
 		if err := rows.Scan(&d.ID, &d.Symbol, &d.Side, &entryPx, &exitPx, &size,
-			&pnl, &fee, &closeReason, &account, &entryRaw, &exitRaw); err != nil {
+			&pnl, &pnlPct, &fee, &closeReason, &acct, &entryRaw, &exitRaw); err != nil {
 			return nil, fmt.Errorf("扫描 trades 行失败: %w", err)
 		}
-		d.EntryPrice, d.ExitPrice, d.Size, d.PnL, d.Fee = entryPx.Float64, exitPx.Float64, size.Float64, pnl.Float64, fee.Float64
-		d.CloseReason, d.Account = closeReason.String, account.String
+		d.EntryPrice, d.ExitPrice, d.Size, d.PnL, d.PnlPct, d.Fee = entryPx.Float64, exitPx.Float64, size.Float64, pnl.Float64, pnlPct.Float64, fee.Float64
+		d.CloseReason, d.Account = closeReason.String, acct.String
 		d.EntryTime = parseDBTime(entryRaw)
 		d.ExitTime = parseDBTime(exitRaw)
 		anchor := d.ExitTime
