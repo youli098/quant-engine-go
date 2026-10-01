@@ -282,7 +282,7 @@ REGISTRY = [
     ('flex 杠杆 leverage', '10', 'json', 'configs/config.flex.json', 'account.leverage=10'),
     ('flex lr_short 入场 thr', '0.3', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.3'),
     ('flex lr_short thr_strong(G1急跌)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
-    ('flex lr_short thr_up(E37-C3涨段空全禁)', '0', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0'),
+    ('flex lr_short thr_up(E52-B涨段空0.85放行)', '0.15', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.15'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.05', 'json', 'config.json', 'risk.ATR_MIN=0.05'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'if sl < 2\.0'),
     ('TP地板4.0%(E46-D3)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'if tp > 0 && tp < 4\.0'),
