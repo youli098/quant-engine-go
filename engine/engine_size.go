@@ -10,7 +10,7 @@ import (
 
 
 func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPos int) int {
-	base := 15.0
+	base := 10.0 // [2026-10-01 用户] 杠杆太高: 实盘大量15x起步→降为10。杠杆=base×因子, 低波动币不吃惩罚满格拿杠杆(SHLD贴身止损+15x=连亏配方)
 	// 余额因子：钱越少杠杆越低(防小资金归零); 大资金更敢玩(本金厚, 单笔亏1%伤不筋骨)
 	balFactor := 1.0
 	if balance < 3 {
@@ -62,7 +62,7 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	}
 	// 杠杆优先，止损跟着杠杆走（不反过来用SL卡杠杆）。
 	// clampSLToLiquidation 会在开仓时根据实际杠杆自适应SL宽度。
-	const maxLeverHard = 15.0 // [2026-09-30] 恢复动态杠杆(用户拍板去掉10x上限): 动态算法 base15×因子, 此处仅防飞出15
+	const maxLeverHard = 10.0 // [2026-10-01 用户"好多开始都是15不是10"] 硬顶15→10, 动态因子照旧
 	if lever > maxLeverHard {
 		lever = maxLeverHard
 	}

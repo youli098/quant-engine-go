@@ -473,13 +473,16 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	if ex.SLCapPct > 0 && sl > ex.SLCapPct {
 		sl = ex.SLCapPct
 	}
-	// [P0-3] 死水日 ATR≈0.04% 时 SL 会被 tick 对齐吃掉 → 下限 0.2%
-	if sl < 0.2 {
-		sl = 0.2
+	// [2026-10-01 E38-D3 止损地板] 旧下限0.2%(P0-3死水日tick对齐)太薄——冻结币(SHLD ATR=0.025%)
+	// 到手0.20%贴身止损, 被插针+薄盘口2.5倍穿仓(0.21%止损实亏0.54%)。回测E38: C3+地板1.0/2.0%
+	// 训练+46%PF2.23 测试+203%每笔0.284%最差季-0.02%, 全指标碾压无地板版(C3+43/+201), 量零损失。
+	if sl < 1.0 {
+		sl = 1.0
 	}
 	tp := ex.TPAtr * atrPct
-	if tp > 0 && tp < 0.2 {
-		tp = 0.2
+	// 止盈地板2.0%与SL地板配对(保住2:1), 单独抬SL会被迷你止盈反杀(E35教训)
+	if tp > 0 && tp < 2.0 {
+		tp = 2.0
 	}
 
 	direction := "buy"
