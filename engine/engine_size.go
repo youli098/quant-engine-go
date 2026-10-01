@@ -10,7 +10,7 @@ import (
 
 
 func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPos int) int {
-	base := 10.0 // [2026-10-01 用户] 杠杆太高: 实盘大量15x起步→降为10。杠杆=base×因子, 低波动币不吃惩罚满格拿杠杆(SHLD贴身止损+15x=连亏配方)
+	base := 10.0 // [2026-10-01 用户] 一般杠杆10左右(基准); 高确定性信号经conviction升到15
 	// 余额因子：钱越少杠杆越低(防小资金归零); 大资金更敢玩(本金厚, 单笔亏1%伤不筋骨)
 	balFactor := 1.0
 	if balance < 3 {
@@ -22,8 +22,7 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	} else {
 		balFactor = 1.0
 	}
-	// 信号强度因子：范围[0.5, 1.5]，score越高杠杆越高
-	sigFactor := ScoreBase + sig.Score*1.0
+	// [2026-10-01] 信号强度因子已并入conviction分档(一般10/高确定15)
 	// 持仓数因子：每多1仓-10%
 	posFactor := 1.0 - float64(openPos)*0.1
 	if posFactor < ScoreBase {
@@ -48,8 +47,20 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 			volFactor = 1.0
 		}
 	}
-	// 最终杠杆
-	lever := base * balFactor * sigFactor * posFactor * volFactor
+	// [2026-10-01 用户] 杠杆分档: 一般10左右, 系统更确定能盈利(信号分数高)可开到15。
+	// 确定性映射: score 0.5→0分(杠杆10), score 1.0→满分(杠杆15), 线性。
+	conviction := 0.0
+	if sig != nil {
+		conviction = (sig.Score - 0.5) / 0.5
+		if conviction < 0 {
+			conviction = 0
+		}
+		if conviction > 1 {
+			conviction = 1
+		}
+	}
+	lever := base + 5.0*conviction // 10~15
+	lever *= balFactor * posFactor * volFactor
 	// [2026-09-30] 杠杆让位止损(用户: 杠杆必须动态+止损要放宽): 动态因子不动, 但杠杆被"止损所需空间"封顶。
 	// 止损=8×ATR(封顶8%, 与sl_atr8/sl_cap8口径一致)必须放进强平距离内, 否则先强平后止损
 	// (ONE案例: SL挂强平外=白挂+罚款1.73U; LIT案例: 15x下止损被压到5%档9分钟被噪音扫掉)。
@@ -62,7 +73,7 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	}
 	// 杠杆优先，止损跟着杠杆走（不反过来用SL卡杠杆）。
 	// clampSLToLiquidation 会在开仓时根据实际杠杆自适应SL宽度。
-	const maxLeverHard = 10.0 // [2026-10-01 用户"好多开始都是15不是10"] 硬顶15→10, 动态因子照旧
+	const maxLeverHard = 15.0 // [2026-10-01 用户] 一般10左右, 高确定性可到15 → 硬顶15(确定性封顶)
 	if lever > maxLeverHard {
 		lever = maxLeverHard
 	}
