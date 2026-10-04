@@ -134,11 +134,11 @@ func (g chaseShortGate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 	if sig.Side != contract.SideSell {
 		return true, ""
 	}
-	// 1h=12 bar, 4h=48 bar of 5m
-	for _, lag := range []int{12, 48} {
-		if mom, ok := momPct(ctx.C5m, lag); ok && mom > g.pct {
-			return false, fmt.Sprintf("chase +%.2f%% > %.1f%%", mom, g.pct)
-		}
+	// [2026-10-04 落地] 原1h/4h>1.5%语义从未验证且六臂教训=小动量拦截有毒(pre6h>3%禁空-614%),
+	//   换成回测验证语义: 前6h(72根5m)>20% 禁空。187天对账: 914→863笔(-5%) 连乘1362→4980(3.66x),
+	//   拦的是极端拉升追空(SAND类pre6h+31~42%被轧空屠杀), 床位由正常币回填=量不掉。
+	if mom, ok := momPct(ctx.C5m, 72); ok && mom > g.pct {
+		return false, fmt.Sprintf("chase6h +%.2f%% > %.1f%%", mom, g.pct)
 	}
 	return true, ""
 }

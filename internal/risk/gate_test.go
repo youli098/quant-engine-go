@@ -27,24 +27,40 @@ func TestSideLock(t *testing.T) {
 	}
 }
 
-func TestChaseShortDefaultOff(t *testing.T) {
+func TestChaseShortDefaultOn6h20(t *testing.T) {
+	// [2026-10-04 语义换代] 旧A/B(chase_short必须默认关)针对的是 1h/4h>1.5% 旧语义(确为输家)。
+	// 新语义=前6h>20%禁空已换代验证(187天对账 914→863笔 连乘1362→4980x), 默认开。
 	cfg := Default()
-	if cfg.ChaseShort {
-		t.Fatal("chase_short must default off (A/B lost)")
+	if !cfg.ChaseShort {
+		t.Fatal("chase_short must default on (6h>20% 语义, 2026-10-04 回测 3.66x)")
+	}
+	if cfg.ChaseShortPct != 20 {
+		t.Fatalf("chase_short_pct must be 20, got %v", cfg.ChaseShortPct)
 	}
 	if cfg.VolGateK != 0 {
 		t.Fatal("vol gate default off")
 	}
 	p := NewPipeline(cfg)
 	sig := &contract.Signal{Strategy: "lr_short", Side: contract.SideSell, Symbol: "X", Score: 0.2}
-	cs := make([]contract.OHLC, 60)
+	// 温和动量(+5%/6h): 不拦
+	cs := make([]contract.OHLC, 80)
 	for i := range cs {
-		cs[i] = contract.OHLC{Ts: int64(i) * 300000, Close: float64(100 + i)}
+		cs[i] = contract.OHLC{Ts: int64(i) * 300000, Close: 100 + 0.07*float64(i)}
 	}
-	// 拉升中也不应拦 (门关)
-	ok, _ := p.Check(sig, &PortfolioState{}, contract.MarketCtx{NowMs: int64(59) * 300000, C5m: cs}, false)
+	ok, _ := p.Check(sig, &PortfolioState{}, contract.MarketCtx{NowMs: int64(79) * 300000, C5m: cs}, false)
 	if !ok {
-		t.Fatal("chase gate must be off by default")
+		t.Fatal("mild momentum short must pass")
+	}
+	// 极端拉升(+25%/6h): 拦
+	for i := range cs {
+		cs[i] = contract.OHLC{Ts: int64(i) * 300000, Close: 100 + 0.35*float64(i)}
+	}
+	ok2, reason := p.Check(sig, &PortfolioState{}, contract.MarketCtx{NowMs: int64(79) * 300000, C5m: cs}, false)
+	if ok2 {
+		t.Fatal("extreme chase short must be blocked")
+	}
+	if reason == "" {
+		t.Fatal("need reason")
 	}
 }
 

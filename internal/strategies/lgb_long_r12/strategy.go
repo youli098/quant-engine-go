@@ -237,9 +237,15 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	if s.ceil > 0 && p >= s.ceil {
 		return nil // [A方案] 分数带上限: 0.90+狂热尾巴拒(分桶实证=亏钱档)
 	}
-	if gv, _ := s.gates.LoadOrStore(ctx.Symbol, &perCoinGate{}); gv != nil {
-		if !gv.(*perCoinGate).observe(p) {
-			return nil
+	// [2026-10-04 做多死锁修复] ceil带宽激活时跳过p99滚动门:
+	//   两门数学死锁(饱和分数币p99≈1.0要求p>=1.0, ceil拒p>=0.90 → 永远开不了, 3天2笔=0.07/天vs设计0.5/天)。
+	//   带宽[0.85,0.90)本身就是选档(1895x验证), p99门在带宽模式下语义重复且致命。
+	//   ceil=0(无带宽模式)时保留p99门(其独立验证配置g90 PF2.20 vs 裸1.92)。
+	if s.ceil <= 0 {
+		if gv, _ := s.gates.LoadOrStore(ctx.Symbol, &perCoinGate{}); gv != nil {
+			if !gv.(*perCoinGate).observe(p) {
+				return nil
+			}
 		}
 	}
 	sig, err := contract.NewSignal(s.Name(), contract.SideBuy, ctx.Symbol, contract.SideBuy,

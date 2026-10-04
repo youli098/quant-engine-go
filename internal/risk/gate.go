@@ -57,7 +57,7 @@ func Default() Config {
 		Session: false, SessionBuy: "6-23", SessionSell: "0-24",
 		BtcUpPauseShort: true, BtcUpPausePct: 2.0,
 		LossCooldown: true, LossN: 2, LossBars: 288,
-		VolGateK: 0, ChaseShort: false, ChaseShortPct: 1.5,
+		VolGateK: 0, ChaseShort: true, ChaseShortPct: 20,
 	}
 }
 
