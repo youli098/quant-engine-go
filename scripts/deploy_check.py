@@ -304,7 +304,7 @@ REGISTRY = [
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('chase_short门已开(6h>20%禁空)', 'true', 'grep', 'configs/config.flex.json', r'"chase_short_on": true'),
     ('chase_short阈值=20(回测甜点)', '20', 'grep', 'configs/config.flex.json', r'"chase_short_pct": 20'),
-    ('Flex.Gates真键钉死(_on族,防双结构体错配)', 'internal/config', 'grep', 'internal/config', r'ChaseShortOn\s+bool\s+`json:"chase_short_on"`'),
+    ('Flex.Gates真键钉死(_on族,防双结构体错配)', 'internal/config/config.go', 'grep', 'internal/config/config.go', r'ChaseShortOn\s+bool\s+`json:"chase_short_on"`'),
     ('做多死锁修复(ceil时跳过p99门)', 'internal/strategies/lgb_long_r12/strategy.go', 'grep', 'internal/strategies/lgb_long_r12/strategy.go', r'if s\.ceil <= 0 \{'),
     ('杠杆mmr自适应封顶在岗', 'trade/executor.go', 'grep', 'trade/executor.go', r'\[杠杆封顶\].*mmr'),
     ('双门槛 effThr 在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'func effThr\('),
