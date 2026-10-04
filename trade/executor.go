@@ -589,6 +589,24 @@ type OpenOutcome struct {
 func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice float64) (OpenOutcome, error) {
 	out := OpenOutcome{Size: size, Leverage: leverage, SLPct: slPct}
 
+	// [2026-10-04 高mmr币杠杆自适应封顶] ON事故: mmr3.5% @10x → 强平距6.5% < 安全垫2mmr=7% →
+	//   保守强平距-0.5% → SL被压0.2% → [SL地板拒单] = 高mmr币永远开不出单(信号全被墙吃)。
+	//   根治: 杠杆按币种封顶 lev ≤ 100/(slFloor/0.85 + 3×mmr) — 保证2%地板在保守强平距内放得下。
+	//   ON: 10x→7x, 强平距6.5%→10.8%, 开仓不再被拒且强平更远。基准杠杆不动, 仅高mmr币自动降。
+	//   [铁律] 只收紧不放宽, 尺寸按 59102 降档同款口径等比换算。
+	if e.client != nil {
+		if mmr := e.client.GetMMR(sig.Symbol); mmr > 0 {
+			if levMax := int(100.0 / (slFloorPct/0.85 + 300.0*mmr)); levMax >= 1 && leverage > levMax {
+				logWarn("executor", "[杠杆封顶] %s mmr=%.2f%% %dx→%dx (SL地板%.1f%%放得下, 保守强平距≥%.2f%%)",
+					sig.Symbol, mmr*100, leverage, levMax, slFloorPct, slFloorPct/0.85)
+				size = size * float64(levMax) / float64(leverage)
+				leverage = levMax
+				out.Leverage = leverage
+				out.Size = size
+			}
+		}
+	}
+
 	// === Phase 1: 状态检查（短锁） ===
 	// 检查限制
 	// [2026-08-19 修复P2-1] 旧公式 len(positions)+pendingCount 双重计数：挂单记录在
