@@ -506,7 +506,9 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	// risk.Pipeline 门（串侧/冲突/BTC/冷却/波动）
 	// [2026-09-25 3-16] 真实组合快照(1秒TTL缓存) 取代写死的 {Held:{}, Equity:10}
 	st := b.portfolioState()
-	ok, reason := b.pipe.Check(cs, st, contract.MarketCtx{Symbol: symbol, NowMs: nowMs, Price: currentPrice}, false)
+	// [2026-10-04 修复] 传完整 ctx(含C5m): 原来另造空壳 MarketCtx{Symbol,NowMs,Price},
+	//   chaseShortGate 读 ctx.C5m 恒空 → momPct 恒 false → 6h>20%追涨拦截形同虚设。
+	ok, reason := b.pipe.Check(cs, st, ctx, false)
 	if !ok {
 		logInfo("v2-bridge", "[v2桥][gate] %s %s BLOCK %s", symbol, cs.Side, reason)
 		return nil
