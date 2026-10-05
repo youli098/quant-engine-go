@@ -299,6 +299,7 @@ REGISTRY = [
     ('S3 供给器接线(桥)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'func \(b \*V2Bridge\) SetCoinTrendProvider\('),
     ('flex lgb_long_r12 thr(A方案带下限)', '0.85', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.85'),
     ('flex lgb_long_r12 thr_hi(A方案带上限)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr_hi=0.9'),
+    ('pack tp_atr=12(10-05终审 9/12窗判赢)', '12', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 12\.0'),
     ('pack 含CASHCAT(纯追加)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'CASHCAT-USDT-SWAP'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
