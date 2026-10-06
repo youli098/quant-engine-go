@@ -157,6 +157,57 @@ func momPct(cs []contract.OHLC, lag int) (float64, bool) {
 }
 
 
+// [2026-10-06 美盘开盘闸] spec="21:20-23:00"(北京, HH:MM-HH:MM) 该窗口多空全禁开新仓, ""=off。
+// 真账依据: 近10天该窗口-20.34U逐日一致(白天+17.3/晚间+9.8的盈利全被它吃掉), 死法=美股现货开盘
+// 买盘灌入代币对拉盘打损(SPCX/APP 21:37 同款, MFE≈0% 直线阵亡)。机器口径禁后仅让出~5%pnl
+// (连乘-38%是复利路径假象, pnl 9.93→9.40), 滑点/拉盘机器不可建模→代价不对称, 禁。
+type usOpenBlockGate struct{ spec string }
+
+func (g usOpenBlockGate) Name() string  { return "us_open_block" }
+func (g usOpenBlockGate) Enabled() bool { return g.spec != "" }
+
+func (g usOpenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	a, b, ok := parseHHMMRange(g.spec)
+	if !ok {
+		return true, ""
+	}
+	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	m := t.Hour()*60 + t.Minute()
+	in := false
+	if a < b {
+		in = m >= a && m < b
+	} else {
+		in = m >= a || m < b
+	}
+	if in {
+		return false, fmt.Sprintf("美盘开盘闸 北京%d:%02d 落在%s禁开窗", t.Hour(), t.Minute(), g.spec)
+	}
+	return true, ""
+}
+
+// parseHHMMRange 解析 "HH:MM-HH:MM" → (起分钟, 止分钟, ok)
+func parseHHMMRange(s string) (int, int, bool) {
+	parts := strings.Split(s, "-")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	cut := func(x string) (int, bool) {
+		hh := strings.Split(strings.TrimSpace(x), ":")
+		if len(hh) != 2 {
+			return 0, false
+		}
+		h, e1 := strconv.Atoi(hh[0])
+		mm, e2 := strconv.Atoi(hh[1])
+		if e1 != nil || e2 != nil || h < 0 || h > 23 || mm < 0 || mm > 59 {
+			return 0, false
+		}
+		return h*60 + mm, true
+	}
+	a, ok1 := cut(parts[0])
+	b, ok2 := cut(parts[1])
+	return a, b, ok1 && ok2
+}
+
 type volGateKGate struct{ k float64 }
 
 func (g volGateKGate) Name() string  { return "vol_gate_k" }

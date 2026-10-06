@@ -61,6 +61,7 @@
     "chase_short_pct": 20.0,
     "chase_short_on": true,
     "btc_up_pause_short_on": true,
-    "loss_cooldown_on": true
+    "loss_cooldown_on": true,
+    "us_open_block": "21:20-23:00"
   }
 }

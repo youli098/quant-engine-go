@@ -48,6 +48,7 @@ type Config struct {
 	ChaseShortPct      float64 `json:"chase_short_pct"`
 	BtcDayLongOn       bool    `json:"btc_day_long_on"` // [A方案] 只在 BTC 当日涨时开多
 	MaxLongPos         int     `json:"max_long_pos"`    // [A方案] 多单床位上限; 0=不限
+	UsOpenBlock        string  `json:"us_open_block"`   // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
 }
 
 // Default 现役对齐默认: G4/G5 ON, G3/G6/G7 OFF (回测证据见 spec)
@@ -77,6 +78,7 @@ func NewPipeline(cfg Config) *Pipeline {
 		btcDayLongGate{on: cfg.BtcDayLongOn},   // [A方案] 多单只在BTC涨日(回测判赢格)
 		maxLongPosGate{max: cfg.MaxLongPos},    // [A方案] 多单床位(保空单床位)
 		lossCooldownGate{on: cfg.LossCooldown, n: cfg.LossN, bars: cfg.LossBars},
+		usOpenBlockGate{spec: cfg.UsOpenBlock}, // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
 		// vol/chase 默认配置控制, 实现见 gate_optional.go
 		volGateKGate{k: cfg.VolGateK},
 		chaseShortGate{on: cfg.ChaseShort, pct: cfg.ChaseShortPct},

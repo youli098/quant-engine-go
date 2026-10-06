@@ -55,6 +55,7 @@ type Gates struct {
 	ChaseShortPct  float64 `json:"chase_short_pct"`
 	BtcDayLongOn   bool    `json:"btc_day_long_on"` // [A方案] 多单只在BTC当日涨时开
 	MaxLongPos     int     `json:"max_long_pos"`    // [A方案] 多单床位上限; 0=不限
+	UsOpenBlock    string  `json:"us_open_block"`   // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
 }
 
 type Flex struct {
@@ -91,5 +92,6 @@ func (f *Flex) Risk() risk.Config {
 		VolGateK:   f.Gates.VolGateK,
 		ChaseShort: f.Gates.ChaseShortOn, ChaseShortPct: f.Gates.ChaseShortPct,
 		BtcDayLongOn: f.Gates.BtcDayLongOn, MaxLongPos: f.Gates.MaxLongPos,
+		UsOpenBlock: f.Gates.UsOpenBlock,
 	}
 }
