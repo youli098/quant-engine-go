@@ -51,7 +51,7 @@
   "gates": {
     "side_lock": true,
     "conflict_drop": true,
-    "btc_day_long_on": true,
+    "btc_day_long_on": false,
     "max_long_pos": 2,
     "session": false,
     "btc_up_pause_pct": 2.0,

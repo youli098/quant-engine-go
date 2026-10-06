@@ -376,7 +376,7 @@ FLEX_GATES_EXPECTED = {
     'vol_gate_k': 0,
     'chase_short_on': True,   # [2026-10-04] 6h>20%禁空(Flex.Gates真键=_on族!), 回测1362→4980x
     'chase_short_pct': 20.0,
-    'btc_day_long_on': True,
+    'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
     'us_open_block': '21:20-23:00',  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
 }
