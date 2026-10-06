@@ -1282,6 +1282,10 @@ func (c *Client) PlaceOrderPostOnly(instID, side, posSide, ordType, sz, px strin
 }
 
 func (c *Client) placeOrder(instID, side, posSide, ordType, sz, px string, reduceOnly bool) (*OrderResult, error) {
+	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, reduceOnly, "")
+}
+
+func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, reduceOnly bool, tif string) (*OrderResult, error) {
 	body := map[string]string{
 		"instId":  instID,
 		"tdMode":  "isolated",
@@ -1290,6 +1294,9 @@ func (c *Client) placeOrder(instID, side, posSide, ordType, sz, px string, reduc
 		"ordType": ordType,
 		"sz":      sz,
 		"stpMode": "cancel_taker",
+	}
+	if tif != "" {
+		body["timeInForce"] = tif
 	}
 	// [2026-09-13 P0-1 审计修复] 幂等键: doRequest 对所有请求(含POST下单)重试3次,
 	//   超时场景下"请求已达交易所并成交、响应丢失"会盲重试 => 双倍开仓。
@@ -1318,6 +1325,20 @@ func (c *Client) placeOrder(instID, side, posSide, ordType, sz, px string, reduc
 		return nil, fmt.Errorf("OKX API error: %s", string(data))
 	}
 	return &resp.Data[0], nil
+}
+
+// PlaceOrderIOC IOC限价单: 立即成交或取消(tif=ioc), 绝不在盘口排队。
+// [2026-10-06 逆向选择根治] 入场单从"挂盘口排队(post-only/对手价GTC)"改为 IOC:
+//   排队单只在价格逆向时成交(逆向选择), 价格顺向奔跑永远等不到成交 = 赢单全漏
+//   (实测: 257单成交261/撤323 ≈ 45%成交率, 漏掉的138笔全是赢单);
+//   IOC 立即撮合消灭逆向选择; 价格上限(px=对手价±滑点窗)封顶防薄盘口吃穿。
+//   OKX 判 maker/taker 只看是否立即成交, IOC 过对手价必为 taker 0.05%,
+//   与原对手价挂单费率相同, 无费率回退。
+func (c *Client) PlaceOrderIOC(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
+	if ordType == "" {
+		ordType = "limit"
+	}
+	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, false, "ioc")
 }
 
 // CancelOrder 取消订单

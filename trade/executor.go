@@ -856,7 +856,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				//   影子数据(命中率/漏单率)就从这些日志统计。
 				//   开关: MAKER_OPEN=0 一键关闭。MAKER_SPREAD_MIN 可调(百分比)。
 				mkSpread := (a - b) / b * 100
-				if envFloat("MAKER_OPEN", 1) > 0 && mkSpread >= envFloat("MAKER_SPREAD_MIN", 0.10) {
+				if envFloat("MAKER_OPEN", 0) > 0 && mkSpread >= envFloat("MAKER_SPREAD_MIN", 0.10) {
 					if sig.Direction == "buy" {
 						pxStr = bid // 盘口原样字符串, 天然对齐 tickSz
 					} else {
@@ -865,10 +865,23 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 					postOnly = true
 					logInfo("executor", "[maker尝试] %s %s spread=%.3f%% >= %.2f%%, 挂同侧 %s (postOnly, maker 0.02%%, 超时由轮询撤单)",
 						sig.Symbol, sig.Direction, mkSpread, envFloat("MAKER_SPREAD_MIN", 0.10), pxStr)
-				} else if sig.Direction == "buy" {
-					pxStr = ask // 对手价, 原样字符串
 				} else {
-					pxStr = bid
+					// [2026-10-06 IOC滑点窗] 对手价 ± ENTRY_IOC_CAP_PCT(默认0.2%):
+					//   价格在窗口内顺跑仍立即成交(消灭逆向选择漏单), 超出窗口=薄盘口拒绝进场。
+					//   px 非盘口原样字符串, 必须 tickSz 格式化(防 51000)。
+					iocCap := envFloat("ENTRY_IOC_CAP_PCT", 0.2) / 100.0
+					tk := 0.0
+					if inst := e.instOf(sig.Symbol); inst != nil {
+						tk = inst.TickSz
+					}
+					if tk <= 0 {
+						tk = 1e-6
+					}
+					if sig.Direction == "buy" {
+						pxStr = formatPriceTickSz(parsePx(ask)*(1+iocCap), tk)
+					} else {
+						pxStr = formatPriceTickSz(parsePx(bid)*(1-iocCap), tk)
+					}
 				}
 			}
 		}
@@ -911,9 +924,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		ordSide = "sell"
 	}
 
-	// [2026-09-13 费率路线] maker 尝试时走 PlaceOrderPostOnly(成交必为 maker 0.02%)。
-	// 用方法值避开对 OrderResult 类型的直接引用; 两函数签名一致。
-	placeFn := e.client.PlaceOrder
+	// [2026-10-06 IOC入场] 入场单一律 PlaceOrderIOC(tif=ioc, 立即成交或取消, 不排队):
+	//   排队等回踩=逆向选择(只在逆风时成交), 实测45%成交率+赢单全漏。
+	//   maker 分支仅 MAKER_OPEN=1 显式开启时保留(默认0)。
+	placeFn := e.client.PlaceOrderIOC
 	if postOnly {
 		placeFn = e.client.PlaceOrderPostOnly
 	}
@@ -955,7 +969,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 					}
 					logWarn("executor", "[开仓] %s 超杠杆仓位上限(%s张), 降级到%.0f张重试", sig.Symbol, m[1], maxSize)
 					newSzStr := formatSize(maxSize, lotSz)
-					retryFn := e.client.PlaceOrder
+					retryFn := e.client.PlaceOrderIOC
 					if postOnly {
 						retryFn = e.client.PlaceOrderPostOnly
 					}
