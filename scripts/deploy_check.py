@@ -274,7 +274,7 @@ REGISTRY = [
     ('入场阈值 short_p_long', '0.3', 'json', 'model_pack_mtf7b.json', 'thresholds.short_p_long=0.3'),
     ('SL 倍数 sl_atr', '8', 'json', 'model_pack_mtf7b.json', 'execution.sl_atr=8'),
     ('SL 上限 sl_cap_pct', '8', 'json', 'model_pack_mtf7b.json', 'execution.sl_cap_pct=8'),
-    ('TP 倍数 tp_atr(pack镜像)', '12', 'json', 'model_pack_mtf7b.json', 'execution.tp_atr=12'),
+    ('TP 倍数 tp_atr(pack镜像)', '24', 'json', 'model_pack_mtf7b.json', 'execution.tp_atr=24'),
     ('HOLD max_hold_min', '360', 'json', 'model_pack_mtf7b.json', 'execution.max_hold_min=360'),
     ('杠杆 lev', '10', 'json', 'model_pack_mtf7b.json', 'execution.lev=10'),
     ('成本 cost_bp', '21.32', 'json', 'model_pack_mtf7b.json', 'execution.cost_bp=21.32'),
@@ -299,7 +299,7 @@ REGISTRY = [
     ('S3 供给器接线(桥)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'func \(b \*V2Bridge\) SetCoinTrendProvider\('),
     ('flex lgb_long_r12 thr(A方案带下限)', '0.85', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.85'),
     ('flex lgb_long_r12 thr_hi(A方案带上限)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr_hi=0.9'),
-    ('pack tp_atr=12(10-05终审 9/12窗判赢)', '12', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 12\.0'),
+    ('pack tp_atr=24(10-06对齐口径六关全过)', '24', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 24\.0'),
     ('IOC入场(逆向选择根治)', 'ok', 'grep', 'trade/executor.go', r'placeFn := e\.client\.PlaceOrderIOC'),
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
@@ -325,7 +325,7 @@ REGISTRY = [
     ('regime 喂入 ctx', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'PoolRet24h: b\.poolRegime\(\)'),
     ('flex lr_short sl_atr', '8', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_atr=8'),
     ('flex lr_short sl_cap_pct', '8', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=8'),
-    ('flex lr_short tp_atr(真源)', '12', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=12'),
+    ('flex lr_short tp_atr(真源)', '24', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=24'),
     ('flex lr_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=360'),
 ]
 
