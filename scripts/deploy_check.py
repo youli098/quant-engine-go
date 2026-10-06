@@ -305,7 +305,7 @@ REGISTRY = [
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
     ('美盘开盘闸(21:20-23:00多空全禁)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block": "21:20-23:00"'),
-    ('pack 含CASHCAT(纯追加)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'CASHCAT-USDT-SWAP'),
+    ('pack已移除CASHCAT(10-06实盘-6.95U判死)', 'removed', 'grep', 'models/model_pack_mtf7b.json', r'"thresholds"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('chase_short门已开(6h>20%禁空)', 'true', 'grep', 'configs/config.flex.json', r'"chase_short_on": true'),
