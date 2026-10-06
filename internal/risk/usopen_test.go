@@ -66,3 +66,62 @@ func TestParseHHMMRange(t *testing.T) {
 		t.Fatal("越界小时必须返回 !ok")
 	}
 }
+
+// [10-07] 多时段 spec: "21:20-23:00,02:00-03:00" 逐段判 + 跨夜段正确
+func TestUsOpenBlockGate_多时段逐段判(t *testing.T) {
+	g := usOpenBlockGate{spec: "21:20-23:00,02:00-03:00"}
+	if !g.Enabled() {
+		t.Fatal("多时段spec必须启用")
+	}
+	sig := &contract.Signal{Symbol: "X", Side: contract.SideSell}
+	bj := func(h, m int) int64 {
+		return time.Date(2026, 10, 6, h, m, 0, 0, AsiaShanghai).UnixMilli()
+	}
+	cases := []struct {
+		name     string
+		h, m     int
+		wantAllow bool
+	}{
+		{"21:30在第一段禁", 21, 30, false},
+		{"22:59在第一段禁", 22, 59, false},
+		{"23:00出第一段放", 23, 0, true},
+		{"01:59两段之间放", 1, 59, true},
+		{"02:00入第二段禁", 2, 0, false},
+		{"02:59在第二段禁", 2, 59, false},
+		{"03:00出第二段放", 3, 0, true},
+		{"12:00全外放", 12, 0, true},
+	}
+	for _, c := range cases {
+		ctx := contract.MarketCtx{NowMs: bj(c.h, c.m)}
+		allow, _ := g.Allow(sig, nil, ctx)
+		if allow != c.wantAllow {
+			t.Fatalf("%s (%02d:%02d): got allow=%v want=%v", c.name, c.h, c.m, allow, c.wantAllow)
+		}
+	}
+}
+
+// [10-07] 跨夜段: "23:30-01:00" 语义 = 23:30起 至次日01:00
+func TestUsOpenBlockGate_跨夜段(t *testing.T) {
+	g := usOpenBlockGate{spec: "23:30-01:00"}
+	sig := &contract.Signal{Symbol: "X", Side: contract.SideSell}
+	bj := func(h, m int) int64 {
+		return time.Date(2026, 10, 6, h, m, 0, 0, AsiaShanghai).UnixMilli()
+	}
+	cases := []struct {
+		name      string
+		h, m      int
+		wantAllow bool
+	}{
+		{"23:29放", 23, 29, true},
+		{"23:30禁", 23, 30, false},
+		{"00:30禁", 0, 30, false},
+		{"01:00放", 1, 0, true},
+	}
+	for _, c := range cases {
+		ctx := contract.MarketCtx{NowMs: bj(c.h, c.m)}
+		allow, _ := g.Allow(sig, nil, ctx)
+		if allow != c.wantAllow {
+			t.Fatalf("%s (%02d:%02d): got allow=%v want=%v", c.name, c.h, c.m, allow, c.wantAllow)
+		}
+	}
+}

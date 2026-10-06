@@ -167,20 +167,25 @@ func (g usOpenBlockGate) Name() string  { return "us_open_block" }
 func (g usOpenBlockGate) Enabled() bool { return g.spec != "" }
 
 func (g usOpenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
-	a, b, ok := parseHHMMRange(g.spec)
-	if !ok {
-		return true, ""
-	}
 	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
 	m := t.Hour()*60 + t.Minute()
-	in := false
-	if a < b {
-		in = m >= a && m < b
-	} else {
-		in = m >= a || m < b
-	}
-	if in {
-		return false, fmt.Sprintf("美盘开盘闸 北京%d:%02d 落在%s禁开窗", t.Hour(), t.Minute(), g.spec)
+	// [10-07] 支持多时段: "HH:MM-HH:MM,HH:MM-HH:MM" (逗号分隔, 逐段判)
+	//   第二段 02:00-03:00: 真账 02 时 -11.2U(美东下午) + 回测两时代非负(长时代+38%),
+	//   01-04 整段两时代打架(长时代-76%)不许扩。
+	for _, seg := range strings.Split(g.spec, ",") {
+		a, b, ok := parseHHMMRange(seg)
+		if !ok {
+			continue
+		}
+		in := false
+		if a < b {
+			in = m >= a && m < b
+		} else {
+			in = m >= a || m < b
+		}
+		if in {
+			return false, fmt.Sprintf("美盘开盘闸 北京%d:%02d 落在%s禁开窗", t.Hour(), t.Minute(), seg)
+		}
 	}
 	return true, ""
 }
