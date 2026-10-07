@@ -11,7 +11,7 @@ import (
 // 真账依据: 近10天该窗口-20.34U逐日一致, 死法=美股现货开盘买盘灌入拉盘打损(SPCX/APP 21:37)。
 // 机器口径禁后仅让出~5% pnl(连乘-38%是复利路径假象), 代价不对称。
 func TestUsOpenBlockGate_窗口内多空全禁(t *testing.T) {
-	g := usOpenBlockGate{spec: "21:20-03:00"}
+	g := usOpenBlockGate{spec: "21:20-23:00"}
 	if !g.Enabled() {
 		t.Fatal("spec非空必须启用")
 	}
@@ -28,9 +28,7 @@ func TestUsOpenBlockGate_窗口内多空全禁(t *testing.T) {
 		{"21:25 多单也禁", bj(21, 25), contract.SideBuy, false},
 		{"22:59 禁", bj(22, 59), contract.SideSell, false},
 		{"21:20 整点边界=禁", bj(21, 20), contract.SideSell, false},
-		{"23:00 新窗内=禁", bj(23, 0), contract.SideSell, false},
-		{"02:59 禁", bj(2, 59), contract.SideSell, false},
-		{"03:00 边界=放行", bj(3, 0), contract.SideSell, true},
+		{"23:00 边界=放行", bj(23, 0), contract.SideSell, true},
 		{"21:19 放行", bj(21, 19), contract.SideSell, true},
 		{"白天 14:00 放行", bj(14, 0), contract.SideBuy, true},
 	}

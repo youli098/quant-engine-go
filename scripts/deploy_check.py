@@ -272,9 +272,9 @@ REGISTRY = [
     ('币池真源 cfg.Symbols=pack.CoinList()', 'main.go:246', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('CoinList=models 币表', 'signal/lr_pack.go:118', 'grep', 'signal/lr_pack.go', r'func \(p \*LRPack\) CoinList\(\) \[\]string'),
     ('入场阈值 short_p_long', '0.3', 'json', 'model_pack_mtf7b.json', 'thresholds.short_p_long=0.3'),
-    ('SL 倍数 sl_atr', '8', 'json', 'model_pack_mtf7b.json', 'execution.sl_atr=8'),
+    ('SL 倍数 sl_atr', '12', 'json', 'model_pack_mtf7b.json', 'execution.sl_atr=12'),
     ('SL 上限 sl_cap_pct', '8', 'json', 'model_pack_mtf7b.json', 'execution.sl_cap_pct=8'),
-    ('TP 倍数 tp_atr(pack镜像)', '24', 'json', 'model_pack_mtf7b.json', 'execution.tp_atr=24'),
+    ('TP 倍数 tp_atr(pack镜像)', '36', 'json', 'model_pack_mtf7b.json', 'execution.tp_atr=36'),
     ('HOLD max_hold_min', '360', 'json', 'model_pack_mtf7b.json', 'execution.max_hold_min=360'),
     ('杠杆 lev', '10', 'json', 'model_pack_mtf7b.json', 'execution.lev=10'),
     ('成本 cost_bp', '21.32', 'json', 'model_pack_mtf7b.json', 'execution.cost_bp=21.32'),
@@ -299,12 +299,12 @@ REGISTRY = [
     ('S3 供给器接线(桥)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'func \(b \*V2Bridge\) SetCoinTrendProvider\('),
     ('flex lgb_long_r12 thr(A方案带下限)', '0.85', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.85'),
     ('flex lgb_long_r12 thr_hi(A方案带上限)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr_hi=0.9'),
-    ('pack tp_atr=24(10-06对齐口径六关全过)', '24', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 24\.0'),
+    ('pack tp_atr=36(10-07宽出场三工具验证)', '36', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 36\.0'),
     ('IOC入场(逆向选择根治)', 'ok', 'grep', 'trade/executor.go', r'placeFn := e\.client\.PlaceOrderIOC'),
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
-    ('美盘开盘闸(21:20-03:00多空全禁)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block": "21:20-03:00"'),
+    ('美盘开盘闸(21:20-23:00多空全禁)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block": "21:20-23:00"'),
     ('pack已移除CASHCAT(10-06实盘-6.95U判死)', 'removed', 'grep', 'models/model_pack_mtf7b.json', r'"thresholds"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
@@ -323,9 +323,9 @@ REGISTRY = [
     ('G1 趋势簿接线(主循环)', 'engine/engine_core.go', 'grep', 'engine/engine_core.go', r'e\.refreshBtcTrend\(\)'),
     ('regime 簿 feedRegime 在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'func \(b \*V2Bridge\) feedRegime\('),
     ('regime 喂入 ctx', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'PoolRet24h: b\.poolRegime\(\)'),
-    ('flex lr_short sl_atr', '8', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_atr=8'),
+    ('flex lr_short sl_atr', '12', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_atr=12'),
     ('flex lr_short sl_cap_pct', '8', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=8'),
-    ('flex lr_short tp_atr(真源)', '24', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=24'),
+    ('flex lr_short tp_atr(真源)', '36', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=36'),
     ('flex lr_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=360'),
 ]
 
@@ -378,7 +378,7 @@ FLEX_GATES_EXPECTED = {
     'chase_short_pct': 20.0,
     'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
-    'us_open_block': '21:20-03:00',  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
+    'us_open_block': '21:20-23:00',  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
 }
 
 
