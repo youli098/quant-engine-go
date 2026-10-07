@@ -378,7 +378,8 @@ FLEX_GATES_EXPECTED = {
     'chase_short_pct': 20.0,
     'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
-    'us_open_block': '21:20-23:00',
+    'us_open_block': '',
+    'us_open_stock_block': '21:20-23:00',
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 5.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
 }

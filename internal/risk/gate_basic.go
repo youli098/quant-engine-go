@@ -69,8 +69,9 @@ func (g btcUpPauseShortGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 }
 
 // btcDayLongGate [A方案 2026-10-01] 多单只在 BTC 当日涨时开 (回测判赢格: rel12up 多单仅涨日赚钱)。
-//   与 btcUpPauseShortGate 对称: 该门管空(BTC涨2%禁空), 本门管多(BTC跌日禁多)。
-//   fail-open: 无 BTC 数据不拦 (与现役门一致)。
+//
+//	与 btcUpPauseShortGate 对称: 该门管空(BTC涨2%禁空), 本门管多(BTC跌日禁多)。
+//	fail-open: 无 BTC 数据不拦 (与现役门一致)。
 type btcDayLongGate struct{ on bool }
 
 func (g btcDayLongGate) Name() string  { return "btc_day_long" }
@@ -90,7 +91,8 @@ func (g btcDayLongGate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 }
 
 // maxLongPosGate [A方案 2026-10-01] 多单床位上限 (默认2): 保赚钱空单的床位, 防多单挤仓。
-//   max<=0 = 不限。
+//
+//	max<=0 = 不限。
 type maxLongPosGate struct{ max int }
 
 func (g maxLongPosGate) Name() string  { return "max_long_pos" }
@@ -213,8 +215,9 @@ func parseHHMMRange(s string) (int, int, bool) {
 }
 
 // nightMom24Gate [10-07] 夜段拉盘币禁空: 北京 23:00-06:00 内, 本币 24h 涨幅 > pct → 禁开空。
-//   证据(981笔夜单两时代): 拦mom24>5%后 夜段 2-9月 -128.5%→+44.6%, 最近 +24.2%; 昨晚4笔大亏拦3笔。
-//   白天同画像反而是赚钱单(+321%), 故只夜段生效。fail-open: 无24h数据不拦。
+//
+//	证据(981笔夜单两时代): 拦mom24>5%后 夜段 2-9月 -128.5%→+44.6%, 最近 +24.2%; 昨晚4笔大亏拦3笔。
+//	白天同画像反而是赚钱单(+321%), 故只夜段生效。fail-open: 无24h数据不拦。
 type nightMom24Gate struct {
 	hours string
 	pct   float64
@@ -254,6 +257,60 @@ func (g nightMom24Gate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 	}
 	if chg > g.pct {
 		return false, fmt.Sprintf("night_mom24 夜段24h涨%.2f%%>%.1f%%禁空", chg, g.pct)
+	}
+	return true, ""
+}
+
+// stockTokenBlockGate [10-07] 美股代币时段闸: 指定时段内禁开美股代币(多空全禁)。
+//
+//	证据(真账21-23: 32笔, 80%出血在美股类-19.3U; 机器两时代留非美股单+5.4%/+7.1%)。
+//	机制: 美股开盘买盘灌入山寨拉盘打损(SPCX/APP 21:37 死法)。清单含未上市股票代币(SPCX等)。
+type stockTokenBlockGate struct{ hours string }
+
+var stockTokenSet = map[string]bool{
+	"AAOI": true, "AAPL": true, "ADBE": true, "AEHR": true, "ALAB": true, "AMAT": true, "AMD": true, "AMZN": true,
+	"APLD": true, "APP": true, "ASML": true, "ASTS": true, "AVGO": true, "AXTI": true, "BILL": true, "BMNR": true,
+	"BX": true, "CGNX": true, "CIEN": true, "COHR": true, "COIN": true, "COST": true, "CRCL": true, "CRDO": true,
+	"CRM": true, "CRWD": true, "CSCO": true, "CVX": true, "DELL": true, "DKNG": true, "F": true, "FLNC": true,
+	"GEV": true, "GLW": true, "GME": true, "GOOGL": true, "HIMS": true, "HPE": true, "HYUNDAI": true, "IBM": true,
+	"INTC": true, "IREN": true, "ISRG": true, "JNJ": true, "KIOXIA": true, "KLAC": true, "LLY": true, "LRCX": true,
+	"LUNR": true, "MEGA": true, "META": true, "MRVL": true, "MSFT": true, "MSTR": true, "MU": true, "NBIS": true,
+	"NFLX": true, "NOK": true, "NOW": true, "NVDA": true, "ON": true, "ORCL": true, "OSCR": true, "PLTR": true,
+	"POET": true, "QCOM": true, "RDDT": true, "RDW": true, "RE": true, "RIVN": true, "RKLB": true, "ROK": true,
+	"SAMSUNG": true, "SHLD": true, "SIMO": true, "SKHY": true, "SKHYNIX": true, "SMCI": true, "SNDK": true,
+	"SNOW": true, "SOFTBANK": true, "SONY": true, "SPCX": true, "TSEM": true, "TSLA": true, "TSM": true,
+	"TTMI": true, "TTWO": true, "TWLO": true, "UB": true, "UNH": true, "USAR": true, "VRT": true, "WDC": true,
+	"WEN": true, "ZM": true, "ANTHROPIC": true, "OPENAI": true, "MINIMAX": true, "ZHIPU": true,
+	"KR200": true, "EWJ": true, "EWT": true, "EWY": true, "EWZ": true, "IWM": true, "QQQ": true, "SPY": true,
+	"XBI": true, "XLE": true, "SMH": true, "SLX": true, "TMF": true, "TQQQ": true, "SOXL": true, "SOXS": true,
+	"SQQQ": true, "UVXY": true, "USO": true, "URNM": true, "XAU": true, "XAG": true, "XPT": true, "XPD": true,
+	"XCU": true, "BSB": true, "FWDI": true,
+}
+
+func (g stockTokenBlockGate) Name() string  { return "us_open_stock_block" }
+func (g stockTokenBlockGate) Enabled() bool { return g.hours != "" }
+func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if g.hours == "" {
+		return true, ""
+	}
+	base := strings.TrimSuffix(sig.Symbol, "-USDT-SWAP")
+	if !stockTokenSet[base] {
+		return true, ""
+	}
+	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	m := t.Hour()*60 + t.Minute()
+	for _, seg := range strings.Split(g.hours, ",") {
+		a, b, ok := parseHHMMRange(seg)
+		if !ok {
+			continue
+		}
+		if a < b {
+			if m >= a && m < b {
+				return false, "us_open_stock_block 美股代币" + base + " 落在" + seg + "禁开窗"
+			}
+		} else if m >= a || m < b {
+			return false, "us_open_stock_block 美股代币" + base + " 落在" + seg + "禁开窗"
+		}
 	}
 	return true, ""
 }
