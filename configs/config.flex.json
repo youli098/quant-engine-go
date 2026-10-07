@@ -65,6 +65,6 @@
     "us_open_block": "",
     "us_open_stock_block": "21:20-23:00",
     "night_mom24_hours": "23:00-06:00",
-    "night_mom24_pct": 5.0
+    "night_mom24_pct": 3.0
   }
 }

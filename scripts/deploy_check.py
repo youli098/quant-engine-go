@@ -304,7 +304,8 @@ REGISTRY = [
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
-    ('美盘开盘闸(21:20-23:00多空全禁)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block": "21:20-23:00"'),
+    ('美股币闸(21:20-23:00美股代币禁)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": "21:20-23:00"'),
+    ('旧全禁闸已撤', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block": ""'),
     ('pack已移除CASHCAT(10-06实盘-6.95U判死)', 'removed', 'grep', 'models/model_pack_mtf7b.json', r'"thresholds"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
@@ -381,7 +382,7 @@ FLEX_GATES_EXPECTED = {
     'us_open_block': '',
     'us_open_stock_block': '21:20-23:00',
     'night_mom24_hours': '23:00-06:00',
-    'night_mom24_pct': 5.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
+    'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
 }
 
 
