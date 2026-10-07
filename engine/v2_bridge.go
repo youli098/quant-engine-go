@@ -293,7 +293,34 @@ func (e *Engine) portfolioStateForGates() risk.PortfolioState {
 	if r, _, _, ok := e.btcVolRatio(); ok {
 		st.BtcVolRatio = r
 	}
+	st.SymChg24h = e.chg24hSnapshot()
 	return st
+}
+
+// chg24hSnapshot [night_mom24] 各币24h涨幅%, 60s 缓存(广度类指标变化慢)。
+// 拉取失败返回 nil → 门 fail-open, 绝不因行情问题卡死交易。
+var (
+	_chgMu    sync.Mutex
+	_chgMap   map[string]float64
+	_chgAt    time.Time
+	_chgEvery = 60 * time.Second
+)
+
+func (e *Engine) chg24hSnapshot() map[string]float64 {
+	_chgMu.Lock()
+	defer _chgMu.Unlock()
+	if _chgMap != nil && time.Since(_chgAt) < _chgEvery {
+		return _chgMap
+	}
+	if e.client == nil {
+		return _chgMap
+	}
+	m, err := e.client.GetChg24h()
+	if err != nil || len(m) == 0 {
+		return _chgMap // 保留旧值/nil
+	}
+	_chgMap, _chgAt = m, time.Now()
+	return _chgMap
 }
 
 // btcDayOpenLast BTC 当日开盘价与最新价。数据不足返回 (0,0) —— 门会 fail-open。

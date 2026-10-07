@@ -6,22 +6,23 @@ import "quant-engine/internal/contract"
 
 // PortfolioState 门决策所需持仓快照
 type PortfolioState struct {
-	OpenCount     int
-	MaxPos        int
-	Held          map[string]bool
-	CdUntil       map[string]int64
-	LossStreak    map[string]int
-	BtcDayOpen    float64
-	BtcPrice      float64
-	CurDay        int64
-	Equity        float64
-	PaperBal      float64
-	MinMargin     float64
-	MinNotional   float64
-	NsPerDayBar   int64
-	BtcVolRatio   float64 // BTC 1h 振幅/ATR%; 0=无数据
-	Conflict      bool    // 本 bar 多空同响 (conflictGate 读取)
-	LongCount     int     // [A方案] 当前多单数 (maxLongPosGate 读取)
+	OpenCount   int
+	MaxPos      int
+	Held        map[string]bool
+	CdUntil     map[string]int64
+	LossStreak  map[string]int
+	BtcDayOpen  float64
+	BtcPrice    float64
+	CurDay      int64
+	Equity      float64
+	PaperBal    float64
+	MinMargin   float64
+	MinNotional float64
+	NsPerDayBar int64
+	BtcVolRatio float64            // BTC 1h 振幅/ATR%; 0=无数据
+	SymChg24h   map[string]float64 // [night_mom24] 各币24h涨幅%; nil=无数据(fail-open)
+	Conflict    bool               // 本 bar 多空同响 (conflictGate 读取)
+	LongCount   int                // [A方案] 当前多单数 (maxLongPosGate 读取)
 }
 
 // Gate 纯函数门: 不做 IO
@@ -33,22 +34,24 @@ type Gate interface {
 
 // Config 门开关 (来自 config.flex.yaml)。false=关闭该门(跳过/放行), 与 Pipeline 语义一致.
 type Config struct {
-	SideLock           bool    `json:"side_lock"` // false=跳过侧锁(不全拒); 默认 true
-	ConflictDrop       bool    `json:"conflict_drop"`
-	Session            bool    `json:"session"`
-	SessionBuy         string  `json:"session_buy"`   // "6-23"
-	SessionSell        string  `json:"session_sell"`  // "0-24"
-	BtcUpPauseShort    bool    `json:"btc_up_pause_short"`
-	BtcUpPausePct      float64 `json:"btc_up_pause_pct"`
-	LossCooldown       bool    `json:"loss_cooldown"`
-	LossN              int     `json:"loss_n"`
-	LossBars           int     `json:"loss_bars"`
-	VolGateK           float64 `json:"vol_gate_k"` // 0=off
-	ChaseShort         bool    `json:"chase_short"`
-	ChaseShortPct      float64 `json:"chase_short_pct"`
-	BtcDayLongOn       bool    `json:"btc_day_long_on"` // [A方案] 只在 BTC 当日涨时开多
-	MaxLongPos         int     `json:"max_long_pos"`    // [A方案] 多单床位上限; 0=不限
-	UsOpenBlock        string  `json:"us_open_block"`   // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
+	SideLock        bool    `json:"side_lock"` // false=跳过侧锁(不全拒); 默认 true
+	ConflictDrop    bool    `json:"conflict_drop"`
+	Session         bool    `json:"session"`
+	SessionBuy      string  `json:"session_buy"`  // "6-23"
+	SessionSell     string  `json:"session_sell"` // "0-24"
+	BtcUpPauseShort bool    `json:"btc_up_pause_short"`
+	BtcUpPausePct   float64 `json:"btc_up_pause_pct"`
+	LossCooldown    bool    `json:"loss_cooldown"`
+	LossN           int     `json:"loss_n"`
+	LossBars        int     `json:"loss_bars"`
+	VolGateK        float64 `json:"vol_gate_k"` // 0=off
+	ChaseShort      bool    `json:"chase_short"`
+	ChaseShortPct   float64 `json:"chase_short_pct"`
+	BtcDayLongOn    bool    `json:"btc_day_long_on"`   // [A方案] 只在 BTC 当日涨时开多
+	MaxLongPos      int     `json:"max_long_pos"`      // [A方案] 多单床位上限; 0=不限
+	UsOpenBlock     string  `json:"us_open_block"`     // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
+	NightMom24Hours string  `json:"night_mom24_hours"` // [night_mom24] 夜段拉盘币禁空时段 "23:00-06:00"
+	NightMom24Pct   float64 `json:"night_mom24_pct"`   // 24h涨幅>该值禁空; 0=off
 }
 
 // Default 现役对齐默认: G4/G5 ON, G3/G6/G7 OFF (回测证据见 spec)
@@ -75,10 +78,11 @@ func NewPipeline(cfg Config) *Pipeline {
 		conflictGate{on: cfg.ConflictDrop},
 		sessionGate{on: cfg.Session, buy: cfg.SessionBuy, sell: cfg.SessionSell},
 		btcUpPauseShortGate{on: cfg.BtcUpPauseShort, pct: cfg.BtcUpPausePct},
-		btcDayLongGate{on: cfg.BtcDayLongOn},   // [A方案] 多单只在BTC涨日(回测判赢格)
-		maxLongPosGate{max: cfg.MaxLongPos},    // [A方案] 多单床位(保空单床位)
+		btcDayLongGate{on: cfg.BtcDayLongOn}, // [A方案] 多单只在BTC涨日(回测判赢格)
+		maxLongPosGate{max: cfg.MaxLongPos},  // [A方案] 多单床位(保空单床位)
 		lossCooldownGate{on: cfg.LossCooldown, n: cfg.LossN, bars: cfg.LossBars},
-		usOpenBlockGate{spec: cfg.UsOpenBlock}, // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
+		usOpenBlockGate{spec: cfg.UsOpenBlock},                             // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
+		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct}, // [10-07] 夜段拉盘币禁空
 		// vol/chase 默认配置控制, 实现见 gate_optional.go
 		volGateKGate{k: cfg.VolGateK},
 		chaseShortGate{on: cfg.ChaseShort, pct: cfg.ChaseShortPct},

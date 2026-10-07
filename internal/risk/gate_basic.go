@@ -156,7 +156,6 @@ func momPct(cs []contract.OHLC, lag int) (float64, bool) {
 	return (cur/ref - 1) * 100, true
 }
 
-
 // [2026-10-06 美盘开盘闸] spec="21:20-23:00"(北京, HH:MM-HH:MM) 该窗口多空全禁开新仓, ""=off。
 // 真账依据: 近10天该窗口-20.34U逐日一致(白天+17.3/晚间+9.8的盈利全被它吃掉), 死法=美股现货开盘
 // 买盘灌入代币对拉盘打损(SPCX/APP 21:37 同款, MFE≈0% 直线阵亡)。机器口径禁后仅让出~5%pnl
@@ -211,6 +210,52 @@ func parseHHMMRange(s string) (int, int, bool) {
 	a, ok1 := cut(parts[0])
 	b, ok2 := cut(parts[1])
 	return a, b, ok1 && ok2
+}
+
+// nightMom24Gate [10-07] 夜段拉盘币禁空: 北京 23:00-06:00 内, 本币 24h 涨幅 > pct → 禁开空。
+//   证据(981笔夜单两时代): 拦mom24>5%后 夜段 2-9月 -128.5%→+44.6%, 最近 +24.2%; 昨晚4笔大亏拦3笔。
+//   白天同画像反而是赚钱单(+321%), 故只夜段生效。fail-open: 无24h数据不拦。
+type nightMom24Gate struct {
+	hours string
+	pct   float64
+}
+
+func (g nightMom24Gate) Name() string  { return "night_mom24" }
+func (g nightMom24Gate) Enabled() bool { return g.pct > 0 && g.hours != "" }
+func (g nightMom24Gate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if sig.Side != contract.SideSell || g.pct <= 0 {
+		return true, ""
+	}
+	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	m := t.Hour()*60 + t.Minute()
+	in := false
+	for _, seg := range strings.Split(g.hours, ",") {
+		a, b, ok := parseHHMMRange(seg)
+		if !ok {
+			continue
+		}
+		if a < b {
+			if m >= a && m < b {
+				in = true
+			}
+		} else if m >= a || m < b {
+			in = true
+		}
+	}
+	if !in {
+		return true, ""
+	}
+	if st == nil || st.SymChg24h == nil {
+		return true, ""
+	}
+	chg, ok := st.SymChg24h[sig.Symbol]
+	if !ok {
+		return true, ""
+	}
+	if chg > g.pct {
+		return false, fmt.Sprintf("night_mom24 夜段24h涨%.2f%%>%.1f%%禁空", chg, g.pct)
+	}
+	return true, ""
 }
 
 type volGateKGate struct{ k float64 }

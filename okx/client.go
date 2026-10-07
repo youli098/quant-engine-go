@@ -1743,6 +1743,35 @@ func parseFloat(v interface{}) float64 {
 // GetTickerPrice 获取单个币种最新价格（REST兜底）
 // GetTickersBatch 一次拉全量 SWAP ticker(1 次公共请求), map key=裸名(与价格地图一致)。
 // [2026-09-29 P0] 替代逐币 ticker 60 连发 — 连发打爆公共限速桶(20/2s)导致兜底大面积失败。
+// GetChg24h 批量拉全部 SWAP 的 24h 涨跌幅% (symbol -> (last/open24h-1)*100)。
+// [10-07 night_mom24 门] 夜段拉盘币禁空: 数据源=ticker 自带 open24h, 零状态。
+func (c *Client) GetChg24h() (map[string]float64, error) {
+	out := make(map[string]float64, 512)
+	d, err := c.doPublicRequest("/api/v5/market/tickers?instType=SWAP")
+	if err != nil {
+		return out, err
+	}
+	var parsed struct {
+		Data []struct {
+			InstID  string `json:"instId"`
+			Last    string `json:"last"`
+			Open24h string `json:"open24h"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(d, &parsed); err != nil {
+		return out, err
+	}
+	for _, row := range parsed.Data {
+		last, e1 := strconv.ParseFloat(row.Last, 64)
+		open, e2 := strconv.ParseFloat(row.Open24h, 64)
+		if e1 != nil || e2 != nil || open <= 0 {
+			continue
+		}
+		out[row.InstID] = (last/open - 1) * 100
+	}
+	return out, nil
+}
+
 func (c *Client) GetTickersBatch() (map[string]float64, error) {
 	data, err := c.doPublicRequest("/api/v5/market/tickers?instType=SWAP")
 	if err != nil {

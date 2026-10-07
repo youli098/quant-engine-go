@@ -42,20 +42,22 @@ type Account struct {
 }
 
 type Gates struct {
-	SideLock       bool    `json:"side_lock"`
-	ConflictDrop   bool    `json:"conflict_drop"`
-	Session        bool    `json:"session"`
-	BtcUpPauseOn   bool    `json:"btc_up_pause_short_on"`
-	BtcUpPausePct  float64 `json:"btc_up_pause_pct"`
-	LossCooldownOn bool    `json:"loss_cooldown_on"`
-	LossN          int     `json:"loss_n"`
-	LossBars       int     `json:"loss_bars"`
-	VolGateK       float64 `json:"vol_gate_k"`
-	ChaseShortOn   bool    `json:"chase_short_on"`
-	ChaseShortPct  float64 `json:"chase_short_pct"`
-	BtcDayLongOn   bool    `json:"btc_day_long_on"` // [A方案] 多单只在BTC当日涨时开
-	MaxLongPos     int     `json:"max_long_pos"`    // [A方案] 多单床位上限; 0=不限
-	UsOpenBlock    string  `json:"us_open_block"`   // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
+	SideLock        bool    `json:"side_lock"`
+	ConflictDrop    bool    `json:"conflict_drop"`
+	Session         bool    `json:"session"`
+	BtcUpPauseOn    bool    `json:"btc_up_pause_short_on"`
+	BtcUpPausePct   float64 `json:"btc_up_pause_pct"`
+	LossCooldownOn  bool    `json:"loss_cooldown_on"`
+	LossN           int     `json:"loss_n"`
+	LossBars        int     `json:"loss_bars"`
+	VolGateK        float64 `json:"vol_gate_k"`
+	ChaseShortOn    bool    `json:"chase_short_on"`
+	ChaseShortPct   float64 `json:"chase_short_pct"`
+	BtcDayLongOn    bool    `json:"btc_day_long_on"`   // [A方案] 多单只在BTC当日涨时开
+	MaxLongPos      int     `json:"max_long_pos"`      // [A方案] 多单床位上限; 0=不限
+	UsOpenBlock     string  `json:"us_open_block"`     // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
+	NightMom24Hours string  `json:"night_mom24_hours"` // [night_mom24] 夜段拉盘币禁空时段
+	NightMom24Pct   float64 `json:"night_mom24_pct"`   // 24h涨幅>该值夜段禁空; 0=off
 }
 
 type Flex struct {
@@ -92,6 +94,8 @@ func (f *Flex) Risk() risk.Config {
 		VolGateK:   f.Gates.VolGateK,
 		ChaseShort: f.Gates.ChaseShortOn, ChaseShortPct: f.Gates.ChaseShortPct,
 		BtcDayLongOn: f.Gates.BtcDayLongOn, MaxLongPos: f.Gates.MaxLongPos,
-		UsOpenBlock: f.Gates.UsOpenBlock,
+		UsOpenBlock:     f.Gates.UsOpenBlock,
+		NightMom24Hours: f.Gates.NightMom24Hours,
+		NightMom24Pct:   f.Gates.NightMom24Pct,
 	}
 }
