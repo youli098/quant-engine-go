@@ -315,6 +315,58 @@ func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 	return true, ""
 }
 
+// usOpenDstGate [10-08] 冬夏令自动切换的晚间闸: 按交易时刻自动判断美国是否夏令时,
+//
+//	夏令用 summer 窗(美股21:30开→21:20收工), 冬令用 winter 窗(美股22:30开→22:20收工)。
+//	DST规则(2007+): 3月第二个周日07:00UTC起 ~ 11月第一个周日06:00UTC止。
+type usOpenDstGate struct {
+	summer string
+	winter string
+}
+
+// usDST 判定时刻是否处在美国夏令时(直接按UTC锚点, 不依赖系统时区)
+func usDST(ms int64) bool {
+	t := time.UnixMilli(ms).UTC()
+	y := t.Year()
+	// 3月第二个周日 07:00 UTC
+	d := time.Date(y, time.March, 8, 7, 0, 0, 0, time.UTC)
+	start := d.AddDate(0, 0, (7-int(d.Weekday()))%7) // 8日所在周日起点=第二个周日
+	// 11月第一个周日 06:00 UTC
+	d2 := time.Date(y, time.November, 1, 6, 0, 0, 0, time.UTC)
+	end := d2.AddDate(0, 0, (7-int(d2.Weekday()))%7)
+	return !t.Before(start) && t.Before(end)
+}
+
+func (g usOpenDstGate) Name() string  { return "us_open_block_dst" }
+func (g usOpenDstGate) Enabled() bool { return g.summer != "" || g.winter != "" }
+func (g usOpenDstGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	spec := g.winter
+	tag := "冬令"
+	if usDST(ctx.NowMs) {
+		spec = g.summer
+		tag = "夏令"
+	}
+	if spec == "" {
+		return true, ""
+	}
+	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	m := t.Hour()*60 + t.Minute()
+	for _, seg := range strings.Split(spec, ",") {
+		a, b, ok := parseHHMMRange(seg)
+		if !ok {
+			continue
+		}
+		if a < b {
+			if m >= a && m < b {
+				return false, "us_open_block_dst " + tag + " 北京" + fmt.Sprintf("%d:%02d", t.Hour(), t.Minute()) + " 落在" + seg + "禁开窗"
+			}
+		} else if m >= a || m < b {
+			return false, "us_open_block_dst " + tag + " 北京" + fmt.Sprintf("%d:%02d", t.Hour(), t.Minute()) + " 落在" + seg + "禁开窗"
+		}
+	}
+	return true, ""
+}
+
 type volGateKGate struct{ k float64 }
 
 func (g volGateKGate) Name() string  { return "vol_gate_k" }
