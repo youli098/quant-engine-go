@@ -62,8 +62,8 @@
     "chase_short_on": true,
     "btc_up_pause_short_on": true,
     "loss_cooldown_on": true,
-    "us_open_block": "23:00-06:00",
-    "us_open_stock_block": "21:20-23:00",
+    "us_open_block": "21:20-06:00",
+    "us_open_stock_block": "",
     "night_mom24_hours": "23:00-06:00",
     "night_mom24_pct": 3.0
   }
