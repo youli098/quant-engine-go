@@ -160,10 +160,12 @@ func (e *Engine) accountNotionalUsed() float64 {
 	}
 	total := 0.0
 	for _, p := range e.executor.GetPositions() {
-		if p == nil || p.EntryPrice <= 0 || p.Size <= 0 {
+		// [P2复查] Size带符号(OKX net模式空单pos<0): <=0跳过会漏掉全部空单
+		//   -> Σ名义对空单失明 -> 杠杆刹车失效; 累加也必须取绝对值。
+		if p == nil || p.EntryPrice <= 0 || p.Size == 0 {
 			continue
 		}
-		total += p.Size * p.EntryPrice * e.ctValOf(p.Symbol)
+		total += math.Abs(p.Size) * p.EntryPrice * e.ctValOf(p.Symbol)
 	}
 	return total
 }

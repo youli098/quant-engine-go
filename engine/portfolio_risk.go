@@ -156,7 +156,8 @@ func (prm *PortfolioRiskManager) calcPortfolioVaR(positions map[string]*trade.Po
 		if !ok || len(returns) < 10 {
 			continue
 		}
-		notional := pos.EntryPrice * pos.Size
+		// [P2复查] Size带符号(空单为负): 负名义会把VaR算成负值->风险低估
+		notional := pos.EntryPrice * math.Abs(pos.Size)
 		if pos.CtVal > 0 {
 			notional *= pos.CtVal
 		}

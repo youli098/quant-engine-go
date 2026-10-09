@@ -2109,6 +2109,9 @@ func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl,
 // 签名保持 (algoId, 0) 兼容 engine 调用方; 复用旧单与新挂在此不区分,
 // 需要 reused 标记的内部调用方请用 placeOCOWithPrice。
 func (e *Executor) PlaceOCOWithPrice(symbol, direction string, size float64, sl, tp float64) (string, float64) {
+	// [P2复查] size必须是张数绝对值: OKX net模式空单pos<0, 直接透传会让保护单
+	//   sz为负被拒->空单无止损裸奔。此处卡点归一, 调用方无需各自Abs。
+	size = math.Abs(size)
 	id, _ := e.placeOCOWithPrice(symbol, direction, size, sl, tp)
 	return id, 0
 }
@@ -3700,7 +3703,8 @@ func (e *Executor) GetTotalMarginUsed() float64 {
 				ctVal = 1.0 // v.CtVal已试过
 				logInfo("executor", "[保证金告警] %s ctVal缺失(规格缓存失效?), 按 %.4f 保守估计(原按0计会低估已用保证金)", v.Symbol, ctVal)
 			}
-			total += v.Size * v.EntryPrice * ctVal / float64(v.Leverage)
+			// [P2复查] Size带符号(空单为负): 求和必须取绝对值, 否则空单抵减已用保证金
+			total += math.Abs(v.Size) * v.EntryPrice * ctVal / float64(v.Leverage)
 		}
 	}
 	return total
