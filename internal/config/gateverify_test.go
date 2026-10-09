@@ -17,6 +17,7 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	t.Logf("BtcDayLongOn=%v MaxLongPos=%d", rc.BtcDayLongOn, rc.MaxLongPos)
 	if !rc.ChaseShort || rc.ChaseShortPct != 20 { t.Fatal("chase门未生效") }
 	if rc.UsOpenBlockSummer != "21:20-06:00" || rc.UsOpenBlockWinter != "22:20-06:00" { t.Fatalf("冬夏令闸未生效: %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter) }
+	if rc.UsOpenStockBlock != "06:00-07:00" { t.Fatalf("晨间美股币闸未生效: %q", rc.UsOpenStockBlock) }
 	if rc.NightMom24Pct != 3.0 || rc.NightMom24Hours != "23:00-06:00" { t.Fatalf("night_mom24未生效: %q %.1f", rc.NightMom24Hours, rc.NightMom24Pct) }
 	if !rc.BtcUpPauseShort { t.Fatal("btc_up_pause门未生效") }
 	if !rc.LossCooldown { t.Fatal("loss_cooldown门未生效") }
