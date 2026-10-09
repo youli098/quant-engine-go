@@ -15,6 +15,17 @@ import (
 type TradeDB struct {
 	mu sync.Mutex
 	db *sql.DB
+	// path 建库时的 db 文件路径(原样)。[P0-B1] risk_state.json 等伴生文件必须
+	// 与 trades.db 同目录, 由它推导绝对路径, 防相对路径随进程 CWD 漂移。
+	path string
+}
+
+// Path 建库路径(伴生文件定位用)。
+func (t *TradeDB) Path() string {
+	if t == nil {
+		return ""
+	}
+	return t.path
 }
 
 // NewTradeDB 创建交易数据库
@@ -133,7 +144,7 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 	if _, idxErr := db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_trades_uniq_fp ON trades(symbol, entry_time, exit_time, account)`); idxErr != nil {
 		log.Printf("[DB] 唯一指纹索引建立失败(库内存在重复行?): %v —重复行清理前去重防护不生效, 请先运行 trades_db_dedupe.py", idxErr)
 	}
-	return &TradeDB{db: db}, nil
+	return &TradeDB{db: db, path: dbPath}, nil
 }
 
 // tradeRecord 落库字段集 — 量纲写死在字段名上, 不再靠调用方口头约定。
