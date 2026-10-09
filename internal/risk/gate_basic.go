@@ -204,7 +204,7 @@ func parseHHMMRange(s string) (int, int, bool) {
 		}
 		h, e1 := strconv.Atoi(hh[0])
 		mm, e2 := strconv.Atoi(hh[1])
-		if e1 != nil || e2 != nil || h < 0 || h > 23 || mm < 0 || mm > 59 {
+		if e1 != nil || e2 != nil || h < 0 || h > 24 || mm < 0 || mm > 59 || (h == 24 && mm != 0) {
 			return 0, false
 		}
 		return h*60 + mm, true

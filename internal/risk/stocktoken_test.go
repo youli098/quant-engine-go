@@ -39,3 +39,29 @@ func TestStockTokenBlockGate(t *testing.T) {
 		}
 	}
 }
+
+// [10-09回归] 美股币全天禁 "00:00-24:00" — ISRG实盘漏网事故(解析器拒24:00致闸静默放行)的钉子
+func TestStockTokenBlockGateFullDay(t *testing.T) {
+	g := stockTokenBlockGate{hours: "00:00-24:00"}
+	// 解析层: 24:00 必须合法(=1440)
+	a, b, ok := parseHHMMRange("00:00-24:00")
+	if !ok || a != 0 || b != 1440 {
+		t.Fatalf("parseHHMMRange(00:00-24:00) = %d,%d,%v want 0,1440,true", a, b, ok)
+	}
+	if !g.Enabled() {
+		t.Fatal("全天禁闸未启用")
+	}
+	st := &PortfolioState{}
+	for _, hm := range [][2]int{{2, 15}, {6, 0}, {12, 0}, {18, 42}, {21, 53}, {23, 30}} {
+		sig := &contract.Signal{Symbol: "ISRG-USDT-SWAP", Side: contract.SideSell}
+		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: time.Date(2026, 10, 9, hm[0], hm[1], 0, 0, AsiaShanghai).UnixMilli()})
+		if allow {
+			t.Fatalf("全天禁在 %02d:%02d 放行了美股币(闸死)", hm[0], hm[1])
+		}
+	}
+	// 加密币全天放
+	sig := &contract.Signal{Symbol: "MAGIC-USDT-SWAP", Side: contract.SideSell}
+	if allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: time.Date(2026, 10, 9, 12, 0, 0, 0, AsiaShanghai).UnixMilli()}); !allow {
+		t.Fatal("全天禁误伤加密币")
+	}
+}
