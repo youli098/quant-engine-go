@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"encoding/json"
 )
 
 // 日志辅助函数 (与 engine/logger.go 同格式)
@@ -157,7 +158,7 @@ type Position struct {
 
 // NewExecutor 创建执行器
 func NewExecutor(client *okx.Client, maxPos int, fee float64, defaultSLPct, defaultTPPct float64, maxHoldMinLong int, maxHoldMinShort int, maxSpreadPct float64) *Executor {
-	return &Executor{
+	e := &Executor{
 		client:          client,
 		positions:       make(map[string]*Position),
 		noPosRounds:     make(map[string]int),
@@ -174,6 +175,9 @@ func NewExecutor(client *okx.Client, maxPos int, fee float64, defaultSLPct, defa
 		recentCloses:    make(map[string]int64),
 		makerFailUntil:  make(map[string]time.Time),
 	}
+	// [10-09] 启动恢复冷却/连亏/黑名单(重启不清零)
+	e.LoadRiskState()
+	return e
 }
 
 // makerCooldownLeft 返回该币 maker 冷却剩余时间；<=0 表示无冷却。
@@ -2841,6 +2845,54 @@ func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64) {
 	e.recentClosesMu.Lock()
 	e.recentCloses[symbol] = time.Now().Unix()
 	e.recentClosesMu.Unlock()
+	// [10-09] 状态落盘: 重启不清零连亏/冷却(MAGIC 22:58重启后连亏2笔记录蒸发又开仓)
+	e.saveRiskStateLocked()
+}
+
+// riskStateFile 冷却/连亏/黑名单持久化 — [10-09] 重启无罪释放根治。
+const riskStateFile = "risk_state.json"
+
+// saveRiskStateLocked 落盘风险状态。调用方必须已持有 e.mu。
+func (e *Executor) saveRiskStateLocked() {
+	type st struct {
+		Cooldowns  map[string]int64 `json:"cooldowns"`
+		Blacklist  map[string]int64 `json:"blacklist"`
+		LossStreak map[string]int   `json:"lossStreak"`
+		SavedAt    int64            `json:"savedAt"`
+	}
+	out := st{Cooldowns: map[string]int64{}, Blacklist: map[string]int64{}, LossStreak: map[string]int{}, SavedAt: time.Now().Unix()}
+	for k, t := range e.cooldowns { out.Cooldowns[k] = t.Unix() }
+	for k, t := range e.blacklist { out.Blacklist[k] = t.Unix() }
+	for k, n := range e.lossStreak { out.LossStreak[k] = n }
+	b, err := json.Marshal(out)
+	if err != nil { return }
+	_ = os.WriteFile(riskStateFile, b, 0644)
+}
+
+// LoadRiskState 启动时恢复(过期冷却/黑名单自动丢弃; 连亏计数原样保留)。
+func (e *Executor) LoadRiskState() {
+	b, err := os.ReadFile(riskStateFile)
+	if err != nil { return }
+	var in struct {
+		Cooldowns  map[string]int64 `json:"cooldowns"`
+		Blacklist  map[string]int64 `json:"blacklist"`
+		LossStreak map[string]int   `json:"lossStreak"`
+	}
+	if json.Unmarshal(b, &in) != nil { return }
+	now := time.Now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cooldowns == nil { e.cooldowns = make(map[string]time.Time) }
+	if e.blacklist == nil { e.blacklist = make(map[string]time.Time) }
+	if e.lossStreak == nil { e.lossStreak = make(map[string]int) }
+	for k, u := range in.Cooldowns {
+		if t := time.Unix(u, 0); t.After(now) { e.cooldowns[k] = t }
+	}
+	for k, u := range in.Blacklist {
+		if t := time.Unix(u, 0); t.After(now) { e.blacklist[k] = t }
+	}
+	for k, n := range in.LossStreak { if n > 0 { e.lossStreak[k] = n } }
+	logInfo("executor", "[风险状态恢复] 冷却%d个/黑名单%d个/连亏%d个币", len(e.cooldowns), len(e.blacklist), len(e.lossStreak))
 }
 
 // nakedSuspect 一个疑似裸奔（无 OCO 保护）的持仓
