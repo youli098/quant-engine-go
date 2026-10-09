@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -112,6 +113,9 @@ type Client struct {
 	mmrMu    sync.RWMutex
 	mmrCache map[string]float64
 	mmrAt    map[string]time.Time
+	// [P2-①] position-tiers 全档表缓存(instID → tiers), 按目标张数本地选档
+	mmrTiers   map[string][]mmrTier
+	mmrTiersAt map[string]time.Time
 	// [审计#48] 令牌桶 goroutine 的停止信号，Close() 关闭后退出
 	stopCh    chan struct{}
 	closeOnce sync.Once
@@ -211,6 +215,8 @@ func NewClient(apiKey, secretKey, passphrase, proxyURL string) *Client {
 		publicLimit: publicCh,
 		mmrCache:    make(map[string]float64),
 		mmrAt:       make(map[string]time.Time),
+		mmrTiers:    make(map[string][]mmrTier),
+		mmrTiersAt:  make(map[string]time.Time),
 		stopCh:      stopCh,
 		httpClient: &http.Client{
 			Transport: transport,
@@ -241,8 +247,16 @@ func timestamp() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
-// doRequest 发送私有API请求
+// doRequest 发送私有API请求（默认策略: 网络/5xx/HTML错误页退避重试 3 次）
 func (c *Client) doRequest(method, path string, body interface{}) ([]byte, error) {
+	return c.doRequestOpts(method, path, body, true)
+}
+
+// doRequestOpts 发送私有API请求。
+// [P1-⑤] retryNet=false 用于【可能已被交易所执行】的请求(资金划转):
+// 传输层错误(超时/连接重置)与非 2xx 响应一律不盲重试 ——「请求已达交易所、响应丢失」
+// 时盲重试 = 双倍执行(双花)。仅 50011 限流(明确未受理)继续退避重试。
+func (c *Client) doRequestOpts(method, path string, body interface{}, retryNet bool) ([]byte, error) {
 	var bodyStr string
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -292,6 +306,11 @@ func (c *Client) doRequest(method, path string, body interface{}) ([]byte, error
 		resp, err := c.httpClient.Do(req)
 		if err != nil {
 			lastErr = err
+			// [P1-⑤] 传输层错误无法区分「未到达」与「已执行但响应丢失」,
+			//   retryNet=false 时不盲重试(资金划转防双花)。
+			if !retryNet {
+				return nil, fmt.Errorf("OKX请求失败(不重试防重复执行): path=%s err=%w", path, err)
+			}
 			time.Sleep(time.Duration(attempt+1) * time.Second)
 			continue
 		}
@@ -318,11 +337,23 @@ func (c *Client) doRequest(method, path string, body interface{}) ([]byte, error
 				summary = summary[:300]
 			}
 			lastErr = fmt.Errorf("OKX HTTP %d (path=%s) body=%s", resp.StatusCode, path, summary)
+			// [P2-③] 400/401/403 是确定性客户端错误(参数错/签名错/权限错),
+			//   重试必败还烧限流令牌, 直接返回。
+			if resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 {
+				return nil, lastErr
+			}
+			// [P1-⑤] retryNet=false: 响应已达但执行状态未知(5xx/HTML), 不盲重试
+			if !retryNet {
+				return nil, lastErr
+			}
 			time.Sleep(time.Duration(attempt+1) * time.Second)
 			continue
 		}
 		if len(data) > 0 && (data[0] == '<' || bytes.HasPrefix(bytes.TrimSpace(data), []byte("<!"))) {
 			lastErr = fmt.Errorf("OKX返回非JSON响应(疑似代理/网关HTML错误页, %d字节, path=%s)", len(data), path)
+			if !retryNet {
+				return nil, lastErr
+			}
 			time.Sleep(time.Duration(attempt+1) * time.Second)
 			continue
 		}
@@ -610,9 +641,18 @@ func (c *Client) instrumentsFor(instType string, demo bool) ([]Instrument, error
 		if json.Unmarshal(outer.Data[len(outer.Data)-1], &last) == nil {
 			after = getString(last, "instId")
 		} else {
-			break // 解析失败，终止翻页，避免重复拉同一页
+			// [P2-⑥] 游标解析失败必须计入 pagesFailed: 否则 pagesFailed=0 被误判
+			//   「全量成功」→ 半截合约表写进 1 小时缓存 → 缺合约漏扫/51121。
+			pagesFailed++
+			break // 终止翻页，避免重复拉同一页
 		}
 		if len(outer.Data) < 100 {
+			break // 末页(不足一页), 游标到此为止; 尾行是坏合约也不算翻页失败
+		}
+		if after == "" {
+			// [P2-⑥] 满页却拿不到游标(尾行无 instId): 继续翻页只会 after 空重复拉
+			//   同一页×20, 同批合约进表 20 遍。计入 pagesFailed 后终止, 不缓存残缺表。
+			pagesFailed++
 			break
 		}
 	}
@@ -711,47 +751,116 @@ func liveSet(insts []Instrument) map[string]bool {
 	return out
 }
 
-// GetMMR 查该合约 tier1 的维持保证金率（带1小时缓存）。
+// mmrTier [P2-①] position-tiers 的一档: [MinSz, MaxSz) 张数区间对应的维持保证金率。
+// MaxSz=0 表示无上限(最高档)。OKX 返回按 minSz 升序, 本地再排一次防漂移。
+type mmrTier struct {
+	MinSz float64
+	MaxSz float64
+	MMR   float64
+}
+
+// GetMMR 查该合约的维持保证金率（带1小时缓存）。
+// [P2-①] 可选 targetSz: 按目标持仓张数选对应 tier。OKX position-tiers 返回多档
+// (minSz~maxSz 各档 mmr 不同, 大仓位档 mmr 更高), 旧实现恒取 Data[0](tier1) ——
+// 大仓位按 tier1 的低 mmr 算强平距离 → 强平线偏乐观 → 止损挂在强平线外面 = 形同虚设。
+// 不传 sz 保持旧行为(取最小档 tier1)。结果缓存 key=instID 或 instID|sz。
 //
 // 强平距离 = 1/杠杆 - mmr。各币 mmr 差异极大（实测 BTC 0.4%、多数山寨 1%、
 // BOME/CRWV 2%、个别 5%），硬编码会让强平线算错几个百分点，
 // 直接导致止损单挂在强平线外面 = 形同虚设。
 // 查不到返回 0.02（保守偏大，宁可止损更紧也别被强平）。
-func (c *Client) GetMMR(instID string) float64 {
+func (c *Client) GetMMR(instID string, targetSz ...float64) float64 {
+	sz := 0.0
+	if len(targetSz) > 0 && targetSz[0] > 0 {
+		sz = targetSz[0]
+	}
+	key := instID
+	if sz > 0 {
+		key = fmt.Sprintf("%s|%.10g", instID, sz)
+	}
 	c.mmrMu.RLock()
-	if v, ok := c.mmrCache[instID]; ok {
-		if t, ok2 := c.mmrAt[instID]; ok2 && time.Since(t) < 1*time.Hour {
+	if v, ok := c.mmrCache[key]; ok {
+		if t, ok2 := c.mmrAt[key]; ok2 && time.Since(t) < 1*time.Hour {
 			c.mmrMu.RUnlock()
 			return v
 		}
 	}
 	c.mmrMu.RUnlock()
 
+	tiers, ok := c.getMMRTiers(instID)
+	if !ok {
+		// [审计#13] 失败不写缓存，返回保守默认但不污染 1 小时
+		logError("client", "[okx][审计#13] GetMMR %s(目标%.4g张) 拉tier失败，返回保守 0.02 且不缓存", instID, sz)
+		return 0.02
+	}
+	mmr := selectMMR(tiers, sz)
+	c.mmrMu.Lock()
+	c.mmrCache[key] = mmr
+	c.mmrAt[key] = time.Now()
+	c.mmrMu.Unlock()
+	return mmr
+}
+
+// getMMRTiers [P2-①] 拉取并缓存全 tier 表(1小时)。失败返回 false 且不写缓存。
+func (c *Client) getMMRTiers(instID string) ([]mmrTier, bool) {
+	c.mmrMu.RLock()
+	tiers, have := c.mmrTiers[instID]
+	ts, tsOK := c.mmrTiersAt[instID]
+	c.mmrMu.RUnlock()
+	if have && tsOK && time.Since(ts) < 1*time.Hour {
+		return tiers, true
+	}
 	uly := strings.TrimSuffix(instID, "-SWAP")
 	path := fmt.Sprintf("/api/v5/public/position-tiers?instType=SWAP&tdMode=isolated&uly=%s", uly)
 	data, err := c.doPublicRequest(path)
 	if err != nil {
-		// [审计#13] 失败不写缓存，返回保守默认但不污染 1 小时
-		logError("client", "[okx][审计#13] GetMMR %s 失败: %v，返回保守 0.02 且不缓存", instID, err)
-		return 0.02
+		logError("client", "[okx][审计#13] GetMMR %s 失败: %v", instID, err)
+		return nil, false
 	}
 	var resp struct {
 		Code string                   `json:"code"`
 		Data []map[string]interface{} `json:"data"`
 	}
 	if json.Unmarshal(data, &resp) != nil || resp.Code != "0" || len(resp.Data) == 0 {
-		logWarn("client", "[okx][审计#13] GetMMR %s 响应异常，返回保守 0.02 且不缓存", instID)
+		logWarn("client", "[okx][审计#13] GetMMR %s 响应异常，不缓存", instID)
+		return nil, false
+	}
+	tiers = make([]mmrTier, 0, len(resp.Data))
+	for _, row := range resp.Data {
+		m := getFloat(row, "mmr")
+		if m <= 0 {
+			continue
+		}
+		tiers = append(tiers, mmrTier{MinSz: getFloat(row, "minSz"), MaxSz: getFloat(row, "maxSz"), MMR: m})
+	}
+	if len(tiers) == 0 {
+		logWarn("client", "[okx][审计#13] GetMMR %s 无有效tier(mmr<=0)，不缓存", instID)
+		return nil, false
+	}
+	sort.Slice(tiers, func(i, j int) bool { return tiers[i].MinSz < tiers[j].MinSz })
+	c.mmrMu.Lock()
+	c.mmrTiers[instID] = tiers
+	c.mmrTiersAt[instID] = time.Now()
+	c.mmrMu.Unlock()
+	return tiers, true
+}
+
+// selectMMR [P2-①] 按目标张数选 tier: 命中 [MinSz, MaxSz) 取该档; sz<=0 未给目标取
+// tier1(最小档, 同旧行为); 超出最高档取最高档。边界(正好等于 maxSz)归上一档 ——
+// 上档 mmr 更高 = 强平距离算更紧, 宁紧勿松。
+func selectMMR(tiers []mmrTier, sz float64) float64 {
+	if len(tiers) == 0 {
 		return 0.02
 	}
-	mmr := 0.02
-	if v := getFloat(resp.Data[0], "mmr"); v > 0 {
-		mmr = v
+	if sz <= 0 {
+		return tiers[0].MMR
 	}
-	c.mmrMu.Lock()
-	c.mmrCache[instID] = mmr
-	c.mmrAt[instID] = time.Now()
-	c.mmrMu.Unlock()
-	return mmr
+	for _, t := range tiers {
+		if sz >= t.MinSz && (t.MaxSz == 0 || sz < t.MaxSz) {
+			return t.MMR
+		}
+	}
+	return tiers[len(tiers)-1].MMR
 }
 
 // validBar 校验 K 线周期。[审计#46] 非法 bar 必须拦截，否则 OKX 返回 51000 污染上层。
@@ -983,11 +1092,34 @@ func (c *Client) GetOrderBook(instID string, depth int) (bids []float64, asks []
 // GetPendingOrders 获取挂单数量
 // GetPendingLimitOrders 获取pending限价单详情
 // Transfer 资金划转
+// [P1-⑤] ① clientId 幂等键: OKX 对重复 clientId 拒单(51016), 「请求已执行但响应丢失」
+// 的重放不会双花。② 网络超时/HTTP 错误不盲重试(doRequestOpts retryNet=false):
+// 划转是资金操作, 无法确认是否已执行时重试=双倍划转; 仅 50011(明确未受理)退避重试。
+// ③ 校验外层 code: 旧实现丢弃响应体, code≠0 也返回 nil(划转失败被当成功)。
 func (c *Client) Transfer(ccy, amount, from, to string) error {
 	path := "/api/v5/asset/transfer"
-	body := map[string]string{"ccy": ccy, "amt": amount, "from": from, "to": to}
-	_, err := c.doRequest("POST", path, body)
-	return err
+	body := map[string]string{
+		"ccy":      ccy,
+		"amt":      amount,
+		"from":     from,
+		"to":       to,
+		"clientId": newClOrdID(),
+	}
+	data, err := c.doRequestOpts("POST", path, body, false)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		Code string `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return fmt.Errorf("Transfer 响应解析失败: %v (raw=%s)", err, string(data))
+	}
+	if resp.Code != "0" {
+		return fmt.Errorf("OKX API error: %s", string(data))
+	}
+	return nil
 }
 
 func (c *Client) GetPendingLimitOrders(instID string) ([]map[string]interface{}, error) {
@@ -1184,7 +1316,16 @@ func (c *Client) GetPositions(instType string) ([]Position, error) {
 	if resp.Code != "0" {
 		return nil, fmt.Errorf("OKX API error: %s", string(data))
 	}
-	return resp.Data, nil
+	// [P2-⑤] 过滤空仓行: OKX 对刚平掉的仓位仍返回 pos=0&availPos=0 的残留行,
+	// 调用方拿它当"有仓"会反复对账/尝试平仓。pos/availPos 双 0 才丢(任一非 0 保留)。
+	out := make([]Position, 0, len(resp.Data))
+	for _, ps := range resp.Data {
+		if ps.Size == 0 && ps.AvailPos == 0 {
+			continue
+		}
+		out = append(out, ps)
+	}
+	return out, nil
 }
 
 // minNotionalUSD 最小名义价值（USDT）。OKX USDT 合约普遍要求名义≥5，否则 51121/51008 拒单。
@@ -1194,16 +1335,22 @@ const minNotionalUSD = 5.0
 // 名义 = sz × ctVal × px（张数 × 合约面值 × 价格）。px 为空（市价单）时无法算，跳过。
 func (c *Client) checkMinNotional(instID, sz, px string) error {
 	if px == "" {
-		return nil // 市价单无法预算名义，交由交易所校验
+		// [P2-⑦] fail-open①: 市价单无法预算名义，交由交易所校验(留痕)
+		logInfo("client", "[okx][审计#51] checkMinNotional %s 市价单(px空)无法预检, fail-open 交交易所校验", instID)
+		return nil
 	}
 	szF, err1 := strconv.ParseFloat(sz, 64)
 	pxF, err2 := strconv.ParseFloat(px, 64)
 	if err1 != nil || err2 != nil || szF <= 0 || pxF <= 0 {
-		return nil // 无法计算则不拦，避免误伤
+		// [P2-⑦] fail-open②: sz/px 解析失败或非正, 不拦但留痕(避免误伤)
+		logWarn("client", "[okx][审计#51] checkMinNotional %s sz=%q px=%q 解析失败/非正, fail-open 不拦截", instID, sz, px)
+		return nil
 	}
 	insts, err := c.instrumentsFor("SWAP", c.isDemo())
 	if err != nil {
-		return nil // 拿不到规格则不拦
+		// [P2-⑦] fail-open③: 拿不到规格则不拦(留痕)
+		logWarn("client", "[okx][审计#51] checkMinNotional %s 规格拉取失败, fail-open 不拦截: %v", instID, err)
+		return nil
 	}
 	for _, in := range insts {
 		if in.InstID != instID {
@@ -1220,8 +1367,67 @@ func (c *Client) checkMinNotional(instID, sz, px string) error {
 		}
 		return nil
 	}
+	// [P2-⑦] fail-open④: 合约不在规格表(缓存残缺/未知合约), 不拦但留痕
+	logWarn("client", "[okx][审计#51] checkMinNotional %s 不在规格表(%d个), fail-open 不拦截", instID, len(insts))
 	return nil
 }
+
+// ============ [P0-A1] OKX 双层错误码统一校验 ============
+//
+// OKX v5 交易类接口(下单/撤单/算法单/平仓)是【双层错误码】:
+//
+//	外层 code=0 只表示「请求被受理」，单条订单的成败在 data[0].sCode / sMsg。
+//	只看外层 code 会把拒单(51008保证金不足/51121规格不符/51115有挂单/51004超限等)
+//	当成功 → 上层照样建本地持仓 → 幽灵仓占死 max_positions, 平仓被拒也当已平删记录。
+//
+// 契约(strings.Contains 分支依赖, 严禁破坏):
+//
+//	sCode 非 "0" 时 error 串里原样带 sCode/sMsg —— trade/executor、engine 用
+//	strings.Contains(err, "59102"/"51008"/"51115"/"51400"/"51121"/"51004"...) 分支
+//	降档/拉黑/拆单/查 fills; 外层 code 非 "0" 保持旧格式 "OKX API error: <raw>"。
+//
+// idemCodes: 视为【幂等成功】的 sCode(如撤单 51603=单不存在、51169=无仓可减/已了结),
+// 命中返回 nil。注意 51400(已成交/已撤/不存在 —— 可能其实已成交!)不在白名单:
+// 必须保留错误串让调用方 strings.Contains(err, "51400") 查 fills 确认(见 executor
+// KAITO 8/19 实证: 当"已撤"吞掉 → 幽灵删除 → 看门狗误杀/裸奔)。
+func checkOrderResp(data []byte, ctx string, idemCodes ...string) error {
+	var resp struct {
+		Code string `json:"code"`
+		Data []struct {
+			SCode string `json:"sCode"`
+			SMsg  string `json:"sMsg"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return fmt.Errorf("%s 响应解析失败: %v (raw=%s)", ctx, err, string(data))
+	}
+	// 外层 code 非 0 / data 为空: 保持旧错误串格式 "OKX API error: <raw>"
+	if resp.Code != "0" || len(resp.Data) == 0 {
+		return fmt.Errorf("OKX API error: %s", string(data))
+	}
+	for _, d := range resp.Data {
+		if d.SCode == "" || d.SCode == "0" {
+			continue
+		}
+		for _, idem := range idemCodes {
+			if d.SCode == idem {
+				logInfo("client", "[okx][P0-A1] %s sCode=%s 命中幂等白名单, 视为成功: %s", ctx, d.SCode, d.SMsg)
+				return nil
+			}
+		}
+		return fmt.Errorf("%s失败: sCode=%s sMsg=%s (raw=%s)", ctx, d.SCode, d.SMsg, string(data))
+	}
+	return nil
+}
+
+// ErrAlgoAlreadyDone [P1-①] algo 单已了结(已触发/已失效/无仓可减)的类型化哨兵。
+// CancelAlgos 对 sCode=51169(OCO 已触发 = 正常)按幂等成功返回 nil(旧调用方均把
+// err!=nil 当失败走重试/放弃路径, 返回哨兵会污染其正常清理流程);
+// 需要区分「本次真撤掉」与「本来就没了」的调用方可用 IsAlgoAlreadyDone 分类。
+var ErrAlgoAlreadyDone = errors.New("okx: algo order already done (triggered or dead)")
+
+// IsAlgoAlreadyDone [P1-①] 判断错误是否属于「algo 单已了结」类(errors.Is 语义)。
+func IsAlgoAlreadyDone(err error) bool { return errors.Is(err, ErrAlgoAlreadyDone) }
 
 // PlaceOrder 限价单下单
 func (c *Client) PlaceOrder(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
@@ -1275,8 +1481,9 @@ func (c *Client) PlaceOrderPostOnly(instID, side, posSide, ordType, sz, px strin
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
 	}
-	if resp.Code != "0" || len(resp.Data) == 0 {
-		return nil, fmt.Errorf("OKX API error: %s", string(data))
+	// [P0-A1] 双层错误码: code=0 只是受理, 拒单成败看 data[0].sCode
+	if err := checkOrderResp(data, "PostOnly下单"); err != nil {
+		return nil, err
 	}
 	return &resp.Data[0], nil
 }
@@ -1321,8 +1528,9 @@ func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, re
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
 	}
-	if resp.Code != "0" || len(resp.Data) == 0 {
-		return nil, fmt.Errorf("OKX API error: %s", string(data))
+	// [P0-A1] 双层错误码: code=0 只是受理, 拒单成败看 data[0].sCode
+	if err := checkOrderResp(data, "下单"); err != nil {
+		return nil, err
 	}
 	return &resp.Data[0], nil
 }
@@ -1337,6 +1545,11 @@ func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, re
 func (c *Client) PlaceOrderIOC(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
 	if ordType == "" {
 		ordType = "limit"
+	}
+	// [P2-⑦] IOC 补名义预检(此前唯一没预检的下单入口): <5 USDT 直接拒,
+	// 不送交易所吃 51121/51008 白跑一趟。
+	if err := c.checkMinNotional(instID, sz, px); err != nil {
+		return nil, err
 	}
 	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, false, "ioc")
 }
@@ -1358,33 +1571,45 @@ func (c *Client) CancelOrder(instID, ordID string) (*OrderResult, error) {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
 	}
-	if resp.Code != "0" || len(resp.Data) == 0 {
-		return nil, fmt.Errorf("OKX API error: %s", string(data))
+	// [P0-A1] 双层错误码校验。
+	// 51603(单不存在)/51169(无仓可减/已了结) → 幂等成功(nil): 撤单目标(单不再存活)已达成。
+	// 51400(已成交/已撤/不存在)【不吞】: 它可能意味着订单其实已成交, trade/executor 依赖
+	// strings.Contains(err, "51400") 走查 fills 确认后再挂 OCO(KAITO 8/19 实证: 吞成
+	// "已撤"→幽灵删除→看门狗误杀/裸奔), 故保留错误返回。
+	if err := checkOrderResp(data, "撤单", "51603", "51169"); err != nil {
+		return nil, err
 	}
 	return &resp.Data[0], nil
 }
 
 // GetOrderState 查询单笔订单状态（用于 maker 外侧挂单超时撤单判断）。
 // 返回 OKX 订单 state 字段：live=未成交 / filled=已成交 / canceled=已撤销 / partially_filled=部分成交。
-func (c *Client) GetOrderState(instID, ordID string) (string, error) {
+// [P1-④] 同时返回成交明细: accFillSz=累计成交张数, avgPx=成交均价(未成交为空串→0)。
+// maker 超时撤单后确认「实际成交多少/什么均价」不再只能拉 /trade/fills 反推。
+// 注意: 返回值由 (state, err) 扩为 (state, accFillSz, avgPx, err) —— 调用方需同步改
+// 为 state, accFillSz, avgPx, err := ...(不需要明细处用 _ 占位)。
+func (c *Client) GetOrderState(instID, ordID string) (string, float64, float64, error) {
 	path := fmt.Sprintf("/api/v5/trade/order?instId=%s&ordId=%s", instID, ordID)
 	data, err := c.doRequest("GET", path, nil)
 	if err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
 	var resp struct {
 		Code string `json:"code"`
 		Data []struct {
-			State string `json:"state"`
+			State     string          `json:"state"`
+			AccFillSz json.RawMessage `json:"accFillSz"`
+			AvgPx     json.RawMessage `json:"avgPx"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
-		return "", err
+		return "", 0, 0, err
 	}
 	if resp.Code != "0" || len(resp.Data) == 0 {
-		return "", fmt.Errorf("OKX API error: %s", string(data))
+		return "", 0, 0, fmt.Errorf("OKX API error: %s", string(data))
 	}
-	return resp.Data[0].State, nil
+	// OKX 数值字段串/裸 number 漂移, 用 parseFlex; avgPx 未成交时为 "" → 0
+	return resp.Data[0].State, parseFlex(resp.Data[0].AccFillSz), parseFlex(resp.Data[0].AvgPx), nil
 }
 
 // PlaceTriggerOrder 单向止损单（不含止盈）
@@ -1404,6 +1629,10 @@ func (c *Client) PlaceTriggerOrder(instID, side, posSide, sz, slTriggerPx, slOrd
 		"triggerPx": slTriggerPx,
 		"orderPx":   slOrdPx,
 		"stpMode":   "cancel_taker",
+		// [P1-②] 保护单必须 reduce-only: 触发时只减仓绝不开新仓。
+		// 净仓模式下若仓位已被 OCO/强平/手动平掉, 普通 trigger 触发会【反向开仓】,
+		// reduceOnly=true 时 OKX 拒绝此类挂单(51169)或触发即弃, 消灭反向裸仓。
+		"reduceOnly": "true",
 		// [审计#45] 算法单同样带幂等键
 		"clOrdId": newClOrdID(),
 	}
@@ -1418,8 +1647,9 @@ func (c *Client) PlaceTriggerOrder(instID, side, posSide, sz, slTriggerPx, slOrd
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
 	}
-	if resp.Code != "0" || len(resp.Data) == 0 {
-		return nil, fmt.Errorf("OKX API error: %s", string(data))
+	// [P0-A1] 双层错误码: code=0 只是受理, 拒单成败看 data[0].sCode
+	if err := checkOrderResp(data, "保护单(trigger)"); err != nil {
+		return nil, err
 	}
 	return &resp.Data[0], nil
 }
@@ -1438,6 +1668,9 @@ func (c *Client) PlaceAlgoOrder(instID, side, posSide, sz, tpTriggerPx, tpOrdPx,
 		"slTriggerPx": slTriggerPx,
 		"slOrdPx":     slOrdPx,
 		"stpMode":     "cancel_taker",
+		// [P1-②] 保护单必须 reduce-only(同 PlaceTriggerOrder): 触发只减仓不开新仓,
+		// 净仓模式下仓位没了再触发 OCO 不会反向开仓。
+		"reduceOnly": "true",
 		// [审计#45] 算法单同样带幂等键
 		"clOrdId": newClOrdID(),
 	}
@@ -1452,8 +1685,9 @@ func (c *Client) PlaceAlgoOrder(instID, side, posSide, sz, tpTriggerPx, tpOrdPx,
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
 	}
-	if resp.Code != "0" || len(resp.Data) == 0 {
-		return nil, fmt.Errorf("OKX API error: %s", string(data))
+	// [P0-A1] 双层错误码: code=0 只是受理, 拒单成败看 data[0].sCode
+	if err := checkOrderResp(data, "保护单(oco)"); err != nil {
+		return nil, err
 	}
 	return &resp.Data[0], nil
 }
@@ -1484,6 +1718,14 @@ func (c *Client) CancelAlgos(algoID, instID string) error {
 	// [审计#23] 双层错误码: 外层 code=0 仍要看 data[].sCode
 	for _, d := range resp.Data {
 		if d.SCode != "" && d.SCode != "0" {
+			// [P1-①] 51169(无仓可减/OCO 已触发) = 正常: 撤单目标(单不再存活)天然达成,
+			// 按幂等成功返回 nil(见 ErrAlgoAlreadyDone 注释)。否则启动对账/平仓清理
+			// 会把已触发的 OCO 永远当失败重试。其余 sCode(含 51400)保留【原错误串格式】,
+			// 旧 strings.Contains(err, "51400") 等分支语义不变。
+			if d.SCode == "51169" {
+				logInfo("client", "[okx][P1-①] CancelAlgos algoId=%s sCode=51169(OCO已触发/已了结), 幂等成功: %s", d.AlgoID, d.SMsg)
+				return nil
+			}
 			return fmt.Errorf("CancelAlgos 被拒 algoId=%s sCode=%s sMsg=%s", d.AlgoID, d.SCode, d.SMsg)
 		}
 	}
@@ -1501,11 +1743,10 @@ func (c *Client) GetPendingAlgos(instID, ordType string) ([]map[string]interface
 		}
 		data, err := c.doRequest("GET", path, nil)
 		if err != nil {
-			if len(all) > 0 {
-				logError("client", "[okx][审计#22] GetPendingAlgos 翻页失败, 返回已拉 %d 条: %v", len(all), err)
-				return all, nil
-			}
-			return nil, err
+			// [P2-②] 翻页失败返回 err(fail-closed), 不返回半份列表:
+			//   半份会让防重检查/平仓清理按残缺名单行动(重复挂单/漏撤孤儿止损)。
+			logError("client", "[okx][审计#22] GetPendingAlgos %s %s 翻页第%d页失败(已拉%d条, 丢弃): %v", instID, ordType, page+1, len(all), err)
+			return nil, fmt.Errorf("GetPendingAlgos 翻页第%d页失败(不返回半份): %w", page+1, err)
 		}
 		var resp struct {
 			Code string                   `json:"code"`
@@ -1540,12 +1781,18 @@ func (c *Client) GetPendingAlgos(instID, ordType string) ([]map[string]interface
 // 而 OKX orders-algo-pending 的 ordType 一次只能查一种类型。
 // 若只查 "oco"：防重检查查不到已挂的 conditional → 重复挂止损；
 // 平仓清理撤不到 → 孤儿止损单残留（net 模式下触发会反向开仓）。
-// 两类都查、合并返回；仅当两类查询都失败才报错（单类失败返回另一类结果）。
+// 两类都查、合并返回。[P1-③] 任一类查询失败即整体返回 err(fail-closed):
+// 旧实现单类失败静默返回【半份列表】→ 防重检查误判"没挂保护单"重复挂单、
+// 平仓清理漏撤失败那类 → 孤儿止损残留(net 模式触发会反向开仓)。
+// 调用方拿到 err 会跳过本轮(宁可漏一轮检查, 不按残缺名单行动)。
 func (c *Client) GetPendingProtectAlgos(instID string) ([]map[string]interface{}, error) {
 	oco, err1 := c.GetPendingAlgos(instID, "oco")
+	if err1 != nil {
+		return nil, fmt.Errorf("GetPendingProtectAlgos %s oco 查询失败: %w", instID, err1)
+	}
 	cond, err2 := c.GetPendingAlgos(instID, "conditional")
-	if err1 != nil && err2 != nil {
-		return nil, err1
+	if err2 != nil {
+		return nil, fmt.Errorf("GetPendingProtectAlgos %s conditional 查询失败: %w", instID, err2)
 	}
 	return append(oco, cond...), nil
 }
@@ -1584,10 +1831,14 @@ func (c *Client) GetAlgoHistory(instID, ordType string) ([]map[string]interface{
 func (c *Client) GetAllPendingProtectAlgos() ([]map[string]interface{}, error) {
 	path1 := "/api/v5/trade/orders-algo-pending?instType=SWAP&ordType=oco"
 	path2 := "/api/v5/trade/orders-algo-pending?instType=SWAP&ordType=conditional"
+	// [P1-③] 任一类失败即整体报错(fail-closed), 不再返回半份列表
 	oco, err1 := c.getAllPendingAlgosByPath(path1)
+	if err1 != nil {
+		return nil, fmt.Errorf("GetAllPendingProtectAlgos oco 查询失败: %w", err1)
+	}
 	cond, err2 := c.getAllPendingAlgosByPath(path2)
-	if err1 != nil && err2 != nil {
-		return nil, err1
+	if err2 != nil {
+		return nil, fmt.Errorf("GetAllPendingProtectAlgos conditional 查询失败: %w", err2)
 	}
 	return append(oco, cond...), nil
 }
@@ -1613,7 +1864,14 @@ func (c *Client) getAllPendingAlgosByPath(path string) ([]map[string]interface{}
 // GetFills 获取成交记录
 // [2026-09-28] limit 改可选参数(默认10, 上限100): 反推真实开仓时刻需要拉到
 // 开仓那笔成交, 10 条经常被后续成交挤出窗口。老调用方签名不变。
+// [P2-④] 按订单精确过滤用 GetFillsByOrder(ordId/clOrdId), 本签名保持兼容。
 func (c *Client) GetFills(instID string, limit ...int) ([]Fill, error) {
+	return c.GetFillsByOrder(instID, "", "", limit...)
+}
+
+// GetFillsByOrder [P2-④] 成交记录 + 可选 ordId/clOrdId 过滤(空串=不过滤)。
+// 过滤参数交 OKX 服务端(fills 端点原生支持), 避免客户端拉一屏再筛漏成交。
+func (c *Client) GetFillsByOrder(instID, ordID, clOrdID string, limit ...int) ([]Fill, error) {
 	n := 10
 	if len(limit) > 0 && limit[0] > 0 {
 		n = limit[0]
@@ -1622,6 +1880,12 @@ func (c *Client) GetFills(instID string, limit ...int) ([]Fill, error) {
 		}
 	}
 	path := fmt.Sprintf("/api/v5/trade/fills?instType=SWAP&instId=%s&limit=%d", instID, n)
+	if ordID != "" {
+		path += "&ordId=" + url.QueryEscape(ordID)
+	}
+	if clOrdID != "" {
+		path += "&clOrdId=" + url.QueryEscape(clOrdID)
+	}
 	data, err := c.doRequest("GET", path, nil)
 	if err != nil {
 		return nil, err
@@ -1706,16 +1970,11 @@ func (c *Client) ClosePosition(instID, mgnMode, posSide string, sz ...string) er
 	if err != nil {
 		return err
 	}
-	var resp struct {
-		Code string `json:"code"`
-	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return err
-	}
-	if resp.Code != "0" {
-		return fmt.Errorf("OKX API error: %s", string(data))
-	}
-	return nil
+	// [P0-A1] close-position 同样是双层错误码(data[0].sCode): 只看外层 code=0 会把
+	// 被拒的平仓(51115有挂单/51108超市价限额/51023仓位不存在等)当成功 → 调用方删
+	// 本地记录 → 裸奔。错误串保留 sCode/sMsg, 旧 strings.Contains("51115"/"51108"/
+	// "51023") 分支(拆单平仓/查fills)继续可用。
+	return checkOrderResp(data, "平仓")
 }
 
 // parseFloat 安全解析interface{}为float64
@@ -1752,6 +2011,7 @@ func (c *Client) GetChg24h() (map[string]float64, error) {
 		return out, err
 	}
 	var parsed struct {
+		Code string `json:"code"`
 		Data []struct {
 			InstID  string `json:"instId"`
 			Last    string `json:"last"`
@@ -1760,6 +2020,11 @@ func (c *Client) GetChg24h() (map[string]float64, error) {
 	}
 	if err := json.Unmarshal(d, &parsed); err != nil {
 		return out, err
+	}
+	// [P1-⑥] 校验外层 code: 旧实现不看 code, 错误响应(data 空/残缺)被当空涨跌图
+	// 返回 nil → 调用方(夜段拉盘币禁空门等)拿空数据误放行/误判。code≠0 一律返 err。
+	if parsed.Code != "0" {
+		return out, fmt.Errorf("GetChg24h OKX API error code=%s: %s", parsed.Code, string(d))
 	}
 	for _, row := range parsed.Data {
 		last, e1 := strconv.ParseFloat(row.Last, 64)

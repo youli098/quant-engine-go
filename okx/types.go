@@ -85,10 +85,15 @@ type Candle struct {
 
 // Position 持仓信息
 type Position struct {
-	Symbol        string    `json:"instId"`
-	Side          string    `json:"posSide"` // long/short/""(净持仓)
-	Size          float64   `json:"posSz"`
-	Pos           FlexFloat `json:"pos"` // OKX对pos字段类型不稳定(string/number/带小数), 用FlexFloat兼容; net模式持仓方向+张数源兜底
+	Symbol string  `json:"instId"`
+	Side   string  `json:"posSide"` // long/short/""(净持仓)
+	Size   float64 `json:"posSz"`
+	// [P0-A2] ⚠️ Size 的 json:"posSz" 是【假字段】: OKX /account/positions 的真字段是
+	// pos(带符号), 响应里根本没有 posSz。旧实现 Size 恒 0 → 调用方 p.Size!=0 判活仓
+	// 恒 false → 平仓失败被误判已平、删本地记录 → 裸奔。UnmarshalJSON 改解析 raw["pos"]
+	// 并保留符号(多头+/空头-); 仅当 pos 缺失时退回 posSz(兼容旧 fixture)。
+	Pos           FlexFloat `json:"pos"`      // OKX对pos字段类型不稳定(string/number/带小数), 用FlexFloat兼容; net模式持仓方向+张数源兜底
+	AvailPos      float64   `json:"availPos"` // 可平仓张数(OKX availPos), [P2-⑤] 过滤空仓行用
 	AvgPrice      float64   `json:"avgPx"`
 	Leverage      float64   `json:"lever"`
 	LiquidPrice   float64   `json:"liqPx"`
@@ -106,12 +111,19 @@ func (p *Position) UnmarshalJSON(b []byte) error {
 	}
 	p.Symbol = rawStr(raw["instId"])
 	p.Side = rawStr(raw["posSide"])
-	p.Size = parseFlex(raw["posSz"])
+	// [P0-A2] Size 改解析真字段 raw["pos"](保留符号)。pos 缺失时退回 posSz 兜底,
+	// 防手工构造/旧 fixture 里只有 posSz 的情形归 0。
+	if len(raw["pos"]) > 0 {
+		p.Size = parseFlex(raw["pos"])
+	} else {
+		p.Size = parseFlex(raw["posSz"])
+	}
 	var pf FlexFloat
 	if len(raw["pos"]) > 0 {
 		_ = pf.UnmarshalJSON(raw["pos"])
 	}
 	p.Pos = pf
+	p.AvailPos = parseFlex(raw["availPos"])
 	p.AvgPrice = parseFlex(raw["avgPx"])
 	p.Leverage = parseFlex(raw["lever"])
 	p.LiquidPrice = parseFlex(raw["liqPx"])
@@ -121,6 +133,10 @@ func (p *Position) UnmarshalJSON(b []byte) error {
 	p.MMR = parseFlex(raw["mgnRatio"])
 	return nil
 }
+
+// IsActive [P0-A2] 是否为有效持仓(Size != 0)。Size=带符号张数: 多头为正、空头为负,
+// 双向都算活仓。调用方原有的 p.Size != 0 判断与此等价, 无需改动。
+func (p Position) IsActive() bool { return p.Size != 0 }
 
 // OrderResult 下单结果
 //
@@ -137,6 +153,27 @@ type OrderResult struct {
 	Msg     string `json:"msg"`
 	SCode   string `json:"sCode"` // 订单级错误码，"0"=成功
 	SMsg    string `json:"sMsg"`  // 订单级错误信息
+	// [P1-④] 成交明细: GET /trade/order 查询订单状态时返回真实值;
+	// 下单/撤单响应里 accFillSz="0"、avgPx=""。OKX 数值字段在不同端点时而裸 number
+	// 时而字符串, 走自定义 UnmarshalJSON 解析, 不能用 float64 直接吃(会把整包解析打崩)。
+	AccFillSz float64 `json:"accFillSz"` // 累计成交数量
+	AvgPx     float64 `json:"avgPx"`     // 平均成交价(未成交为空 → 0)
+}
+
+// UnmarshalJSON [P1-④] 兼容裸数字与字符串数字, 防 accFillSz/avgPx 格式漂移打崩整包解析
+func (o *OrderResult) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	o.OrderID = rawStr(raw["ordId"])
+	o.Code = rawStr(raw["code"])
+	o.Msg = rawStr(raw["msg"])
+	o.SCode = rawStr(raw["sCode"])
+	o.SMsg = rawStr(raw["sMsg"])
+	o.AccFillSz = parseFlex(raw["accFillSz"])
+	o.AvgPx = parseFlex(raw["avgPx"])
+	return nil
 }
 
 // AlgoOrderResult OCO/条件单结果（同样是双层错误码，见 OrderResult 注释）
