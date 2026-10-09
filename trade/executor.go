@@ -2110,12 +2110,11 @@ func (e *Executor) settleVanishedPos(lp *Position, exitPx float64, real bool, re
 				lp.Symbol, lp.Side, formatPrice(lp.EntryPrice), formatPrice(exitPx), pnl*100, reason))
 		}
 		e.recordTrade(lp, exitPx, pnl, reason)
-		// 注意: 本函数在 SyncFromOKX 持有 e.mu 时调用, 不能走 setCooldownByPnl(它会再取
-		// e.mu → 死锁)。只登记 recentCloses(独立锁, 让5分钟防幽灵重导过滤生效);
-		// 冷却/连亏计数与原同步补记路径保持一致(由 blacklist 30分钟兜底)。
-		e.recentClosesMu.Lock()
-		e.recentCloses[lp.Symbol] = time.Now().Unix()
-		e.recentClosesMu.Unlock()
+		// [10-09修复] 补记路径也走冷却+连亏计数: 原来为防死锁整段跳过 ->
+		//   OKX端止损(OCO触发)平仓后无冷却无连亏计数, MAGIC 22:32亏平22:41重开再挨刀(-15U/h)。
+		//   连亏冷却对止损路径失效=最常见亏损路径裸奔。改调持锁版(本函数持 e.mu 调用, 免死锁)。
+		//   setCooldownByPnlLocked 内部已含 recentCloses 登记(防幽灵重导)。
+		e.setCooldownByPnlLocked(lp.Symbol, pnl)
 		return
 	}
 	e.recordPending(lp, reason)
@@ -2799,17 +2798,28 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 // 51023（OCO/强平已成交）那条路径只 delete 持仓不设冷却 ——
 // 实测 BEAT 19:20:46 止损平掉，19:20:54 隔 8 秒就反手又开一笔，
 // 30 秒后信号反转再亏一次，两笔合计 -$2.26。
+// setCooldownByPnl 按盈亏设开仓冷却: 盈利 3 分钟(=1根5m), 亏损 15 分钟, 并计逐币连亏。
+// ★ [2026-09-22 逐币连亏冷却] 同一币连续亏损 N 笔 -> 该币单独冷却 CD 小时。
+//
+//	依据: exp192 独立段验证(前70%挑参->后30%验证, 两段同向):
+//	  全期权益 91.79->229.34, 最大回撤 79.4%->58.4%, 成交仅 -1.5%, PF 1.28->1.34
+//	机制: 连亏=该币当前状态不适合本模型 -> 避开它, 其余 418 币照常交易(非全局停机)
+//	参数: LOSS_STREAK_N(默认2, 0=关闭) / LOSS_STREAK_CD_H(默认24小时)
 func (e *Executor) setCooldownByPnl(symbol string, pnl float64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.setCooldownByPnlLocked(symbol, pnl)
+}
+
+// setCooldownByPnlLocked 同 setCooldownByPnl, 但调用方必须已持有 e.mu。
+// [10-09] 给 SyncFromOKX 补记路径专用: 原来为防死锁整段跳过冷却/连亏计数 ->
+//   OKX端止损(OCO触发)平仓后 无冷却无连亏计数, MAGIC 22:32亏平 22:41 就重开再挨一刀(-15U/h)。
+//   连亏冷却对止损路径失效 = 最常见的亏损路径全裸奔, 必须补记。
+func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64) {
 	cooldown := 15 * time.Minute
 	if pnl >= 0 {
 		cooldown = 3 * time.Minute // 盈利 3 分钟（=1根5m）
 	}
-	// ★ [2026-09-22 逐币连亏冷却] 同一币连续亏损 N 笔 -> 该币单独冷却 CD 小时。
-	//   依据: exp192 独立段验证(前70%挑参->后30%验证, 两段同向):
-	//     全期权益 91.79->229.34, 最大回撤 79.4%->58.4%, 成交仅 -1.5%, PF 1.28->1.34
-	//   机制: 连亏=该币当前状态不适合本模型 -> 避开它, 其余 418 币照常交易(非全局停机)
-	//   参数: LOSS_STREAK_N(默认2, 0=关闭) / LOSS_STREAK_CD_H(默认24小时)
-	e.mu.Lock()
 	if e.lossStreak == nil { // 防御: 不经 NewExecutor 构造的实例(含单测)也安全
 		e.lossStreak = make(map[string]int)
 	}
@@ -2826,7 +2836,6 @@ func (e *Executor) setCooldownByPnl(symbol string, pnl float64) {
 		e.lossStreak[symbol] = 0   // 盈利: 连亏计数清零
 	}
 	e.cooldowns[symbol] = time.Now().Add(cooldown)
-	e.mu.Unlock()
 
 	// 记录平仓时间（防幽灵仓重新导入）
 	e.recentClosesMu.Lock()
