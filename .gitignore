@@ -21,3 +21,4 @@ engine.log
 alerts.log
 *.exe~
 proxy-watchdog/
+risk_state.json
