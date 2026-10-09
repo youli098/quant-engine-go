@@ -307,6 +307,9 @@ func (e *Engine) Start() error {
 		case <-syncDone:
 		case <-time.After(20 * time.Second):
 			e.addLog("[启动][WARN] GetPositions 20s 未返回, 强制放行开仓闸(降级为边跑边对账)")
+			// [10-09 重启重复开仓根治] 标记同步未知窗口: 窗口内每笔开仓前查OKX真仓防重复
+			//   (15:14 EWZ 重复开仓实锤: 放行时空仓位表让"已有持仓"检查失效)
+			e.executor.SetPosSyncUnknown(true)
 		}
 		atomic.StoreInt32(&e._initialPosSynced, 1)
 		close(posSynced)

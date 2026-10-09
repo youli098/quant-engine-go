@@ -607,6 +607,20 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		}
 	}
 
+	// [10-09 防重复] 同步未知窗口内的开仓前真仓核验(API调用在锁外)
+	if atomic.LoadInt32(&_posSyncUnknown) == 1 && e.client != nil {
+		ps, err := e.client.GetPositions("SWAP")
+		if err != nil {
+			return out, fmt.Errorf("同步未知期无法验证持仓, 拒开防重复: %v", err)
+		}
+		for _, p := range ps {
+			if p.Symbol == sig.Symbol {
+				logWarn("executor", "[防重复] %s OKX已有持仓(同步未知期), 拒重复开仓", sig.Symbol)
+				return out, fmt.Errorf("同步未知期: OKX已有持仓 %s, 拒重复开仓", sig.Symbol)
+			}
+		}
+	}
+
 	// === Phase 1: 状态检查（短锁） ===
 	// 检查限制
 	// [2026-08-19 修复P2-1] 旧公式 len(positions)+pendingCount 双重计数：挂单记录在
@@ -3488,6 +3502,19 @@ func (e *Executor) ClearPositions() {
 	}
 }
 
+// [10-09 重启重复开仓根治] 同步未知窗口: 启动时 GetPositions 20s 超时逃生门放行后,
+// e.positions 是空表 → "已有持仓"检查形同虚设 → 同币重复开仓(15:14 EWZ 二仓实锤)。
+// 窗口内每笔开仓前查一次 OKX 真仓, 有仓/查不到一律拒开(fail-closed)。
+var _posSyncUnknown int32
+
+func (e *Executor) SetPosSyncUnknown(v bool) {
+	if v {
+		atomic.StoreInt32(&_posSyncUnknown, 1)
+	} else {
+		atomic.StoreInt32(&_posSyncUnknown, 0)
+	}
+}
+
 // SyncFromOKX 从OKX同步持仓状态
 func (e *Executor) SyncFromOKX() error {
 	positions, err := e.client.GetPositions("SWAP")
@@ -4077,6 +4104,7 @@ func (e *Executor) SyncFromOKX() error {
 		}(newPos)
 	}
 	logInfo("executor", "[同步] 从OKX同步%d个持仓", len(e.positions))
+	e.SetPosSyncUnknown(false) // 同步成功 → 关闭未知窗口
 	return nil
 }
 
