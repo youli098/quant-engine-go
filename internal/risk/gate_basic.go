@@ -268,6 +268,20 @@ func (g nightMom24Gate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 type stockTokenBlockGate struct{ hours string }
 
 var stockTokenSet = map[string]bool{
+	"ARM": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BB": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BE": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BOT": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BSP": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"CBRS": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"CRWV": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"HOOD": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"INFQ": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"LITE": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"NG": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"PENG": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"QNT": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"SHAZ": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
 	"AAOI": true, "AAPL": true, "ADBE": true, "AEHR": true, "ALAB": true, "AMAT": true, "AMD": true, "AMZN": true,
 	"APLD": true, "APP": true, "ASML": true, "ASTS": true, "AVGO": true, "AXTI": true, "BILL": true, "BMNR": true,
 	"BX": true, "CGNX": true, "CIEN": true, "COHR": true, "COIN": true, "COST": true, "CRCL": true, "CRDO": true,
