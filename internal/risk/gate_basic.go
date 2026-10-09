@@ -320,8 +320,9 @@ func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 //	夏令用 summer 窗(美股21:30开→21:20收工), 冬令用 winter 窗(美股22:30开→22:20收工)。
 //	DST规则(2007+): 3月第二个周日07:00UTC起 ~ 11月第一个周日06:00UTC止。
 type usOpenDstGate struct {
-	summer string
-	winter string
+	summer  string
+	winter  string
+	weekend string // [10-09] 周六/周日窗(固定, 不随美东时钟): "23:00-06:00"
 }
 
 // usDST 判定时刻是否处在美国夏令时(直接按UTC锚点, 不依赖系统时区)
@@ -340,17 +341,25 @@ func usDST(ms int64) bool {
 func (g usOpenDstGate) Name() string  { return "us_open_block_dst" }
 func (g usOpenDstGate) Enabled() bool { return g.summer != "" || g.winter != "" }
 func (g usOpenDstGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	m := t.Hour()*60 + t.Minute()
+	// 会话日: 0点后属昨晚(窗跨午夜); 周六/周日用周末窗(美股休市, 无开盘冲击)
+	sd := t
+	if t.Hour() < 6 {
+		sd = t.AddDate(0, 0, -1)
+	}
 	spec := g.winter
 	tag := "冬令"
-	if usDST(ctx.NowMs) {
+	if sd.Weekday() == time.Saturday || sd.Weekday() == time.Sunday {
+		spec = g.weekend
+		tag = "周末"
+	} else if usDST(ctx.NowMs) {
 		spec = g.summer
 		tag = "夏令"
 	}
 	if spec == "" {
 		return true, ""
 	}
-	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
-	m := t.Hour()*60 + t.Minute()
 	for _, seg := range strings.Split(spec, ",") {
 		a, b, ok := parseHHMMRange(seg)
 		if !ok {

@@ -307,6 +307,7 @@ REGISTRY = [
     ('晨间美股币闸06:00-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": "06:00-07:00"'),
     ('冬夏令晚间闸(夏21:20/冬22:20)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "21:20-06:00"'),
     ('冬令晚间闸22:20', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "22:20-06:00"'),
+    ('周末窗23:00-06:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "23:00-06:00"'),
     ('pack已移除CASHCAT(10-06实盘-6.95U判死)', 'removed', 'grep', 'models/model_pack_mtf7b.json', r'"thresholds"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
@@ -383,6 +384,7 @@ FLEX_GATES_EXPECTED = {
     'us_open_block': '',
     'us_open_block_summer': '21:20-06:00',
     'us_open_block_winter': '22:20-06:00',
+    'us_open_block_weekend': '23:00-06:00',
     'us_open_stock_block': '06:00-07:00',
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
