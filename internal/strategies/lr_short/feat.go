@@ -39,9 +39,18 @@ func ExtractLRFeatures(c5m []contract.OHLC, c4H []contract.OHLC, nowMs int64,
 		h[i] = x.High
 		l[i] = x.Low
 	}
-	for _, v := range c {
-		if v <= 0 {
-			return feats, false // 训练端 fail-closed: 非正收盘价直接弃用
+	// [P1-③ 毒值校验] NaN/Inf 一律判 invalid(fail-closed)。
+	//   NaN 不满足任何大小比较, 旧 `v <= 0` 完全拦不住: 一根 NaN 收盘价会进
+	//   Wilder RSI/ATR 递推把 ag/al/ATR 永久毒化 → 该币此后所有 bar 静默 0 信号;
+	//   NaN/Inf High/Low 同样毒化 ATR。Inf 则让 zscore/动量产出"看似正常"的极值特征。
+	//   口径与 signal/lr_feature.go(=parity 基准实现)一致, 毒值返回 invalid(ok=false)。
+	//   parity 对拍: cmd/lrparity(特征层逐值对拍) + signal/golden_parity_test.go
+	//   TestGoldenLRParity(推理层 golden 门禁) —— 改本文件必须过这两处。
+	for i := 0; i < n; i++ {
+		if !(c[i] > 0) || math.IsInf(c[i], 0) ||
+			math.IsNaN(h[i]) || math.IsInf(h[i], 0) ||
+			math.IsNaN(l[i]) || math.IsInf(l[i], 0) {
+			return feats, false // 训练端 fail-closed: 非正/NaN/Inf 收盘价或脏高低价直接弃用
 		}
 	}
 
@@ -97,25 +106,36 @@ func ExtractLRFeatures(c5m []contract.OHLC, c4H []contract.OHLC, nowMs int64,
 		mom := (cl[j]/cl[j-lag] - 1.0) * 100.0
 		feats[4+pi] = mom - poolMomMed[pi]
 	}
+	// [P1-③ 出口兜底] 任一特征 NaN/Inf(如 poolMomMed 毒值)一律判 invalid,
+	//   绝不把脏特征喂给 LR 推理 —— 静默 0 信号比拒开更难排查。
+	for fi := range feats {
+		if math.IsNaN(feats[fi]) || math.IsInf(feats[fi], 0) {
+			return feats, false
+		}
+	}
 	return feats, true
 }
 
 // zscore 滚动 Z 分数 (窗口含当前, 总体标准差 ddof=0)
+// 两遍法 (先均值后方差), 与 LGB rollStdAt / Python np.std 同构,
+// 避免 E[x²]-E[x]² 一遍法在大价格量级下的消去误差。
+// [P1-③ 修复] 原一遍法与 signal/lr_feature.go(=parity 基准)分叉, 大价格量级下
+//   有消去误差, 逐值对拍过不了 cmd/lrparity; 现与基准实现逐字对齐。
 func zscore(c []float64, win, i int) (float64, bool) {
 	if i+1 < win {
 		return 0, false
 	}
-	sum, sum2 := 0.0, 0.0
+	sum := 0.0
 	for k := i - win + 1; k <= i; k++ {
 		sum += c[k]
-		sum2 += c[k] * c[k]
 	}
 	mean := sum / float64(win)
-	var2 := sum2/float64(win) - mean*mean
-	if var2 < 0 {
-		var2 = 0
+	var2 := 0.0
+	for k := i - win + 1; k <= i; k++ {
+		d := c[k] - mean
+		var2 += d * d
 	}
-	sd := math.Sqrt(var2)
+	sd := math.Sqrt(var2 / float64(win))
 	if sd <= 1e-12 {
 		return 0, false // 训练端: sd<=1e-12 → nan → 该 bar 弃用
 	}

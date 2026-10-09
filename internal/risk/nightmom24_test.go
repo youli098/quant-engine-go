@@ -44,7 +44,7 @@ func TestNightMom24Gate_时段与阈值(t *testing.T) {
 		if c.side == contract.SideBuy {
 			sig2 = buy
 		}
-		allow, _ := g.Allow(sig2, st, contract.MarketCtx{NowMs: bj(c.h, c.m)})
+		allow, _ := g.Allow(sig2, st, contract.MarketCtx{NowMs: bj(c.h, c.m), Backtest: true})
 		if allow != c.want {
 			t.Fatalf("%s (%02d:%02d chg=%.1f): got %v want %v", c.name, c.h, c.m, c.chg, allow, c.want)
 		}

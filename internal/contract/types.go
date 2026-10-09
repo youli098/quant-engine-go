@@ -105,6 +105,11 @@ type MarketCtx struct {
 	Coin30dChg float64
 	Coin30dOK  bool
 	Price      float64
+	// Backtest [P0-D1 2026-10-10] 回测标记: internal/sim.RunDual 置 true, 时间窗闸用 NowMs(历史 bar 时刻)判窗,
+	//   保证回测可复现; 实盘(零值 false)时间窗闸改用墙钟 —— NowMs 是最后【已收盘】5m bar 的开盘 ts,
+	//   慢 5-10 分钟, 用它判窗=窗口整体右移: 墙钟 23:00-23:04 夜窗/night_mom24 未生效(拉盘币照开空)、
+	//   06:00-06:04 误拦、周末会话日归属同歪。
+	Backtest bool
 }
 
 // OHLC 与 okx.Candle 字段对齐 (避免 internal 依赖 okx 包)

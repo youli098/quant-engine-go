@@ -31,7 +31,7 @@ func TestUsOpenDstGate(t *testing.T) {
 		{"DST切换日(11-01)后=冬令", bj(11, 2, 21, 30), true},
 	}
 	for _, c := range cases {
-		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: c.ms})
+		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: c.ms, Backtest: true})
 		if allow != c.want {
 			t.Fatalf("%s: got %v want %v", c.name, allow, c.want)
 		}
@@ -49,7 +49,7 @@ func TestUsOpenDstGate(t *testing.T) {
 		{"周日23:30 禁", bj(10, 18, 23, 30), false},
 	}
 	for _, c := range wcases {
-		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: c.ms})
+		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: c.ms, Backtest: true})
 		if allow != c.want {
 			t.Fatalf("%s: got %v want %v", c.name, allow, c.want)
 		}
@@ -84,7 +84,7 @@ func TestUsOpenDstGateRealSpecs(t *testing.T) {
 		{"冬令期也一致(11-16周一22:00开)", bj(2026, 11, 16, 22, 0), true},
 	}
 	for _, c := range cases {
-		allow, _ := g.Allow(&contract.Signal{Symbol: "MAGIC-USDT-SWAP", Side: contract.SideSell}, &PortfolioState{}, contract.MarketCtx{NowMs: c.ms})
+		allow, _ := g.Allow(&contract.Signal{Symbol: "MAGIC-USDT-SWAP", Side: contract.SideSell}, &PortfolioState{}, contract.MarketCtx{NowMs: c.ms, Backtest: true})
 		if allow != c.want {
 			t.Fatalf("%s: got %v want %v", c.name, allow, c.want)
 		}

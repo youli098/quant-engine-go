@@ -3,7 +3,9 @@ package config
 
 import (
 	"encoding/json"
+	"log"
 	"os"
+	"sort"
 
 	"quant-engine/internal/portfolio"
 	"quant-engine/internal/risk"
@@ -41,15 +43,19 @@ type Account struct {
 	MinNotional float64 `json:"min_notional"`
 }
 
+// Gates [P1-D4] json tag 与 risk.Config 严格同键 (config.flex.json gates 真键 = _on 族);
+//	双端解码一致性测试要求: 同一 json 解到两结构体, 逐字段必须相等。
 type Gates struct {
 	SideLock           bool    `json:"side_lock"`
 	ConflictDrop       bool    `json:"conflict_drop"`
 	Session            bool    `json:"session"`
+	SessionBuy         string  `json:"session_buy"`  // [P1-D4] 与 risk.Config 同键; 缺省 Risk() 落回 "6-23"
+	SessionSell        string  `json:"session_sell"` // 同上, 缺省落回 "0-24"
 	BtcUpPauseOn       bool    `json:"btc_up_pause_short_on"`
 	BtcUpPausePct      float64 `json:"btc_up_pause_pct"`
 	LossCooldownOn     bool    `json:"loss_cooldown_on"`
-	LossN              int     `json:"loss_n"`
-	LossBars           int     `json:"loss_bars"`
+	LossN              int     `json:"loss_n"`   // [P1-D3 仅文档] 死键: 闸不读; 生效值=executor env LOSS_STREAK_N(默认2)
+	LossBars           int     `json:"loss_bars"` // [P1-D3 仅文档] 死键: 闸不读; 生效值=executor env CD_H(默认24h)
 	VolGateK           float64 `json:"vol_gate_k"`
 	ChaseShortOn       bool    `json:"chase_short_on"`
 	ChaseShortPct      float64 `json:"chase_short_pct"`
@@ -79,6 +85,18 @@ func Load(path string) (*Flex, error) {
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, err
 	}
+	// [P1-D2] 启动期窗口串校验: 任一段解析失败(全角冒号/en-dash 等) = 对应闸 fail-closed(禁开),
+	//   这里红字告警。旧行为=坏段被静默跳过, 整窗死亡 fail-open。
+	if bad := risk.ValidateWindowSpecs(f.Risk()); len(bad) > 0 {
+		keys := make([]string, 0, len(bad))
+		for k := range bad {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			log.Printf("\x1b[1;31m[红字告警][风控窗口串] %s = %q 无法解析 — 对应闸已 fail-closed(禁开), 请修复 config.flex.json\x1b[0m", k, bad[k])
+		}
+	}
 	return &f, nil
 }
 
@@ -89,10 +107,12 @@ func (f *Flex) Portfolio() portfolio.Config {
 	}
 }
 
+// Risk [P1-D4] 与直接反序列化 gates json 到 risk.Config 必须逐字段一致 (双端解码测试钉死);
+//	仅 session 窗口在缺键时落回现役口径 "6-23"/"0-24"。
 func (f *Flex) Risk() risk.Config {
-	return risk.Config{
+	rc := risk.Config{
 		SideLock: f.Gates.SideLock, ConflictDrop: f.Gates.ConflictDrop,
-		Session: f.Gates.Session, SessionBuy: "6-23", SessionSell: "0-24",
+		Session: f.Gates.Session, SessionBuy: f.Gates.SessionBuy, SessionSell: f.Gates.SessionSell,
 		BtcUpPauseShort: f.Gates.BtcUpPauseOn, BtcUpPausePct: f.Gates.BtcUpPausePct,
 		LossCooldown: f.Gates.LossCooldownOn, LossN: f.Gates.LossN, LossBars: f.Gates.LossBars,
 		VolGateK:   f.Gates.VolGateK,
@@ -106,4 +126,11 @@ func (f *Flex) Risk() risk.Config {
 		UsOpenBlockWinter:  f.Gates.UsOpenBlockWinter,
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,
 	}
+	if rc.SessionBuy == "" {
+		rc.SessionBuy = "6-23"
+	}
+	if rc.SessionSell == "" {
+		rc.SessionSell = "0-24"
+	}
+	return rc
 }

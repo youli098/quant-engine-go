@@ -163,18 +163,24 @@ def check_pools():
 
 def check_stock_classify():
     """[10-09] 美股币分类覆盖自检: 币池变更而 stockTokenSet 未复核 = WARN喊人
-       (10-09 全天禁美股后, 漏一个股票代币=它当加密币全天放行)"""
+       (10-09 全天禁美股后, 漏一个股票代币=它当加密币全天放行)
+       [F2 2026-10-10] 路径锚定脚本自身目录(旧用相对路径=依赖 CWD, 换目录即静默 WARN 跳过 exit 0);
+       读取/解析/跳过一律 FAIL —— 守卫静默死亡比误报更危险。"""
     import re as _re
-    pool = []
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 脚本自身目录锚定, 不吃 CWD
     try:
-        pk = load_json('models/model_pack_mtf7b.json')
+        pk = load_json(os.path.join(root, 'models', 'model_pack_mtf7b.json'))
         pool = list(pk.get('models', {}).keys())
-    except Exception:
-        add('WARN', 'S1 stock_classify', 'pack读取失败, 跳过')
+        src = open(os.path.join(root, 'internal', 'risk', 'gate_basic.go'), encoding='utf-8').read()
+    except Exception as exc:
+        add('FAIL', 'S1 stock_classify', '守卫读取失败(锚定 %s, 不依赖CWD): %s' % (root, exc))
         return
-    src = open('internal/risk/gate_basic.go', encoding='utf-8').read()
-    m = _re.search(r'var stockTokenSet = map\[string\]bool\{(.*?)\n\}', src, _re.S)
+    m = _re.search(r'var stockTokenSet = map\[string\]bool\{(.*?)\r?\n\}', src, _re.S)
     listed = set(_re.findall(r'"([A-Z0-9]+)"', m.group(1))) if m else set()
+    if not pool or not listed:
+        add('FAIL', 'S1 stock_classify',
+            '守卫解析失败/跳过即FAIL: pool=%d stockTokenSet=%d (锚定 %s)' % (len(pool), len(listed), root))
+        return
     bare = {s.split('-')[0] for s in pool}
     n_stock = len(bare & listed)
     ok = (len(pool) == 419 and n_stock == 151)

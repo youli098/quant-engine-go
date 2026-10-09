@@ -35,6 +35,9 @@ type Grid struct {
 	Live, Bad [][]bool
 	BtcCI   int
 	NowBarMs int64
+	// Symbols [F3 2026-10-10] 每列币名(如 "SPCX-USDT-SWAP"); 缺省退回 "c<ci>"。
+	//	闸(loss_cooldown/night_mom24/us_open_stock_block)按币名查表, 假名 "c%d" 曾使这些闸恒死。
+	Symbols []string
 }
 
 type Engine struct {
@@ -68,12 +71,11 @@ func (e *Engine) RunDual(g Grid) Report {
 	cd := make([]int64, nC)
 	streak := make([]int, nC)
 	dayCnt := map[int64]int{}
+	// [F3 2026-10-10] heldMap/cdMap = 闸可见状态(按币名, 与实盘 trade/executor 同口径),
+	//	与 held[]/cd[] 列级簿记同步维护 —— 原恒空, loss_cooldown 闸在回测里恒死。
 	heldMap := map[string]bool{}
 	cdMap := map[string]int64{}
-	var volRatio float64
-	_ = heldMap
-	_ = cdMap
-	_ = volRatio
+	longCnt := 0 // [F3] 多单在仓数 (max_long_pos 闸读)
 	var curDay int64 = -1
 	var btcOpen, btcPx float64
 
@@ -94,7 +96,9 @@ func (e *Engine) RunDual(g Grid) Report {
 		if pnl > 0 {
 			a.Wins++
 		}
+		sym := symOf(g, p.ci)
 		held[p.ci] = false
+		heldMap[sym] = false // [F3] 闸可见
 		cd[p.ci] = g.TL[ti] + int64(e.GapBars)*300000
 		if pnl < 0 {
 			streak[p.ci]++
@@ -104,6 +108,10 @@ func (e *Engine) RunDual(g Grid) Report {
 			}
 		} else {
 			streak[p.ci] = 0
+		}
+		cdMap[sym] = cd[p.ci] // [F3] 闸可见
+		if p.side == contract.SideBuy {
+			longCnt--
 		}
 	}
 
@@ -204,23 +212,21 @@ func (e *Engine) RunDual(g Grid) Report {
 			}
 			// C1: 所有候选过 risk.Pipeline (与 live 同一套门)
 			st := &risk.PortfolioState{
-				OpenCount: len(open), MaxPos: portfolio.DynMaxPos(rep.Equity, e.PortCfg),
-				Held: map[string]bool{}, CdUntil: map[string]int64{},
+				OpenCount: len(open), MaxPos: dyn,
+				Held: heldMap, CdUntil: cdMap, // [F3] 闸可见(按币名, 原恒空=loss_cooldown 恒死)
 				BtcDayOpen: btcOpen, BtcPrice: btcPx, Equity: rep.Equity,
+				LongCount: longCnt, // [F3] max_long_pos 闸
+				SymChg24h:          map[string]float64{},
 			}
-			for k := range held {
-				if held[k] {
-					st.Held[string(rune(k))] = true
+			if ti >= 288 { // [F3] night_mom24 闸: 因果 24h 涨幅(当前 vs 288 根 5m 前, 无未来函数)
+				if ref, cur := g.GV[ti-288][ci], g.GV[ti][ci]; ref > 0 && cur > 0 {
+					st.SymChg24h[symOf(g, ci)] = (cur/ref - 1) * 100
 				}
 			}
-			ctx := contract.MarketCtx{NowMs: g.TL[ti], Price: g.GV[ti][ci]}
-			_ = ctx
-			_ = st
+			// BtcVolRatio 不灌(Grid 无 1h 振幅数据): vol_gate_k 回测 fail-open
+			cctx := contract.MarketCtx{NowMs: g.TL[ti], C5m: barsOf(g, ci, ti), Price: g.GV[ti][ci], Backtest: true} // [P0-D1] 回测按 NowMs 判窗
 			if g.LongPV[ti][ci] >= e.ThrL {
-				{
-				sig := &contract.Signal{Strategy: "lgb_long", Side: contract.SideBuy, Symbol: fmt.Sprintf("c%d", ci), Score: g.LongPV[ti][ci], Ts: g.TL[ti]}
-				st := &risk.PortfolioState{Held: heldMap, CdUntil: cdMap, BtcDayOpen: btcOpen, BtcPrice: btcPx, Equity: rep.Equity, BtcVolRatio: volRatio}
-				cctx := contract.MarketCtx{NowMs: g.TL[ti], C5m: barsOf(g, ci), Price: g.GV[ti][ci]}
+				sig := &contract.Signal{Strategy: "lgb_long", Side: contract.SideBuy, Symbol: symOf(g, ci), Score: g.LongPV[ti][ci], Ts: g.TL[ti]}
 				if e.Pipe == nil {
 					if ok, _ := risk.NewPipeline(risk.Default()).Check(sig, st, cctx, false); ok {
 						cs = append(cs, cand{ci, contract.SideBuy, g.LongPV[ti][ci], g.GV[ti][ci], g.GATR[ti][ci], e.SLL, e.TPL, e.BarsL})
@@ -229,12 +235,8 @@ func (e *Engine) RunDual(g Grid) Report {
 					cs = append(cs, cand{ci, contract.SideBuy, g.LongPV[ti][ci], g.GV[ti][ci], g.GATR[ti][ci], e.SLL, e.TPL, e.BarsL})
 				}
 			}
-			}
 			if !btcPause && g.ShortPV[ti][ci] <= e.ThrS {
-				if !btcPause {
-				sig := &contract.Signal{Strategy: "lr_short", Side: contract.SideSell, Symbol: fmt.Sprintf("c%d", ci), Score: 1 - g.ShortPV[ti][ci], Ts: g.TL[ti]}
-				st := &risk.PortfolioState{Held: heldMap, CdUntil: cdMap, BtcDayOpen: btcOpen, BtcPrice: btcPx, Equity: rep.Equity, BtcVolRatio: volRatio}
-				cctx := contract.MarketCtx{NowMs: g.TL[ti], C5m: barsOf(g, ci), Price: g.GV[ti][ci]}
+				sig := &contract.Signal{Strategy: "lr_short", Side: contract.SideSell, Symbol: symOf(g, ci), Score: 1 - g.ShortPV[ti][ci], Ts: g.TL[ti]}
 				var ok bool
 				if e.Pipe != nil {
 					ok, _ = e.Pipe.Check(sig, st, cctx, false)
@@ -244,7 +246,6 @@ func (e *Engine) RunDual(g Grid) Report {
 				if ok {
 					cs = append(cs, cand{ci, contract.SideSell, 1 - g.ShortPV[ti][ci], g.GV[ti][ci], g.GATR[ti][ci], e.SLS, e.TPS, e.BarsS})
 				}
-			}
 			}
 		}
 		// rank by score desc
@@ -265,6 +266,10 @@ func (e *Engine) RunDual(g Grid) Report {
 			// conflict: skip if same symbol opposite would... same ci both sides already exclusive by held
 			open = append(open, pos{ci: c.ci, ti: ti, maxB: c.maxB, side: c.side, epx: c.epx, atr: c.atr, sl: c.sl, tp: c.tp})
 			held[c.ci] = true
+			heldMap[symOf(g, c.ci)] = true // [F3] 闸可见
+			if c.side == contract.SideBuy {
+				longCnt++
+			}
 			dayCnt[dk]++
 		}
 	}
@@ -272,14 +277,27 @@ func (e *Engine) RunDual(g Grid) Report {
 }
 
 
-func barsOf(g Grid, ci int) []contract.OHLC {
-	// Gate chase_short 需要 C5m; 从 GV/GH/GL 合成近 60 根
-	n := len(g.TL)
-	out := make([]contract.OHLC, 0, 60)
-	for i := n - 60; i < n; i++ {
-		if i < 0 {
-			continue
-		}
+// symOf [F3 2026-10-10] 列→币名: Grid.Symbols 优先, 缺省 "c<ci>"。
+//	闸按币名查表(loss_cooldown Held/CdUntil / night_mom24 SymChg24h / us_open_stock_block 币清单),
+//	假名 "c%d" 曾使这些闸在回测里恒死。
+func symOf(g Grid, ci int) string {
+	if ci >= 0 && ci < len(g.Symbols) && g.Symbols[ci] != "" {
+		return g.Symbols[ci]
+	}
+	return fmt.Sprintf("c%d", ci)
+}
+
+// barsOf [F3/F4 2026-10-10] 给闸合成 C5m: 截至 ti 的【因果】近 lookback 根(含 ti, 不含其后任何 bar)。
+//	lookback=200 ≥ chase6h 需要的 73 根。旧实现取全序列末 60 根 —— 既含未来函数(用了 ti 之后的 bar),
+//	又不足 73 根使 chase_short 恒 fail-open。
+func barsOf(g Grid, ci, ti int) []contract.OHLC {
+	const lookback = 200
+	start := ti + 1 - lookback
+	if start < 0 {
+		start = 0
+	}
+	out := make([]contract.OHLC, 0, ti+1-start)
+	for i := start; i <= ti; i++ {
 		out = append(out, contract.OHLC{Ts: g.TL[i], High: g.GH[i][ci], Low: g.GL[i][ci], Close: g.GV[i][ci]})
 	}
 	return out

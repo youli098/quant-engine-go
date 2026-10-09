@@ -33,7 +33,7 @@ func TestStockTokenBlockGate(t *testing.T) {
 		if c.name == "窗口内多单也禁(对称)" {
 			sig.Side = contract.SideBuy
 		}
-		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: bj(c.h, c.m)})
+		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: bj(c.h, c.m), Backtest: true})
 		if allow != c.want {
 			t.Fatalf("%s: got %v want %v", c.name, allow, c.want)
 		}
@@ -54,14 +54,14 @@ func TestStockTokenBlockGateFullDay(t *testing.T) {
 	st := &PortfolioState{}
 	for _, hm := range [][2]int{{2, 15}, {6, 0}, {12, 0}, {18, 42}, {21, 53}, {23, 30}} {
 		sig := &contract.Signal{Symbol: "ISRG-USDT-SWAP", Side: contract.SideSell}
-		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: time.Date(2026, 10, 9, hm[0], hm[1], 0, 0, AsiaShanghai).UnixMilli()})
+		allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: time.Date(2026, 10, 9, hm[0], hm[1], 0, 0, AsiaShanghai).UnixMilli(), Backtest: true})
 		if allow {
 			t.Fatalf("全天禁在 %02d:%02d 放行了美股币(闸死)", hm[0], hm[1])
 		}
 	}
 	// 加密币全天放
 	sig := &contract.Signal{Symbol: "MAGIC-USDT-SWAP", Side: contract.SideSell}
-	if allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: time.Date(2026, 10, 9, 12, 0, 0, 0, AsiaShanghai).UnixMilli()}); !allow {
+	if allow, _ := g.Allow(sig, st, contract.MarketCtx{NowMs: time.Date(2026, 10, 9, 12, 0, 0, 0, AsiaShanghai).UnixMilli(), Backtest: true}); !allow {
 		t.Fatal("全天禁误伤加密币")
 	}
 }

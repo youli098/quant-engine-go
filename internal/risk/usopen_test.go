@@ -34,7 +34,7 @@ func TestUsOpenBlockGate_窗口内多空全禁(t *testing.T) {
 	}
 	for _, c := range cases {
 		sig := &contract.Signal{Symbol: "X", Side: c.side}
-		ctx := contract.MarketCtx{NowMs: c.now}
+		ctx := contract.MarketCtx{NowMs: c.now, Backtest: true}
 		ok, _ := g.Allow(sig, &PortfolioState{}, ctx)
 		if ok != c.want {
 			t.Fatalf("%s: got %v want %v", c.name, ok, c.want)
@@ -48,7 +48,7 @@ func TestUsOpenBlockGate_空spec恒放行(t *testing.T) {
 		t.Fatal("空spec必须禁用")
 	}
 	sig := &contract.Signal{Symbol: "X", Side: contract.SideSell}
-	ctx := contract.MarketCtx{NowMs: time.Date(2026, 10, 6, 21, 30, 0, 0, AsiaShanghai).UnixMilli()}
+	ctx := contract.MarketCtx{NowMs: time.Date(2026, 10, 6, 21, 30, 0, 0, AsiaShanghai).UnixMilli(), Backtest: true}
 	if ok, _ := g.Allow(sig, &PortfolioState{}, ctx); !ok {
 		t.Fatal("禁用门必须放行")
 	}
@@ -92,7 +92,7 @@ func TestUsOpenBlockGate_多时段逐段判(t *testing.T) {
 		{"12:00全外放", 12, 0, true},
 	}
 	for _, c := range cases {
-		ctx := contract.MarketCtx{NowMs: bj(c.h, c.m)}
+		ctx := contract.MarketCtx{NowMs: bj(c.h, c.m), Backtest: true}
 		allow, _ := g.Allow(sig, nil, ctx)
 		if allow != c.wantAllow {
 			t.Fatalf("%s (%02d:%02d): got allow=%v want=%v", c.name, c.h, c.m, allow, c.wantAllow)
@@ -118,7 +118,7 @@ func TestUsOpenBlockGate_跨夜段(t *testing.T) {
 		{"01:00放", 1, 0, true},
 	}
 	for _, c := range cases {
-		ctx := contract.MarketCtx{NowMs: bj(c.h, c.m)}
+		ctx := contract.MarketCtx{NowMs: bj(c.h, c.m), Backtest: true}
 		allow, _ := g.Allow(sig, nil, ctx)
 		if allow != c.wantAllow {
 			t.Fatalf("%s (%02d:%02d): got allow=%v want=%v", c.name, c.h, c.m, allow, c.wantAllow)

@@ -32,20 +32,24 @@ type Gate interface {
 	Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string)
 }
 
-// Config 门开关 (来自 config.flex.yaml)。false=关闭该门(跳过/放行), 与 Pipeline 语义一致.
+// Config 门开关 (来自 config.flex.json)。false=关闭该门(跳过/放行), 与 Pipeline 语义一致.
+//
+//	[P1-D4 2026-10-10] json tag 与 config.Flex.Gates 严格同键(_on 族是 config.flex.json 真键):
+//	错配(btc_up_pause_short/loss_cooldown/chase_short)曾使同一 json 直接反序列化到本结构体时三门全灭。
+//	双端解码一致性由 internal/config TestRiskConfigGatesDualDecode 钉死。
 type Config struct {
 	SideLock           bool    `json:"side_lock"` // false=跳过侧锁(不全拒); 默认 true
 	ConflictDrop       bool    `json:"conflict_drop"`
 	Session            bool    `json:"session"`
 	SessionBuy         string  `json:"session_buy"`  // "6-23"
 	SessionSell        string  `json:"session_sell"` // "0-24"
-	BtcUpPauseShort    bool    `json:"btc_up_pause_short"`
+	BtcUpPauseShort    bool    `json:"btc_up_pause_short_on"`
 	BtcUpPausePct      float64 `json:"btc_up_pause_pct"`
-	LossCooldown       bool    `json:"loss_cooldown"`
-	LossN              int     `json:"loss_n"`
-	LossBars           int     `json:"loss_bars"`
+	LossCooldown       bool    `json:"loss_cooldown_on"`
+	LossN              int     `json:"loss_n"`   // [P1-D3 仅文档] 死键, 闸不读; 生效值=executor env LOSS_STREAK_N(默认2)
+	LossBars           int     `json:"loss_bars"` // [P1-D3 仅文档] 死键, 闸不读; 生效值=executor env CD_H(默认24h≈288根5m)
 	VolGateK           float64 `json:"vol_gate_k"` // 0=off
-	ChaseShort         bool    `json:"chase_short"`
+	ChaseShort         bool    `json:"chase_short_on"`
 	ChaseShortPct      float64 `json:"chase_short_pct"`
 	BtcDayLongOn       bool    `json:"btc_day_long_on"`       // [A方案] 只在 BTC 当日涨时开多
 	MaxLongPos         int     `json:"max_long_pos"`          // [A方案] 多单床位上限; 0=不限
@@ -64,7 +68,7 @@ func Default() Config {
 		SideLock: true, ConflictDrop: true,
 		Session: false, SessionBuy: "6-23", SessionSell: "0-24",
 		BtcUpPauseShort: true, BtcUpPausePct: 2.0,
-		LossCooldown: true, LossN: 2, LossBars: 288,
+		LossCooldown: true, LossN: 2, LossBars: 288, // LossN/LossBars 仅文档(见 Config 字段注释)
 		VolGateK: 0, ChaseShort: true, ChaseShortPct: 20,
 	}
 }
@@ -84,7 +88,7 @@ func NewPipeline(cfg Config) *Pipeline {
 		btcUpPauseShortGate{on: cfg.BtcUpPauseShort, pct: cfg.BtcUpPausePct},
 		btcDayLongGate{on: cfg.BtcDayLongOn}, // [A方案] 多单只在BTC涨日(回测判赢格)
 		maxLongPosGate{max: cfg.MaxLongPos},  // [A方案] 多单床位(保空单床位)
-		lossCooldownGate{on: cfg.LossCooldown, n: cfg.LossN, bars: cfg.LossBars},
+		lossCooldownGate{on: cfg.LossCooldown}, // [P1-D3] n/bars 死字段已删; 生效值=executor env LOSS_STREAK_N/CD_H
 		usOpenBlockGate{spec: cfg.UsOpenBlock},                                                                       // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
 		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct},                                           // [10-07] 夜段拉盘币禁空
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock},                                                             // [10-07] 美股代币时段禁开

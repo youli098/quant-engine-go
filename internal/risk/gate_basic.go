@@ -17,6 +17,22 @@ type sessionGate struct {
 // AsiaShanghai 交易时段门时区（UTC+8，与训练端 TRADE_HOURS 口径一致）。
 var AsiaShanghai = time.FixedZone("CST", 8*3600)
 
+// wallNowMs [P0-D1] 时间窗闸的墙钟源。生产恒 time.Now(); 仅单测注入假墙钟做边界探针(单测串行, 无并发)。
+var wallNowMs = func() int64 { return time.Now().UnixMilli() }
+
+// gateNowMs [P0-D1 时间窗右移修复] 时间窗判定时刻:
+//
+//	实盘(ctx.Backtest=false): 墙钟。ctx.NowMs 是最后【已收盘】5m bar 的开盘 ts, 慢 5-10 分钟,
+//	  拿它判窗=窗口整体右移: 墙钟 23:00-23:04 夜窗/night_mom24 未生效(拉盘币照开空)、
+//	  06:00-06:04 误拦、周末会话日归属同歪。
+//	回测(ctx.Backtest=true, internal/sim 置位): ctx.NowMs(历史 bar 时刻), 可复现。
+func gateNowMs(ctx contract.MarketCtx) int64 {
+	if ctx.Backtest {
+		return ctx.NowMs
+	}
+	return wallNowMs()
+}
+
 func (g sessionGate) Name() string  { return "session" }
 func (g sessionGate) Enabled() bool { return g.on }
 func (g sessionGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
@@ -24,27 +40,37 @@ func (g sessionGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contrac
 	if sig.Side == contract.SideBuy {
 		win = g.buy
 	}
-	if ok := inHours(win, time.UnixMilli(ctx.NowMs).In(AsiaShanghai)); ok {
+	t := time.UnixMilli(gateNowMs(ctx)).In(AsiaShanghai) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
+	ok, parsed := inHours(win, t)
+	if !parsed {
+		return false, fmt.Sprintf("session 窗口串解析失败(禁开): %q", win) // [P1-D2] 坏串 fail-closed
+	}
+	if ok {
 		return true, ""
 	}
 	return false, fmt.Sprintf("outside %s", win)
 }
 
-func inHours(spec string, t time.Time) bool {
-	if spec == "" || !strings.Contains(spec, "-") {
-		return true
+// inHours 判 t 是否落在 "H-H" 小时窗内 (支持跨午夜 a>b)。
+//	parsed=false 表示窗口串非法 —— [P1-D2] 由调用方 fail-closed(禁开), 不再静默 fail-open。
+func inHours(spec string, t time.Time) (bool, bool) {
+	if spec == "" {
+		return true, true
 	}
 	parts := strings.Split(spec, "-")
+	if len(parts) != 2 {
+		return false, false
+	}
 	a, e1 := strconv.Atoi(strings.TrimSpace(parts[0]))
 	b, e2 := strconv.Atoi(strings.TrimSpace(parts[1]))
-	if e1 != nil || e2 != nil {
-		return true
+	if e1 != nil || e2 != nil || a < 0 || a > 24 || b < 0 || b > 24 {
+		return false, false
 	}
 	h := t.Hour()
 	if a < b {
-		return h >= a && h < b
+		return h >= a && h < b, true
 	}
-	return h >= a || h < b
+	return h >= a || h < b, true
 }
 
 type btcUpPauseShortGate struct {
@@ -101,17 +127,18 @@ func (g maxLongPosGate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 	if sig.Side != contract.SideBuy {
 		return true, ""
 	}
+	if g.max <= 0 {
+		return true, "" // max<=0 = 不限 (与 Enabled() 语义一致, 单独调 Allow 也放行)
+	}
 	if st.LongCount >= g.max {
 		return false, fmt.Sprintf("多单床位满 %d/%d", st.LongCount, g.max)
 	}
 	return true, ""
 }
 
-type lossCooldownGate struct {
-	on   bool
-	n    int
-	bars int
-}
+// [P1-D3] 原 n/bars 是死字段(Allow 从不读), 已删。生效值 = trade/executor env
+//	LOSS_STREAK_N(默认2)/CD_H(默认24h) 写入的 st.CdUntil / st.Held, 本闸只读这两个表。
+type lossCooldownGate struct{ on bool }
 
 func (g lossCooldownGate) Name() string  { return "loss_cooldown" }
 func (g lossCooldownGate) Enabled() bool { return g.on }
@@ -168,7 +195,10 @@ func (g usOpenBlockGate) Name() string  { return "us_open_block" }
 func (g usOpenBlockGate) Enabled() bool { return g.spec != "" }
 
 func (g usOpenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
-	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	if g.spec == "" {
+		return true, ""
+	}
+	t := time.UnixMilli(gateNowMs(ctx)).In(AsiaShanghai) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
 	m := t.Hour()*60 + t.Minute()
 	// [10-07] 支持多时段: "HH:MM-HH:MM,HH:MM-HH:MM" (逗号分隔, 逐段判)
 	//   第二段 02:00-03:00: 真账 02 时 -11.2U(美东下午) + 回测两时代非负(长时代+38%),
@@ -176,15 +206,9 @@ func (g usOpenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx con
 	for _, seg := range strings.Split(g.spec, ",") {
 		a, b, ok := parseHHMMRange(seg)
 		if !ok {
-			continue
+			return false, fmt.Sprintf("美盘开盘闸 窗口串解析失败(禁开): %q", seg) // [P1-D2] 坏串 fail-closed
 		}
-		in := false
-		if a < b {
-			in = m >= a && m < b
-		} else {
-			in = m >= a || m < b
-		}
-		if in {
+		if inWindow(a, b, m) {
 			return false, fmt.Sprintf("美盘开盘闸 北京%d:%02d 落在%s禁开窗", t.Hour(), t.Minute(), seg)
 		}
 	}
@@ -214,6 +238,61 @@ func parseHHMMRange(s string) (int, int, bool) {
 	return a, b, ok1 && ok2
 }
 
+// inWindow 分钟点 m 是否落在 [a,b) 窗内; a>b 表示跨午夜窗。
+func inWindow(a, b, m int) bool {
+	if a < b {
+		return m >= a && m < b
+	}
+	return m >= a || m < b
+}
+
+// parseWindowSpec [P1-D2] 解析 "HH:MM-HH:MM[,HH:MM-HH:MM...]" 多时段串。
+//	任一段解析失败(全角冒号/en-dash/25:00 等)→ ok=false, 调用方必须 fail-closed(禁开):
+//	旧实现静默跳过坏段 = 整窗死亡 fail-open。
+func parseWindowSpec(spec string) bool {
+	if spec == "" {
+		return false
+	}
+	for _, seg := range strings.Split(spec, ",") {
+		if _, _, ok := parseHHMMRange(seg); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidateWindowSpecs [P1-D2] 启动期校验 Config 全部窗口串可解析。
+//	返回 map[键名]坏串; 非空 = 有窗口闸将 fail-closed(禁开), 调用方必须红字告警。
+//	""=off 不校验。
+func ValidateWindowSpecs(c Config) map[string]string {
+	bad := map[string]string{}
+	for _, kv := range [][2]string{
+		{"gates.us_open_block", c.UsOpenBlock},
+		{"gates.night_mom24_hours", c.NightMom24Hours},
+		{"gates.us_open_stock_block", c.UsOpenStockBlock},
+		{"gates.us_open_block_summer", c.UsOpenBlockSummer},
+		{"gates.us_open_block_winter", c.UsOpenBlockWinter},
+		{"gates.us_open_block_weekend", c.UsOpenBlockWeekend},
+	} {
+		if kv[1] != "" && !parseWindowSpec(kv[1]) {
+			bad[kv[0]] = kv[1]
+		}
+	}
+	// session 的 "H-H" 小时窗
+	for _, kv := range [][2]string{
+		{"gates.session_buy", c.SessionBuy},
+		{"gates.session_sell", c.SessionSell},
+	} {
+		if kv[1] == "" {
+			continue
+		}
+		if _, parsed := inHours(kv[1], time.Time{}); !parsed {
+			bad[kv[0]] = kv[1]
+		}
+	}
+	return bad
+}
+
 // nightMom24Gate [10-07] 夜段拉盘币禁空: 北京 23:00-06:00 内, 本币 24h 涨幅 > pct → 禁开空。
 //
 //	证据(981笔夜单两时代): 拦mom24>5%后 夜段 2-9月 -128.5%→+44.6%, 最近 +24.2%; 昨晚4笔大亏拦3笔。
@@ -229,19 +308,15 @@ func (g nightMom24Gate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 	if sig.Side != contract.SideSell || g.pct <= 0 {
 		return true, ""
 	}
-	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	t := time.UnixMilli(gateNowMs(ctx)).In(AsiaShanghai) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
 	m := t.Hour()*60 + t.Minute()
 	in := false
 	for _, seg := range strings.Split(g.hours, ",") {
 		a, b, ok := parseHHMMRange(seg)
 		if !ok {
-			continue
+			return false, fmt.Sprintf("night_mom24 窗口串解析失败(禁开): %q", seg) // [P1-D2] 坏串 fail-closed
 		}
-		if a < b {
-			if m >= a && m < b {
-				in = true
-			}
-		} else if m >= a || m < b {
+		if inWindow(a, b, m) {
 			in = true
 		}
 	}
@@ -336,18 +411,14 @@ func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 	if !stockTokenSet[base] {
 		return true, ""
 	}
-	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	t := time.UnixMilli(gateNowMs(ctx)).In(AsiaShanghai) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
 	m := t.Hour()*60 + t.Minute()
 	for _, seg := range strings.Split(g.hours, ",") {
 		a, b, ok := parseHHMMRange(seg)
 		if !ok {
-			continue
+			return false, "us_open_stock_block 窗口串解析失败(禁开): " + seg // [P1-D2] 坏串 fail-closed
 		}
-		if a < b {
-			if m >= a && m < b {
-				return false, "us_open_stock_block 美股代币" + base + " 落在" + seg + "禁开窗"
-			}
-		} else if m >= a || m < b {
+		if inWindow(a, b, m) {
 			return false, "us_open_stock_block 美股代币" + base + " 落在" + seg + "禁开窗"
 		}
 	}
@@ -380,7 +451,8 @@ func usDST(ms int64) bool {
 func (g usOpenDstGate) Name() string  { return "us_open_block_dst" }
 func (g usOpenDstGate) Enabled() bool { return g.summer != "" || g.winter != "" }
 func (g usOpenDstGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
-	t := time.UnixMilli(ctx.NowMs).In(AsiaShanghai)
+	nowMs := gateNowMs(ctx)                                 // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
+	t := time.UnixMilli(nowMs).In(AsiaShanghai)
 	m := t.Hour()*60 + t.Minute()
 	// 会话日: 0点后属昨晚(窗跨午夜); 周六/周日用周末窗(美股休市, 无开盘冲击)
 	sd := t
@@ -392,7 +464,7 @@ func (g usOpenDstGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contr
 	if sd.Weekday() == time.Saturday || sd.Weekday() == time.Sunday {
 		spec = g.weekend
 		tag = "周末"
-	} else if usDST(ctx.NowMs) {
+	} else if usDST(nowMs) {
 		spec = g.summer
 		tag = "夏令"
 	}
@@ -402,13 +474,9 @@ func (g usOpenDstGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contr
 	for _, seg := range strings.Split(spec, ",") {
 		a, b, ok := parseHHMMRange(seg)
 		if !ok {
-			continue
+			return false, "us_open_block_dst " + tag + " 窗口串解析失败(禁开): " + seg // [P1-D2] 坏串 fail-closed
 		}
-		if a < b {
-			if m >= a && m < b {
-				return false, "us_open_block_dst " + tag + " 北京" + fmt.Sprintf("%d:%02d", t.Hour(), t.Minute()) + " 落在" + seg + "禁开窗"
-			}
-		} else if m >= a || m < b {
+		if inWindow(a, b, m) {
 			return false, "us_open_block_dst " + tag + " 北京" + fmt.Sprintf("%d:%02d", t.Hour(), t.Minute()) + " 落在" + seg + "禁开窗"
 		}
 	}

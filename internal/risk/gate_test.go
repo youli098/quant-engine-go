@@ -47,7 +47,7 @@ func TestChaseShortDefaultOn6h20(t *testing.T) {
 	for i := range cs {
 		cs[i] = contract.OHLC{Ts: int64(i) * 300000, Close: 100 + 0.07*float64(i)}
 	}
-	ok, _ := p.Check(sig, &PortfolioState{}, contract.MarketCtx{NowMs: int64(79) * 300000, C5m: cs}, false)
+	ok, _ := p.Check(sig, &PortfolioState{}, contract.MarketCtx{NowMs: int64(79) * 300000, C5m: cs, Backtest: true}, false)
 	if !ok {
 		t.Fatal("mild momentum short must pass")
 	}
@@ -55,7 +55,7 @@ func TestChaseShortDefaultOn6h20(t *testing.T) {
 	for i := range cs {
 		cs[i] = contract.OHLC{Ts: int64(i) * 300000, Close: 100 + 0.35*float64(i)}
 	}
-	ok2, reason := p.Check(sig, &PortfolioState{}, contract.MarketCtx{NowMs: int64(79) * 300000, C5m: cs}, false)
+	ok2, reason := p.Check(sig, &PortfolioState{}, contract.MarketCtx{NowMs: int64(79) * 300000, C5m: cs, Backtest: true}, false)
 	if ok2 {
 		t.Fatal("extreme chase short must be blocked")
 	}
