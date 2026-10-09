@@ -63,10 +63,10 @@
     "btc_up_pause_short_on": true,
     "loss_cooldown_on": true,
     "us_open_block": "",
-    "us_open_block_summer": "21:20-06:00",
-    "us_open_block_winter": "22:20-06:00",
+    "us_open_block_summer": "23:00-06:00",
+    "us_open_block_winter": "23:00-06:00",
     "us_open_block_weekend": "23:00-06:00",
-    "us_open_stock_block": "06:00-07:00",
+    "us_open_stock_block": "00:00-24:00",
     "night_mom24_hours": "23:00-06:00",
     "night_mom24_pct": 3.0
   }

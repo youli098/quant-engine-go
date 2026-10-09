@@ -161,6 +161,29 @@ def check_pools():
 
 # ================================================================ B. 模型文件 + hash
 
+def check_stock_classify():
+    """[10-09] 美股币分类覆盖自检: 币池变更而 stockTokenSet 未复核 = WARN喊人
+       (10-09 全天禁美股后, 漏一个股票代币=它当加密币全天放行)"""
+    import re as _re
+    pool = []
+    try:
+        pk = load_json('models/model_pack_mtf7b.json')
+        pool = list(pk.get('models', {}).keys())
+    except Exception:
+        add('WARN', 'S1 stock_classify', 'pack读取失败, 跳过')
+        return
+    src = open('internal/risk/gate_basic.go', encoding='utf-8').read()
+    m = _re.search(r'var stockTokenSet = map\[string\]bool\{(.*?)\n\}', src, _re.S)
+    listed = set(_re.findall(r'"([A-Z0-9]+)"', m.group(1))) if m else set()
+    bare = {s.split('-')[0] for s in pool}
+    n_stock = len(bare & listed)
+    ok = (len(pool) == 419 and n_stock == 127)
+    add('PASS' if ok else 'WARN', 'S1 stock_classify',
+        'pool=%d 分类=美股%d/加密%d (钉419/127) %s' % (
+            len(pool), n_stock, len(bare - listed),
+            '' if ok else '← 币池或清单已变更, 动美股币闸前必须复核stockTokenSet'))
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -304,9 +327,9 @@ REGISTRY = [
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
-    ('晨间美股币闸06:00-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": "06:00-07:00"'),
-    ('冬夏令晚间闸(夏21:20/冬22:20)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "21:20-06:00"'),
-    ('冬令晚间闸22:20', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "22:20-06:00"'),
+    ('晨间美股币闸06:00-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": "00:00-24:00"'),
+    ('晚间闸23:00统一', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "23:00-06:00"'),
+    ('冬令晚间闸22:20', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "23:00-06:00"'),
     ('周末窗23:00-06:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "23:00-06:00"'),
     ('pack已移除CASHCAT(10-06实盘-6.95U判死)', 'removed', 'grep', 'models/model_pack_mtf7b.json', r'"thresholds"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
@@ -382,10 +405,10 @@ FLEX_GATES_EXPECTED = {
     'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
     'us_open_block': '',
-    'us_open_block_summer': '21:20-06:00',
-    'us_open_block_winter': '22:20-06:00',
+    'us_open_block_summer': '23:00-06:00',
+    'us_open_block_winter': '23:00-06:00',
     'us_open_block_weekend': '23:00-06:00',
-    'us_open_stock_block': '06:00-07:00',
+    'us_open_stock_block': '00:00-24:00',
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
 }
@@ -433,6 +456,7 @@ def check_cost_consistency():
 def main():
     print('REPO =', REPO)
     check_pools()
+    check_stock_classify()
     check_models()
     check_threshold_fields()
     check_registry()
