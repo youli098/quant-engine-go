@@ -2,8 +2,7 @@
 // 出口仍是 signal.Signal，executor/仓位/日志零改动。[架构接线]
 package engine
 
-import (
-	"fmt"
+import ("fmt"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"quant-engine/internal/strategies/lr_short"
 	"quant-engine/okx"
 	"quant-engine/signal"
+	"strings"
 )
 
 // V2Bridge 生产侧 v2 策略桥: 可插拔策略 → risk.Pipeline → signal.Signal
@@ -537,7 +537,12 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	//   chaseShortGate 读 ctx.C5m 恒空 → momPct 恒 false → 6h>20%追涨拦截形同虚设。
 	ok, reason := b.pipe.Check(cs, st, ctx, false)
 	if !ok {
-		logInfo("v2-bridge", "[v2桥][gate] %s %s BLOCK %s", symbol, cs.Side, reason)
+		// [10-09] 限流: 5分钟汇总一条, 不逐币刷屏(用户嫌烦)
+		gate := reason
+		if i := strings.Index(reason, ":"); i > 0 {
+			gate = reason[:i]
+		}
+		gateLogThrottled(gate)
 		return nil
 	}
 
@@ -634,4 +639,23 @@ func absf(x float64) float64 {
 		return -x
 	}
 	return x
+}
+
+// [10-09] 闸拦截日志限流: 同一闸5分钟内只汇总打一条(拦N个), 治逐币BLOCK刷屏。
+var (
+	gateLogMu   sync.Mutex
+	gateLogLast = map[string]time.Time{}
+	gateLogCnt  = map[string]int{}
+)
+
+func gateLogThrottled(gate string) {
+	gateLogMu.Lock()
+	defer gateLogMu.Unlock()
+	gateLogCnt[gate]++
+	if time.Since(gateLogLast[gate]) < 5*time.Minute {
+		return
+	}
+	logInfo("v2-bridge", "[v2桥][gate] %s 闸 5分钟拦 %d 个", gate, gateLogCnt[gate])
+	gateLogCnt[gate] = 0
+	gateLogLast[gate] = time.Now()
 }
