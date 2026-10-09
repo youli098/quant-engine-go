@@ -62,3 +62,31 @@ func TestUsOpenDstGate(t *testing.T) {
 		t.Fatal("11-15 应在冬令")
 	}
 }
+
+// [10-09回归] 真实配置(三窗统一23:00-06:00)行为钉子: 22点开/23点整禁/02点禁/06点整开
+func TestUsOpenDstGateRealSpecs(t *testing.T) {
+	g := usOpenDstGate{summer: "23:00-06:00", winter: "23:00-06:00", weekend: "23:00-06:00"}
+	bj := func(y int, mo time.Month, d, h, m int) int64 {
+		return time.Date(y, mo, d, h, m, 0, 0, AsiaShanghai).UnixMilli()
+	}
+	cases := []struct {
+		name string
+		ms   int64
+		want bool
+	}{
+		{"工作日21:53开(周四)", bj(2026, 10, 8, 21, 53), true},
+		{"工作日22:00开", bj(2026, 10, 8, 22, 0), true},
+		{"工作日23:00整禁", bj(2026, 10, 8, 23, 0), false},
+		{"工作日02:00禁", bj(2026, 10, 9, 2, 0), false},
+		{"工作日06:00整开", bj(2026, 10, 9, 6, 0), true},
+		{"周末22:00开(周六)", bj(2026, 10, 10, 22, 0), true},
+		{"周末23:00禁(周六)", bj(2026, 10, 10, 23, 0), false},
+		{"冬令期也一致(11-16周一22:00开)", bj(2026, 11, 16, 22, 0), true},
+	}
+	for _, c := range cases {
+		allow, _ := g.Allow(&contract.Signal{Symbol: "MAGIC-USDT-SWAP", Side: contract.SideSell}, &PortfolioState{}, contract.MarketCtx{NowMs: c.ms})
+		if allow != c.want {
+			t.Fatalf("%s: got %v want %v", c.name, allow, c.want)
+		}
+	}
+}
