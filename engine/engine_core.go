@@ -109,7 +109,6 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		signalCooldown:     make(map[string]int64),
 		_no4HLogAt:         make(map[string]int64),
 		openedSinceStart:   make(map[string]bool),
-		recentCloses:       make(map[string]int64),
 		realtimeData: make(map[string]struct {
 			fundingRate float64
 			obi         float64
@@ -151,6 +150,25 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		}
 	}
 	return e
+}
+
+// wsOnPrice WS 行情回调(WS 级监控): 持仓币用防冻结新鲜价做止盈/止损检查。
+// [P2-① 修复] Start 与 UpdateSymbols 必须共用本回调。UpdateSymbols 原来换币重启 WS 时
+//   传了空回调(func(sym,md){}), 之后每笔持仓的止盈/止损检查整条链路丢失 ——
+//   换一次扫描池, 持仓就只剩 30s 周期监控兜底, WS 级实时检查静默失效。
+func (e *Engine) wsOnPrice(sym string, md *MarketData) {
+	if pos := e.executor.GetPosition(sym); pos != nil {
+		// [2026-08-23 修复] 止盈/止损检查必须用防冻结的新鲜价。
+		// 之前直接用 md.Price：若该币 WS ticker 停推导致价格冻结(如 ADBE 卡 277.21
+		// 而 REST 现价 297.2)，会误判瞬间盈利/亏损 → "刚开仓就平仓"或"该止损不止损"。
+		// 改用 freshPrice(WS 冻结检测 + REST 兜底)，与开仓路径一致。
+		// onUpdate 由 go 协程调用(ws_manager.go)，REST 兜底不阻塞 WS 读循环。
+		fresh := e.freshPrice(sym)
+		if fresh != nil && fresh.Price > 0 {
+			posCopy := *pos
+			e.checkPositionPrice(&posCopy, fresh.Price)
+		}
+	}
 }
 
 // Start 启动引擎
@@ -298,13 +316,19 @@ func (e *Engine) Start() error {
 		//   `[同步] OKX返回0个持仓` 仍正常打出 ⇒ 私有接口没死, 是启动这一次调用卡住了。
 		//   改法: 20s 未返回即强制放行并打 WARN。宁可降级为"边跑边对账"
 		//   (主循环每轮本就在同步持仓), 也不能永久停机。
-		syncDone := make(chan struct{})
+		syncDone := make(chan error, 1)
 		go func() {
-			defer close(syncDone)
-			e.executor.SyncFromOKX()
+			syncDone <- e.executor.SyncFromOKX()
 		}()
 		select {
-		case <-syncDone:
+		case serr := <-syncDone:
+			// [P0-C2 修复] 快速报错同样要设防: 原实现只有 20s 超时分支 SetPosSyncUnknown(true),
+			//   SyncFromOKX 秒回 err(限流/网络错)时 e.positions 仍是空表却直接放行开仓 ——
+			//   与 EWZ 重复开仓同型。err != nil 一律标记同步未知窗口(开仓前查 OKX 真仓防重复)。
+			if serr != nil {
+				e.addLog(fmt.Sprintf("[启动][WARN] SyncFromOKX 失败: %v, 标记同步未知窗口(开仓前查OKX真仓防重复)", serr))
+				e.executor.SetPosSyncUnknown(true)
+			}
 		case <-time.After(20 * time.Second):
 			e.addLog("[启动][WARN] GetPositions 20s 未返回, 强制放行开仓闸(降级为边跑边对账)")
 			// [10-09 重启重复开仓根治] 标记同步未知窗口: 窗口内每笔开仓前查OKX真仓防重复
@@ -325,7 +349,12 @@ func (e *Engine) Start() error {
 			}
 		} else {
 			// [P2-13] 原静默吞错: 启动对账拿不到真实持仓, 清理/补挂全部跳过
-			logWarn("engine-core", "[启动] GetPositions失败, 跳过残留清理/补挂对账: %v", lerr)
+			// [P0-C1 修复] 必须直接 return: 原来只打日志继续跑, livePosSyms 是空 map,
+			//   下方 352/374 的 `livePosSyms[instId]` 守卫恒为 false → 把真实持仓的
+			//   挂单/OCO 全部当"残留"撤掉 → 止损止盈全没了, 裸奔到强平。
+			//   清理是破坏性动作, fail-closed: 宁可漏清(残留单无害), 不可误撤(真仓失保护)。
+			logWarn("engine-core", "[启动] GetPositions失败, 中止残留清理/补挂对账(fail-closed, 宁漏清勿误撤): %v", lerr)
+			return
 		}
 		// 挂着的保护单
 		algoSyms := make(map[string]bool)
@@ -595,20 +624,7 @@ func (e *Engine) Start() error {
 			wsSymbols = append(wsSymbols, s)
 		}
 	}
-	e.ws.Start(wsSymbols, func(sym string, md *MarketData) {
-		if pos := e.executor.GetPosition(sym); pos != nil {
-			// [2026-08-23 修复] 止盈/止损检查必须用防冻结的新鲜价。
-			// 之前直接用 md.Price：若该币 WS ticker 停推导致价格冻结(如 ADBE 卡 277.21
-			// 而 REST 现价 297.2)，会误判瞬间盈利/亏损 → "刚开仓就平仓"或"该止损不止损"。
-			// 改用 freshPrice(WS 冻结检测 + REST 兜底)，与开仓路径一致。
-			// onUpdate 由 go 协程调用(ws_manager.go)，REST 兜底不阻塞 WS 读循环。
-			fresh := e.freshPrice(sym)
-			if fresh != nil && fresh.Price > 0 {
-				posCopy := *pos
-				e.checkPositionPrice(&posCopy, fresh.Price)
-			}
-		}
-	})
+	e.ws.Start(wsSymbols, e.wsOnPrice)
 
 	// 看门狗
 	go e.watchdog()

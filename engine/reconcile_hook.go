@@ -104,7 +104,9 @@ func runReconcileOnce(tradeDB *trade.TradeDB, cfgPath string) {
 		logInfo("reconcile", "[真账同步] 回写%d笔失真字段, 补录%d笔漏单 (配对%d)", sres.Updated, sres.Inserted, sres.Matched)
 	}
 
-	dbTrades, err := tradeDB.LoadTradesForReconcile(since)
+	// [P2-⑥ 修复] 必须传 account: 不传=不过滤, live 的 OKX 台账会与 demo/unknown 的
+	//   DB 行跨账户混算 → 账户混算告警(两盘漂移混记账本)。与上方 SyncTradesFromOKX 同口径。
+	dbTrades, err := tradeDB.LoadTradesForReconcile(since, account)
 	if err != nil {
 		Alertf(AlertReconcile, "[对账告警] 读取 trades.db 失败: %v", err)
 		return

@@ -142,8 +142,9 @@ type Engine struct {
 	wsPriceLastREST    map[string]int64   // [2026-09-25 3-9] symbol → 上次REST兜底unix时间戳
 	openedSinceStart   map[string]bool    // 主循环启动后开过仓的币种集合（防启动goroutine误杀）
 	openedSinceStartMu sync.Mutex         // 保护openedSinceStart并发读写
-	recentCloses       map[string]int64   // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
-	recentClosesMu     sync.Mutex         // 保护recentCloses
+	// [P2-⑤] 原 recentCloses/recentClosesMu 已删: 全项目只有 New() 里 make, 从未读写,
+	//   是"防幽灵仓重新导入"的半成品死状态(幽灵仓实际由 trade.SyncFromOKX 处理)。
+	_fundingLoopRunning int32 // [P2-③] fundingRefreshLoop 全局唯一标志(防 Start 重入堆叠)
 	// 实时数据缓存 (用于ML特征)
 	realtimeDataMu sync.RWMutex
 	realtimeData   map[string]struct {

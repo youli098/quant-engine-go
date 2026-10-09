@@ -6,12 +6,21 @@ import (
 	"fmt"
 	"net/http"
 	"quant-engine/okx"
+	"quant-engine/signal"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
+)
+
+// 手动单缺省止损/止盈% (请求体 sl_pct/tp_pct 可覆盖)。
+// [P0-C3] 手动单原来完全无止损(裸奔到强平); 现在必须挂 OCO, 缺省值只作手动接口的
+// 安全兜底, 不是策略参数(策略参数一律来自 config/信号层)。
+const (
+	manualDefaultSLPct = 5.0
+	manualDefaultTPPct = 10.0
 )
 
 func handleBalance(w http.ResponseWriter, r *http.Request) {
@@ -494,29 +503,75 @@ func handleTrade(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"error": "use /api/trade/contract"})
 }
 
+// handleTradeContract 手动合约下单。
+//
+// [P0-C3 修复] 原实现是裸 `client.PlaceOrder("market")`, 绕过全部防线:
+//   不查 _posSyncUnknown(同步未知期重复开仓)、不查 e.positions(同币重复点=重复开仓)、
+//   不进 maxPos 槽位计数、下单后不写 e.positions、不挂 OCO —— 手动单成交即"裸奔仓"
+//   (无止损止盈, 强平前无人管), 且引擎侧完全看不见这笔仓。
+//   现统一走 executor.OpenPosition 包装(与策略开仓同一条流水线), 构造 signal.Signal
+//   传入: 同步未知期真仓核验 + 同币拒开 + maxPos 槽位闸 + 持仓登记(e.positions) +
+//   OCO 止损止盈挂单 + 强平距离 SL 夹取, 全部生效。
 func handleTradeContract(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Symbol   string  `json:"symbol"`
 		Side     string  `json:"side"` // buy/sell
-		Size     float64 `json:"size"`
+		Size     float64 `json:"size"` // 张数
 		Leverage int     `json:"leverage"`
+		SLPct    float64 `json:"sl_pct"` // 止损%; 缺省 manualDefaultSLPct
+		TPPct    float64 `json:"tp_pct"` // 止盈%; 缺省 manualDefaultTPPct
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeJSON(w, map[string]interface{}{"error": err.Error()})
 		return
 	}
-	// 设置杠杆
-	if body.Leverage > 0 {
-		client.SetLeverage(body.Symbol, fmt.Sprintf("%d", body.Leverage), "isolated")
+	if body.Symbol == "" || (body.Side != "buy" && body.Side != "sell") || body.Size <= 0 {
+		writeJSON(w, map[string]interface{}{"error": "invalid symbol/side/size"})
+		return
 	}
-	// 下单
-	szStr := fmt.Sprintf("%.0f", body.Size)
-	result, err := client.PlaceOrder(body.Symbol, body.Side, "", "market", szStr, "")
+	leverage := body.Leverage
+	if leverage <= 0 {
+		leverage = 10 // 与 engine.New 的杠杆入参一致(引擎默认 10x)
+	}
+	slPct := body.SLPct
+	if slPct <= 0 {
+		slPct = manualDefaultSLPct
+	}
+	tpPct := body.TPPct
+	if tpPct <= 0 {
+		tpPct = manualDefaultTPPct
+	}
+	// 现价: OCO 止损止盈基准 + OpenPosition 盘口偏离检查的信号价
+	px, perr := client.GetTickerPrice(body.Symbol)
+	if perr != nil || px <= 0 {
+		writeJSON(w, map[string]interface{}{"error": fmt.Sprintf("获取现价失败, 拒单: %v", perr)})
+		return
+	}
+	// 构造 signal.Signal(手动单无策略信号, Score/Strength 给中性值)
+	sig := &signal.Signal{
+		Symbol:    body.Symbol,
+		Direction: body.Side,
+		Price:     px,
+		Score:     0.5,
+		Strength:  1.0,
+		SLPct:     slPct,
+		TPPct:     tpPct,
+		Reason:    "手动下单",
+		Strategy:  "MANUAL",
+	}
+	out, err := eng.GetExecutor().OpenPosition(sig, leverage, body.Size, slPct, tpPct, px)
 	if err != nil {
 		writeJSON(w, map[string]interface{}{"error": err.Error()})
 		return
 	}
-	writeJSON(w, map[string]interface{}{"status": "ok", "orderId": result.OrderID})
+	// 记录启动后开过仓的币种: 防启动清理 goroutine 把手动单的 OCO 当残留撤掉(同 scanCycle 路径)
+	eng.MarkOpenedSinceStart(body.Symbol)
+	writeJSON(w, map[string]interface{}{
+		"status":   "ok",
+		"size":     out.Size,
+		"leverage": out.Leverage,
+		"sl_pct":   out.SLPct,
+	})
 }
 
 // handleTransfer 资金划转

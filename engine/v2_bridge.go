@@ -304,6 +304,10 @@ var (
 	_chgMap   map[string]float64
 	_chgAt    time.Time
 	_chgEvery = 60 * time.Second
+	// [P2-② 修复] 快照 max-age: 拉取持续失败时旧实现永远返回陈旧 _chgMap,
+	//   night_mom24 门拿几小时前的 24h 涨幅做当轮横截面判断 → 静默错信号。
+	//   超过 max-age 一律丢弃返 nil(门按 fail-open 走), 并打 WARN 留痕。
+	_chgMaxAge = 5 * time.Minute
 )
 
 func (e *Engine) chg24hSnapshot() map[string]float64 {
@@ -312,15 +316,20 @@ func (e *Engine) chg24hSnapshot() map[string]float64 {
 	if _chgMap != nil && time.Since(_chgAt) < _chgEvery {
 		return _chgMap
 	}
-	if e.client == nil {
-		return _chgMap
+	if e.client != nil {
+		m, err := e.client.GetChg24h()
+		if err == nil && len(m) > 0 {
+			_chgMap, _chgAt = m, time.Now()
+			return _chgMap
+		}
 	}
-	m, err := e.client.GetChg24h()
-	if err != nil || len(m) == 0 {
-		return _chgMap // 保留旧值/nil
+	// 取不到新数据: 陈旧值超过 max-age 一律丢弃(fail-open 走 nil), 不喂脏横截面
+	if _chgMap != nil && time.Since(_chgAt) > _chgMaxAge {
+		logWarn("v2-bridge", "[chg24h] 快照陈旧 %.0f 分钟 > %.0f 分钟, 丢弃返回 nil(门 fail-open)",
+			time.Since(_chgAt).Minutes(), _chgMaxAge.Minutes())
+		return nil
 	}
-	_chgMap, _chgAt = m, time.Now()
-	return _chgMap
+	return _chgMap // 保留旧值/nil(仍在 max-age 内)
 }
 
 // btcDayOpenLast BTC 当日开盘价与最新价。数据不足返回 (0,0) —— 门会 fail-open。

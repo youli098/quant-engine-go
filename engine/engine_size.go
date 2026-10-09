@@ -150,6 +150,24 @@ func (e *Engine) minSzOf(symbol string) float64 {
 	return e.lotSzOf(symbol)
 }
 
+// accountNotionalUsed Σ(当前持仓名义值) = Σ size×entryPrice×ctVal, 即账户已用名义敞口。
+// [P1-②] max_account_leverage 的分子口径(Σ持仓名义/权益): 按单仓名义封顶永远测不到
+//   账户级风险。注: 同轮并发开仓时各候选 sizing 读到的 Σ 可能略滞后(仓位异步登记),
+//   属 best-effort; 硬兜底仍是 max_positions 数量闸与单笔风险闸。
+func (e *Engine) accountNotionalUsed() float64 {
+	if e.executor == nil {
+		return 0
+	}
+	total := 0.0
+	for _, p := range e.executor.GetPositions() {
+		if p == nil || p.EntryPrice <= 0 || p.Size <= 0 {
+			continue
+		}
+		total += p.Size * p.EntryPrice * e.ctValOf(p.Symbol)
+	}
+	return total
+}
+
 // alignOrderSize 按 OKX 合约的最小下单单位向下对齐张数。
 // 不能直接 math.Floor：部分合约的 lotSz 不是 1，直接取整会导致下单数量不合法。
 func alignOrderSize(size, lotSz float64) float64 {
@@ -278,16 +296,20 @@ func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage in
 	// 若这里再用 paperBal 卡关，前面仓开完会把可用余额吃光，后面仓被砍到$1~2（ZRO实测13张/$1.9）。
 	// 改用 totalEq 后每个仓都按预算独立开，顺序不再影响单仓大小。账户总杠杆由 maxNotionalByAccount 兜底。
 	maxNotionalByAvailable := totalEq * MarginSafetyPct * float64(leverage)
-	// 账户总杠杆刹车：原本用 totalEq×13 - usedNotional，会随前面仓开满把后面仓砍到$1~2
-	// （SYRUP实测$7.02/KSM$15.82/LQTY$15.81，全是这条砍的）。
-	// 但 max_positions=4 已限制仓位数量（4仓×$22=$88 < $109，总杠杆天然不到8倍，到不了13倍），
-	// 这条对小账户是过度限制。改为用 totalEq×10 的宽上限且不再扣减已用名义值——
-	// 等于让每个仓都按 $22 预算独立开，顺序不影响单仓大小。数量上限由 max_positions 兜底。
-	// [2026-09-12 P0-5修复] 原硬编码 10.0 使 config 的 max_account_leverage 成为死参数
-	// (改配置永不生效)。现读取配置; 为保持当前行为, 配置值<=0 时回落 10.0。
+	// 账户总杠杆刹车。[2026-09-12 P0-5修复] 原硬编码 10.0 使 config 的
+	// max_account_leverage 成为死参数, 现读取配置; 配置值<=0 时回落 10.0(宽上限)。
+	// [P1-② 修复] 口径必须是「账户级总杠杆 = Σ持仓名义/权益」, 不能按单仓名义封顶:
+	//   旧实现 maxNotionalByAccount = totalEq×13 被当成**单仓名义值上限**, 而单仓名义
+	//   ≈ 权益×0.5×杠杆 ≈ 5×权益, 永远摸不到 13×权益 → 该闸自上线从未触发,
+	//   config 调多小都不生效(死参数)。现改为: 允许新开名义 = 权益×max_account_leverage
+	//   − Σ(已持仓名义), 触顶即砍单/拒单(与下方 maxNotional 夹取同一通道)。
 	maxNotionalByAccount := totalEq * 10.0
 	if e.maxAccountLeverage > 0 {
-		maxNotionalByAccount = totalEq * e.maxAccountLeverage
+		usedNotional := e.accountNotionalUsed()
+		maxNotionalByAccount = totalEq*e.maxAccountLeverage - usedNotional
+		if maxNotionalByAccount < 0 {
+			maxNotionalByAccount = 0
+		}
 	}
 	maxNotional := math.Min(maxNotionalByMargin,
 		math.Min(maxNotionalByAvailable, maxNotionalByAccount))

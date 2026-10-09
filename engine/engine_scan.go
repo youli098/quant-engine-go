@@ -74,6 +74,10 @@ func (e *Engine) scanCycle() {
 		price  float64
 	}
 	var mu sync.Mutex
+	// [P1-①] collected 由 Phase1 goroutine 持 mu append; candidates 是 Phase2 消费用
+	//   快照(等待结束后深拷贝)。120s 超时后残留 goroutine 仍会 append collected,
+	//   若 Phase2 直接排序/遍历共享切片 = 无锁读 vs 持锁写的数据竞态(切头+底层数组)。
+	var collected []sigResult
 	var candidates []sigResult
 	sem := make(chan struct{}, 15)
 
@@ -217,7 +221,7 @@ func (e *Engine) scanCycle() {
 
 			// 通过所有过滤，加入候选列表
 			mu.Lock()
-			candidates = append(candidates, sigResult{sig: sig, symbol: symbol, price: currentPrice})
+			collected = append(collected, sigResult{sig: sig, symbol: symbol, price: currentPrice})
 			// [2026-09-16 冷却语义修正] 原在此处对「任何生成信号的币」写 900s 冷却,
 			// 导致被 TOPN/杠杆刹车挤掉的币 15 分钟内不再评估 —— 与「成交后才冷却」的
 			// 业务语义不符, 且在单边日会系统性错过第二波。改为: Phase1 只记候选,
@@ -236,6 +240,12 @@ func (e *Engine) scanCycle() {
 		e.addLog("[扫描超时] 120秒未完成，用已收集的候选继续开仓")
 		// 不return，用已收集的candidates继续执行Phase 2
 	}
+	// [P1-① 修复] 持锁快照后再排序/消费: 超时分支的残留 goroutine 仍在持 mu 往
+	//   collected append, 直接对共享切片排序/遍历 = 无锁读 vs 持锁写的数据竞态。
+	//   深拷贝成独立数组, Phase2 只碰 candidates, 与残留 goroutine 完全隔离。
+	mu.Lock()
+	candidates = append([]sigResult(nil), collected...)
+	mu.Unlock()
 
 	// Phase 2: 排序——做多/做空混合，统一按「标准化异常度」=|偏离度|/ATR% 降序
 	// 不再做空优先：做多/做空按同一把尺子（相对自身波动的反常度）竞争槽位
@@ -258,12 +268,20 @@ func (e *Engine) scanCycle() {
 	// [2026-09-21 LR接线] LR 模式排序 = 币序(Seq 升序) — champion 配置
 	//   (exp162: 最强优先全期 −9%、随机 +23% 但分段翻转判死; 币序=现状最优,
 	//    且训练里每 bar 候选均 0.24 个, 排序仅在极罕见爆仓场景起作用)。
-	lrSort := len(candidates) > 0 && candidates[0].sig.Strategy == signal.LRStrategyName
+	// [P1-④ 修复] 排序键固定为 (strategy, 币序/异常度), 与 goroutine 完成序无关:
+	//   原 `lrSort := candidates[0].sig.Strategy == LR` —— candidates[0] 是**最先完成**
+	//   的 goroutine, 混合策略时排序键由完成序随机决定(同一批候选两轮可排出两种顺序)。
+	//   现先按 strategy 字典序分组(固定), 组内: LR 按币序 Seq 升序, 其余按标准化
+	//   异常度降序。单策略场景(实盘常态: 全 LR 或全非 LR)结果与原实现逐序一致。
 	sort.SliceStable(candidates, func(i, j int) bool {
-		if lrSort {
-			return candidates[i].sig.Seq < candidates[j].sig.Seq
+		si, sj := candidates[i].sig, candidates[j].sig
+		if si.Strategy != sj.Strategy {
+			return si.Strategy < sj.Strategy // 先 strategy(字典序, 固定分组)
 		}
-		return normDeviation(candidates[i].sig) > normDeviation(candidates[j].sig)
+		if si.Strategy == signal.LRStrategyName {
+			return si.Seq < sj.Seq // LR: 币序(Seq 升序) — champion 配置
+		}
+		return normDeviation(si) > normDeviation(sj) // 其余: 标准化异常度降序
 	})
 
 	// 预计算本轮要开几个仓，均分保证金（防止先到先得）

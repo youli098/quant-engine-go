@@ -138,11 +138,9 @@ func (e *Engine) UpdateSymbols(symbols []string, keepAll bool) {
 			}
 		}
 		e.addLog(fmt.Sprintf("[WS重订阅] 用%d个币种重启WS(前扫描池%d)", len(wsSymbols), len(symbols)))
-		e.ws.Start(wsSymbols, func(sym string, md *MarketData) {
-			// 【根治】移除WS回调的持仓平仓检查
-			_ = sym
-			_ = md
-		})
+		// [P2-① 修复] 必须复用 Start 的 wsOnPrice 回调(持仓止盈/止损 WS 级监控)。
+		//   原来传空回调(func(sym,md){}), 换币一次就丢掉整条 WS 级持仓监控链路。
+		e.ws.Start(wsSymbols, e.wsOnPrice)
 	}
 }
 
@@ -568,10 +566,25 @@ func (e *Engine) SetRealtimeData(symbol string, fundingRate float64, obi float64
 	}{fundingRate, obi}
 }
 
+// MarkOpenedSinceStart 记录"启动后开过仓"的币种: 启动清理 goroutine 不得把它的
+// 保护单当残留 OCO 撤掉。scanCycle 开仓路径与手动交易接口(handleTradeContract)共用。
+func (e *Engine) MarkOpenedSinceStart(symbol string) {
+	e.openedSinceStartMu.Lock()
+	e.openedSinceStart[symbol] = true
+	e.openedSinceStartMu.Unlock()
+}
+
 // fundingRefreshLoop 每30分钟批量刷新全量币种的funding rate。
 // funding每8h结算一次，30min TTL绰绰有余。
 // 替代原逐币REST（每扫描800+次 → 每30min 470次，27/s → 0.26/s）。
 func (e *Engine) fundingRefreshLoop() {
+	// [P2-③ 修复] 防堆叠: Start() 每次进入都会 `go e.fundingRefreshLoop()`,
+	//   停机重启/前端反复启动会叠出多个 30 分钟 ticker 同时刷全市场 funding
+	//   (每轮 ~470 请求 × N 个循环 = 白耗私有/公共限流)。CAS 保证全局只跑一个。
+	if !atomic.CompareAndSwapInt32(&e._fundingLoopRunning, 0, 1) {
+		logInfo("engine-api", "[funding] 刷新循环已在运行, 跳过重复启动")
+		return
+	}
 	ticker := time.NewTicker(30 * time.Minute)
 	defer ticker.Stop()
 	e.refreshAllFunding() // 启动即刷一轮
