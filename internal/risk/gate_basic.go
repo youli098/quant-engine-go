@@ -282,6 +282,31 @@ var stockTokenSet = map[string]bool{
 	"PENG": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
 	"QNT": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
 	"SHAZ": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"AUT": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"BRKB": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"CH": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"DP": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"DRAM": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"GPRO": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"INTW": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"KO": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"KORU": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"LM": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"MUU": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"MVLL": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"OKTA": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"ONDS": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"OUST": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"PL": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"POPMART": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"RP": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"SHEIN": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"SNXX": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"STRC": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"TER": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"TESTA": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"TZ": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"XIAOMI": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
 	"AAOI": true, "AAPL": true, "ADBE": true, "AEHR": true, "ALAB": true, "AMAT": true, "AMD": true, "AMZN": true,
 	"APLD": true, "APP": true, "ASML": true, "ASTS": true, "AVGO": true, "AXTI": true, "BILL": true, "BMNR": true,
 	"BX": true, "CGNX": true, "CIEN": true, "COHR": true, "COIN": true, "COST": true, "CRCL": true, "CRDO": true,

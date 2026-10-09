@@ -177,9 +177,9 @@ def check_stock_classify():
     listed = set(_re.findall(r'"([A-Z0-9]+)"', m.group(1))) if m else set()
     bare = {s.split('-')[0] for s in pool}
     n_stock = len(bare & listed)
-    ok = (len(pool) == 419 and n_stock == 141)
+    ok = (len(pool) == 419 and n_stock == 151)
     add('PASS' if ok else 'WARN', 'S1 stock_classify',
-        'pool=%d 分类=美股%d/加密%d (钉419/141) %s' % (
+        'pool=%d 分类=美股%d/加密%d (钉419/151) %s' % (
             len(pool), n_stock, len(bare - listed),
             '' if ok else '← 币池或清单已变更, 动美股币闸前必须复核stockTokenSet'))
 
