@@ -184,6 +184,9 @@ def check_stock_classify():
     bare = {s.split('-')[0] for s in pool}
     n_stock = len(bare & listed)
     ok = (len(pool) == 419 and n_stock == 151)
+    if 'CASHCAT' in {x.split('-')[0] for x in pool}:
+        ok = False
+        extra = ' CASHCAT混入币池!'
     add('PASS' if ok else 'WARN', 'S1 stock_classify',
         'pool=%d 分类=美股%d/加密%d (钉419/151) %s' % (
             len(pool), n_stock, len(bare - listed),
@@ -333,11 +336,10 @@ REGISTRY = [
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
-    ('晨间美股币闸06:00-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": "00:00-24:00"'),
+    ('美股币全天禁00:00-24:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": "00:00-24:00"'),
     ('晚间闸23:00统一', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "23:00-06:00"'),
     ('冬令晚间闸22:20', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "23:00-06:00"'),
     ('周末窗23:00-06:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "23:00-06:00"'),
-    ('pack已移除CASHCAT(10-06实盘-6.95U判死)', 'removed', 'grep', 'models/model_pack_mtf7b.json', r'"thresholds"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('chase_short门已开(6h>20%禁空)', 'true', 'grep', 'configs/config.flex.json', r'"chase_short_on": true'),

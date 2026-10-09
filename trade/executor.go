@@ -490,6 +490,9 @@ func (e *Executor) markRecorded(recKey string) bool {
 		e.recordedKeys = make(map[string]int64)
 	}
 	if t0, ok := e.recordedKeys[recKey]; ok && time.Since(time.Unix(0, t0)) < 24*time.Hour {
+		// [P2-16] 指纹24h去重会吞掉"同分钟同价同pnl"的合法重复交易(罕见)。保守取舍:
+		// 宁可漏记不可双计(双计毒害PF/胜率/连亏基数)。此处可见化, 需核对时搜本日志。
+		logInfo("executor", "[记账去重] 指纹命中24h重复, 跳过落库: %s (合法重复交易请人工核对)", recKey)
 		return true
 	}
 	e.recordedKeys[recKey] = time.Now().UnixNano()
@@ -1178,6 +1181,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						return
 					}
 					delete(e.positions, sym)
+					// [P2-13] canceled删记录必须冷却: 无冷却下一轮同信号立即重开(BEAT 8秒反手同型)。
+					// 不计连亏(非已实现亏损)、不写recentCloses(若OKX仍有真实仓位, 让SyncFromOKX能重新导入)。
+					e.setCooldownLocked(sym, 15*time.Minute)
+					logWarn("executor", "[maker超时] %s 订单canceled删记录, 冷却15分钟防立即重开", sym)
 				}
 				e.mu.Unlock()
 				return
@@ -2124,14 +2131,20 @@ func (e *Executor) reconcileByFillsTS(pos *Position) (float64, time.Time, bool) 
 		return 0, time.Time{}, false
 	}
 	time.Sleep(1 * time.Second) // 等 OKX 把 OCO/强平成交落库(常延迟)
-	fills, err := e.client.GetFills(pos.Symbol)
+	fills, err := e.client.GetFills(pos.Symbol, 100)
 	if err != nil || len(fills) == 0 {
 		return 0, time.Time{}, false
 	}
 	now := time.Now().UnixMilli()
+	// [P2-12] 时间下界=入场后(排除上一轮平仓的旧成交), 合格成交中取最早(本笔的平仓成交)
+	entryMs := int64(0)
+	if !pos.EntryTime.IsZero() {
+		entryMs = pos.EntryTime.UnixMilli()
+	}
+	bestPx, bestTs := 0.0, int64(0)
 	for _, f := range fills {
 		// 按方向过滤：平仓成交 side 与持仓 side 相反(做空 pos=sell 平仓是 buy)
-		if f.Symbol == pos.Symbol && f.Side != pos.Side && now-f.Timestamp < 86400000 && f.Price > 0 {
+		if f.Symbol == pos.Symbol && f.Side != pos.Side && now-f.Timestamp < 86400000 && f.Timestamp >= entryMs && f.Price > 0 {
 			if pos.EntryPrice > 0 {
 				deviation := (f.Price - pos.EntryPrice) / pos.EntryPrice * 100
 				// 【2026-08-13 v1.34.50 修复】偏离阈值从 ±50% 降到 ±20%。
@@ -2142,8 +2155,13 @@ func (e *Executor) reconcileByFillsTS(pos *Position) (float64, time.Time, bool) 
 					continue
 				}
 			}
-			return f.Price, time.UnixMilli(f.Timestamp), true
+			if bestTs == 0 || f.Timestamp < bestTs {
+				bestPx, bestTs = f.Price, f.Timestamp
+			}
 		}
+	}
+	if bestTs > 0 {
+		return bestPx, time.UnixMilli(bestTs), true
 	}
 	return 0, time.Time{}, false
 }
@@ -2291,7 +2309,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	// 函数结束时重置Closing标记（无论成功失败）
 	defer func() {
 		e.mu.Lock()
-		if p, ok := e.positions[symbol]; ok {
+		if p, ok := e.positions[symbol]; ok && p == pos {
 			p.Closing = false
 		}
 		e.mu.Unlock()
@@ -2681,6 +2699,22 @@ func (e *Executor) closePositionSplit(symbol, reason string) error {
 	// (2026-09-25 修复明令禁止)。改用延迟撤单变体: 等本地记录消失(=限价平仓完成)后再撤
 	// 无 reduceOnly 的保护单, 防其平仓后触发反向开仓; 60s 窗口没等到即放弃, 重启清理段兜底。
 	go e.delayedCancelLeftoverProtectWaitGone(symbol)
+	// [P2-17] 成交确认: 拆单限价可能被跳空穿过不成交, 返回nil="已平"会让调用方不再重试。
+	// 3s后按反向成交累加确认, 不满即返回err让上层(看门狗/超时)继续兜底。
+	time.Sleep(3 * time.Second)
+	if fills, ferr := e.client.GetFills(symbol, 100); ferr == nil {
+		sum := 0.0
+		nowMs := time.Now().UnixMilli()
+		for _, f := range fills {
+			if f.Symbol == symbol && f.Side != pos.Side && nowMs-f.Timestamp < 300000 {
+				sum += f.Size
+			}
+		}
+		if sum+pos.Size*0.01 < pos.Size {
+			logWarn("executor", "[平仓-拆单] %s 成交确认 %.4f < %.4f, 返回未完成让上层兜底", symbol, sum, pos.Size)
+			return fmt.Errorf("拆单平仓未完全成交: %s %.4f/%.4f", symbol, sum, pos.Size)
+		}
+	}
 	return nil
 }
 
@@ -2727,7 +2761,7 @@ func (e *Executor) ClosePositionLimit(symbol, reason string) error {
 	e.mu.Unlock()
 	defer func() {
 		e.mu.Lock()
-		if p, ok := e.positions[symbol]; ok {
+		if p, ok := e.positions[symbol]; ok && p == pos {
 			p.Closing = false
 		}
 		e.mu.Unlock()
@@ -3655,15 +3689,15 @@ func (e *Executor) GetTotalMarginUsed() float64 {
 		//   未成交记录由 [maker超时]/placeOCO 120s 兜底清理, 存活期短; 计入是保守正确的
 		//   (宁可高估已用保证金, 不可低估 —— 与 2216 行 ctVal 缺失的处理同一哲学)。
 		if v.Leverage > 0 {
-			ctVal := e.ctValOf(v.Symbol)
+			// [P2-14] 优先持仓自带CtVal(纯内存): ctValOf冷缓存会在RLock下走网络冻结写者
+			ctVal := v.CtVal
+			if ctVal <= 0 {
+				ctVal = e.ctValOf(v.Symbol)
+			}
 			if ctVal <= 0 {
 				// [2026-09-12 P1修复] 原实现按 0 计入 -> 该仓保证金算成 0 -> 总杠杆刹车以为还有空间 -> 超开。
 				// 改用持仓自带 CtVal 或 1.0 作保守估计(宁可高估已用保证金, 不可低估), 并告警。
-				if v.CtVal > 0 {
-					ctVal = v.CtVal
-				} else {
-					ctVal = 1.0
-				}
+				ctVal = 1.0 // v.CtVal已试过
 				logInfo("executor", "[保证金告警] %s ctVal缺失(规格缓存失效?), 按 %.4f 保守估计(原按0计会低估已用保证金)", v.Symbol, ctVal)
 			}
 			total += v.Size * v.EntryPrice * ctVal / float64(v.Leverage)
@@ -4562,6 +4596,21 @@ func (e *Executor) syncFromOKXOnce() error {
 
 			// 先查交易所是否已有保护单（防重启前已挂但本地丢状态）
 			if algos, exErr := e.client.GetPendingProtectAlgos(sym); exErr == nil && len(algos) > 0 {
+				// [P2-15] 回填前校验保护单张数与本仓匹配(±25%): 防孤儿旧单被当新仓保护
+				//   (孤儿单张数/触发价与新仓不符→止损不覆盖全额→部分裸奔到强平)
+				if a0sz, ok := algos[0]["sz"]; ok && pos.Size > 0 {
+					var asz float64
+					switch v := a0sz.(type) {
+					case string:
+						asz, _ = strconv.ParseFloat(v, 64)
+					case float64:
+						asz = v
+					}
+					if asz > 0 && math.Abs(asz-pos.Size)/pos.Size > 0.25 {
+						logWarn("executor", "[同步OCO] %s 现有保护单张数%.4f与仓位%.4f不符(疑孤儿单), 不回填, 保持NeedsStopGuard", sym, asz, pos.Size)
+						return
+					}
+				}
 				if id, ok := algos[0]["algoId"].(string); ok && id != "" {
 					e.mu.Lock()
 					if cur, ok := e.positions[sym]; ok && cur == pos {

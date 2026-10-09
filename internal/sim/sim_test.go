@@ -8,8 +8,9 @@ import (
 )
 
 func TestRunDualBothSidesAndSlots(t *testing.T) {
-	// 3 coins, 50 bars: coin0 up trend (longs win), coin1 down (shorts win), coin2 flat
-	nT, nC := 50, 3
+	// 3 coins, 120 bars: coin0 up trend (longs win), coin1 down (shorts win), coin2 flat
+	// [P2-4夹具对齐] 120>=73: chase门要求73根5m数据, 50根夹具会走数据不足fail-closed禁空
+	nT, nC := 120, 3
 	GV := make([][]float64, nT)
 	GH := make([][]float64, nT)
 	GL := make([][]float64, nT)
