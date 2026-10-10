@@ -18,7 +18,7 @@
   D. 参数注册表一致性: docs/parameters.md 的关键常量与代码/配置逐条比对
      (json 取值 + grep 源码断言); 另含部署钉值断言: configs/config.flex.json
      gates 整段、config.json risk.SL_ABS_CAP=6 / risk.MAX_RISK_PCT=0.07 /
-     max_positions=5 / mr_fee=0.0004, 以及 mr_fee 与 cost_bp=21.32 的口径一致性。
+     max_positions=4 / mr_fee=0.0004, 以及 mr_fee 与 cost_bp=21.32 的口径一致性。
 
 用法: python scripts/deploy_check.py     (REPO_ROOT 可用环境变量覆盖)
 输出: PASS/WARN/FAIL 明细表; 有任何 FAIL 时退出码 1。
@@ -318,7 +318,7 @@ REGISTRY = [
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.05', 'json', 'config.json', 'risk.ATR_MIN=0.05'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(部署钉值)', '0.07', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.07'),
-    ('max_positions(部署钉值)', '5', 'json', 'config.json', 'max_positions=5'),
+    ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
     ('mr_fee(记账费率, 口径见parameters.md §5.3)', '0.0004', 'json', 'config.json', 'mr_fee=0.0004'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
     ('TP地板4.0%(E46-D3)', 'engine/v2_bridge.go tpFloorPct 用法', 'grep', 'engine/v2_bridge.go', r'if tp > 0 && tp < tpFloorPct'),
