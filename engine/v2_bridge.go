@@ -526,6 +526,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	//   严禁在此层再加方向性拦截; 裁判逻辑改动一律走 pickThr + 单测。
 	// 同币双命中 → 弃单（与旧 multi_strategy 一致）
 	if sigS != nil && sigL != nil {
+		logWarn("v2-bridge", "[信号诊断] %s 同币双命中弃单(LR空+多头同时出)", symbol)
 		return nil
 	}
 	cs := sigS
@@ -558,6 +559,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	// 转 signal.Signal: SL/TP 需 ATR%
 	atrPct := atrPctFromOHLC(ctx.C5m)
 	if atrPct <= 0 {
+		logWarn("v2-bridge", "[信号诊断] %s ATR<=0弃单(冻结币/全平K线)", symbol)
 		return nil
 	}
 	ex := cs.Exec
