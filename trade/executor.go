@@ -2956,7 +2956,7 @@ func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64) {
 		e.lossStreak[symbol]++
 		n := int(envFloat("LOSS_STREAK_N", 2))
 		if n > 0 && e.lossStreak[symbol] >= n {
-			cdH := envFloat("LOSS_STREAK_CD_H", 24)
+			cdH := envFloat("LOSS_STREAK_CD_H", 6) // [10-10 逐窗验证] 24h->6h: 12窗两半同涨(前45->89/后110->431), 邻域288->144->72单调
 			cooldown = time.Duration(cdH * float64(time.Hour))
 			e.lossStreak[symbol] = 0
 			logWarn("executor", "[连亏冷却] %s 连亏 %d 笔 -> 该币冷却 %.1f 小时", symbol, n, cdH)
