@@ -171,7 +171,7 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 		logWarn("lr_short", "[LR近线拒绝] %s p=%.4f thr=%.4f allow=%v upBoth=%v", ctx.Symbol, p, thr, allow, upBoth)
 	}
 	// [边界口径 统一] 严格 >: 放行 ⇔ p<thr ⇔ conf>1-thr (现役双涨 conf>0.85 不含边界)。p==thr 拒绝。
-	if !allow || p >= thr {
+	if !allow || p > thr { // [口径统一 10-10] 出线与过线计数同含边界(过线=sp>=1-thr 含边界), 消灭 p==thr 整被计过线却永不出线的测度缝隙
 		return nil
 	}
 	conf := 1.0 - p
