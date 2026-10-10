@@ -312,6 +312,9 @@ REGISTRY = [
     ('成本 cost_bp', '21.32', 'json', 'model_pack_mtf7b.json', 'execution.cost_bp=21.32'),
     ('flex 账户成本 cost_bp', '21.32', 'json', 'configs/config.flex.json', 'account.cost_bp=21.32'),
     ('flex 杠杆 leverage', '10', 'json', 'configs/config.flex.json', 'account.leverage=10'),
+    ('flex funding_short enabled', 'True', 'json', 'configs/config.flex.json', 'strategies.funding_short.enabled=true'),
+    ('flex funding_short thr(含边界>=)', '0.001', 'json', 'configs/config.flex.json', 'strategies.funding_short.thr=0.001'),
+    ('flex funding_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.funding_short.exec.hold_min=360'),
     ('flex lr_short 入场 thr', '0.3', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.3'),
     ('flex lr_short thr_strong(G1急跌)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
     ('flex lr_short thr_up(234版门槛:与基同=不收紧, E55四臂裁决)', '0.3', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.3'),
@@ -385,7 +388,7 @@ def check_registry():
                 cache[target] = load_json(p)
             try:
                 got = json_path_get(cache[target], path)
-                want_v = type(got)(want) if not isinstance(got, bool) else want
+                want_v = (want.lower() == 'true') if isinstance(got, bool) else type(got)(want)  # [10-10修] bool钉子: 原实现拿字符串直接比bool恒假
                 ok = (got == want_v)
                 shown = repr(got)
             except Exception as e:  # noqa: BLE001

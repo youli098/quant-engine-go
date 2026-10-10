@@ -13,6 +13,7 @@ import ("fmt"
 	"quant-engine/internal/risk"
 	"quant-engine/internal/strategies/lgb_long"
 	"quant-engine/internal/strategies/lgb_long_r12"
+	"quant-engine/internal/strategies/funding_short"
 	"quant-engine/internal/strategies/lr_short"
 	"quant-engine/okx"
 	"quant-engine/signal"
@@ -21,6 +22,7 @@ import ("fmt"
 
 // V2Bridge 生产侧 v2 策略桥: 可插拔策略 → risk.Pipeline → signal.Signal
 type V2Bridge struct {
+	funding *funding_short.Strategy // [10-10 新信息源] 费率极端做空 (独立第二枪, 与LR重叠0%)
 	lgb  *lgb_long.Strategy
 	r12  *lgb_long_r12.Strategy
 	lr   *lr_short.Strategy
@@ -165,6 +167,16 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f thr_up=%.2f (U2:急跌放宽/涨段仅超高分空单)", len(st.CoinList()), st.Threshold(), s.ThrStrong, s.ThrUp)
 		}
 	}
+	// [10-10 新信息源] 费率极端做空 (回测: thr=0.10% 两半+0.82/+0.56% 每笔, LR重叠0%, 样本48笔影子攒样复查)
+	if s := cfg.Strategies["funding_short"]; s.Enabled {
+		e := contract.ExecParams{
+			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
+			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
+		}
+		b.funding = funding_short.New(s.Thr, e, nil)
+		logInfo("v2-bridge", "[v2桥] funding_short 就绪 thr=%.4f (含边界>=) SL=%.1f×ATR TP=%.1f×ATR hold=%dmin — 费率>=%0.2f%%/8h做空",
+			s.Thr, e.SLAtr, e.TPAtr, e.MaxHoldMin, s.Thr*100)
+	}
 	if s := cfg.Strategies["lgb_long"]; s.Enabled {
 		e := contract.ExecParams{
 			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
@@ -196,14 +208,14 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 				st.Floor(), ep.SLAtr, ep.SLCapPct, ep.TPAtr, ep.MaxHoldMin, ep.StakePct*100)
 		}
 	}
-	if b.lr == nil && b.lgb == nil && b.r12 == nil {
-		return nil, fmt.Errorf("v2桥: 无可用策略")
-	}
+	if b.lr == nil && b.lgb == nil && b.r12 == nil && b.funding == nil {
+			return nil, fmt.Errorf("v2桥: 无可用策略")
+		}
 	return b, nil
 }
 
 // Active 是否已接通
-func (b *V2Bridge) Active() bool { return b != nil && (b.lr != nil || b.lgb != nil || b.r12 != nil) }
+func (b *V2Bridge) Active() bool { return b != nil && (b.lr != nil || b.lgb != nil || b.r12 != nil || b.funding != nil) }
 
 // Thresholds 返回两侧实际决策阈值, 供扫描摘要统计注入(保持"统计口径 = 决策口径")。
 //   long = 多头模型 p/score 空间; short = **conf 空间 1-thr** (RecordScanProb 的 sp=1-p), 见函数内注。
@@ -525,6 +537,14 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	//   [事故档案] 此处曾有"BTC涨段硬禁空"兜底块(G1时代), 把 U2/E24 的涨段放行整个架空 —— 已删。
 	//   严禁在此层再加方向性拦截; 裁判逻辑改动一律走 pickThr + 单测。
 	// 同币双命中 → 弃单（与旧 multi_strategy 一致）
+	// [10-10 新信息源] 费率空单与 LR 空单同侧竞争: 分数高者上 (双命中不弃单 — 同向不冲突)
+	if b.funding != nil {
+		if sigF := b.funding.Evaluate(ctx); sigF != nil {
+			if sigS == nil || sigF.Score > sigS.Score {
+				sigS = sigF
+			}
+		}
+	}
 	if sigS != nil && sigL != nil {
 		logWarn("v2-bridge", "[信号诊断] %s 同币双命中弃单(LR空+多头同时出)", symbol)
 		return nil
