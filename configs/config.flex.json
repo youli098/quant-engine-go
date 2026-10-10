@@ -1,6 +1,6 @@
 {
   "account": {
-    "max_pos": 5,
+    "max_pos": 4,
     "leverage": 10,
     "stake_pct": 0.1,
     "cost_bp": 21.32,
