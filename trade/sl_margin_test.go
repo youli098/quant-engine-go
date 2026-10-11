@@ -80,26 +80,27 @@ func (errTestT) Error() string { return "mock fail" }
 
 var errTest = errTestT{}
 
-// TestEnsureStopMargin_单发链条 [2026-10-11 铁律] 一次性算清: ①加保证金 ②降杠杆 ③告警,
-//   绝不循环副作用、绝不平仓、绝不改窄止损。
+// TestEnsureStopMargin_单发链条 [2026-10-12 用户定序] 一次性算清: ①降杠杆(优先, 保证金留着开新仓)
+//   ②加保证金 ③告警, 绝不循环副作用、绝不平仓、绝不改窄止损。
+//   [数学] 两序保证金等价: 都把保证金提到 notional×m, m=slPct/0.85+3mmr。
 func TestEnsureStopMargin_单发链条(t *testing.T) {
-	// 场景1: 15x 放不下 8% 止损 → 一次加保证金成功 → ok, 加了钱
+	// 场景1: 15x 放不下 8% 止损 → 一次降杠杆成功 → ok, 零加保证金
 	m1 := &mockEnsurer{mmr: 0.02}
 	eff, ok := EnsureStopMargin(m1, "T-USDT-SWAP", 1000, 15, 8.0)
 	if !ok {
-		t.Fatal("加保证金成功应 ok")
+		t.Fatal("降杠杆成功应 ok")
 	}
-	if m1.addCalls != 1 || m1.leverCalls != 0 {
-		t.Fatalf("应恰好一次加保证金零次降杠杆: add=%d lever=%d", m1.addCalls, m1.leverCalls)
+	if m1.leverCalls != 1 || m1.addCalls != 0 {
+		t.Fatalf("应恰好一次降杠杆零次加保证金(降杠杆优先): add=%d lever=%d", m1.addCalls, m1.leverCalls)
 	}
 	if !StopFitsAt(eff, 8.0, 0.02) {
 		t.Fatalf("结果杠杆 %d 止损仍表达不了", eff)
 	}
-	// 场景2: 加保证金失败 → 一次降杠杆 → ok
-	m2 := &mockEnsurer{mmr: 0.02, addFail: true}
+	// 场景2: 降杠杆失败 → 一次加保证金 → ok
+	m2 := &mockEnsurer{mmr: 0.02, leverFail: true}
 	eff2, ok2 := EnsureStopMargin(m2, "T-USDT-SWAP", 1000, 15, 8.0)
-	if !ok2 || m2.leverCalls != 1 {
-		t.Fatalf("应降杠杆一次并 ok: ok=%v leverCalls=%d", ok2, m2.leverCalls)
+	if !ok2 || m2.addCalls != 1 {
+		t.Fatalf("应加保证金一次并 ok: ok=%v addCalls=%d", ok2, m2.addCalls)
 	}
 	if !StopFitsAt(eff2, 8.0, 0.02) {
 		t.Fatalf("降杠杆后止损仍表达不了: eff=%d", eff2)

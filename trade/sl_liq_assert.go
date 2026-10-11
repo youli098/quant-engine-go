@@ -87,7 +87,10 @@ func (e *Executor) clampSLConservative(symbol string, leverage int, slPct float6
 // OpenPosition 实际落单口径逐位一致(单测对拍 clampSLTarget/slSafetyCap 组合)。
 //
 // 与实仓链的对应关系:
-//   - 杠杆封顶: levMax = int(100/(slFloorPct/0.85 + 300×mmr)), 只收紧 (executor.OpenPosition)
+//   - 杠杆封顶: [2026-10-12] 实仓改用实际SL距离 levMax = int(100/(slPct/0.85 + 300×mmr))
+//     (executor.openLeverageCap); 本预演保守沿用 2% 地板口径 levMax = int(100/(slFloorPct/0.85 + 300×mmr)) ——
+//     地板口径封顶更宽(生效杠杆更高=强平距更窄), 预演只会多要保证金不会少要, 且实仓封顶更低
+//     (强平更远), 预演放行的止损在实仓一定放得下。方向安全, 不追平公式。
 //   - 第一段:   min(slPct, 0.95×liqDist)            (= clampSLTarget, 其 minSL 抬升分支恒不触发)
 //   - 第二段:   min(·, max(0.2, 0.85×保守强平距))     (= clampSLConservative → slSafetyCap)
 //   - liqDist<=0: 实仓返回 0.5 (clampSLToLiquidation 兜底), 这里同值

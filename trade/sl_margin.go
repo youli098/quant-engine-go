@@ -10,9 +10,12 @@ import (
 // 铁律: 止损=回测最优几何(sig.SLPct, 12×ATR封顶8%地板2%), 任何外部因素不得把止损改窄。
 //   强平距放不下宽止损时, 用保证金把强平线推远, 而不是把止损钳窄(旧钳链行为)。
 //
-// 失败链(用户定): ①AddPositionMargin 加保证金 ②补不上→SetLeverage 降杠杆
-//   (逐仓降杠杆=自动加保证金, 同一效果) ③都失败(余额不足)→止损照挂目标值+告警
+// 失败链(用户定 [10-12 改序]): ①SetLeverage 降杠杆(逐仓降杠杆=自动加保证金到 notional×m;
+//   降杠杆优先: 不占用可用余额, 保证金留着开新仓) ②降不上→AddPositionMargin 加保证金
+//   (补到 notional×m, 名义杠杆不动) ③都失败(余额不足)→止损照挂目标值+告警
 //   (此时强平线≈止损位, 最坏≈穿仓1.5x 预算内, 绝不平仓/绝不改窄止损)。
+//   数学等价: 两序终态保证金都是 notional×m(m=RequiredMarginRate 反解, 闭式 ≈ slPct/0.85+3×mmr),
+//   顺序只影响失败 fallback 路径。
 //
 // RequiredMarginRate 反解钳链: 求使回测止损 slWant% 完整通过实仓钳链(不被收窄)的
 //   最低保证金率(占名义, 小数)。判定复用 previewFinalSLFrom 同一份函数 = 与实仓同源,
@@ -79,10 +82,13 @@ func StopFitsAt(lever int, slWantPct, mmr float64) bool {
 // EnsureStopMargin [2026-10-11 铁律] 止损保证金保障 —— 一次性算清, 无副作用循环:
 //
 //	m = RequiredMarginRate(slWant, mmr) 纯计算(无IO)出最低保证金率 → 目标有效杠杆 = 1/m;
-//	① 一次 AddPositionMargin(补到 notional×m)  → 成功即完成(数学保证止损放得下);
-//	② 失败 → 一次 SetLeverage(ceil(1/m)) 降杠杆(逐仓降杠杆=自动补足同一笔保证金);
+//	① 一次 SetLeverage(ceil(1/m)) 降杠杆(逐仓降杠杆=自动补足到 notional/targetLev ≈ notional×m)
+//	  [2026-10-12 用户定序] 降杠杆优先 —— 加保证金占用可用余额, 降杠杆不动余额, 保证金留着开新仓;
+//	② 失败 → 一次 AddPositionMargin(补到 notional×m) 加保证金(名义杠杆不动);
 //	③ 两次都失败(余额不足/API挂) → 返回 false: 调用方挂目标止损+告警,
 //	   绝不平仓、绝不把止损改窄(此时强平线≈止损位, 最坏≈穿仓1.5x 预算内)。
+//
+// 两序数学等价: 终态保证金均为 notional×m(m ≈ slPct/0.85+3×mmr 反解), 顺序只决定失败 fallback 路径。
 //
 // [并发安全] 纯网络调用+纯计算, 不获取任何互斥锁 —— 调用方必须处于无锁上下文
 // (OCO goroutine/同步预取段), 遵守 executor"[网络调用移出锁外]"铁律(09-28 死锁教训)。
@@ -113,15 +119,16 @@ func EnsureStopMargin(cli MarginEnsurer, symbol string, notional float64, lever 
 	if targetLev < 2 {
 		targetLev = 2
 	}
-	// ① 一次加保证金(名义杠杆不动)
+	// ① 一次降杠杆(=自动补足到 notional/targetLev ≈ notional×m) [2026-10-12 用户定序: 降杠杆优先,
+	//    不占用可用余额, 保证金留着开新仓]
+	if err := cli.SetLeverage(symbol, fmt.Sprintf("%d", targetLev), "isolated"); err == nil {
+		return targetLev, true
+	}
+	// ② 降杠杆失败 → 一次加保证金(名义杠杆不动, 补到 notional×m)
 	if _, topUp := MarginTopUp(notional, lever, slWantPct, mmr); topUp > 0.01 {
 		if err := cli.AddPositionMargin(symbol, topUp); err == nil {
 			return targetLev, true // 保证金=notional×m → 有效杠杆=1/m → 止损完整表达(数学保证)
 		}
-	}
-	// ② 一次降杠杆(=自动补足到 notional/targetLev ≈ notional×m)
-	if err := cli.SetLeverage(symbol, fmt.Sprintf("%d", targetLev), "isolated"); err == nil {
-		return targetLev, true
 	}
 	// ③ 都失败: 不平仓不改窄
 	return lever, false

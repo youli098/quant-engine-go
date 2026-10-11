@@ -667,6 +667,31 @@ type OpenOutcome struct {
 	PriceStr string  // 实际挂单价字符串
 }
 
+// openLeverageCap 开仓杠杆封顶(纯计算) [2026-10-12 改用实际SL距离]:
+//   lev ≤ 100/(slPct/0.85 + 3×mmr) — 保证实际止损 slPct 在保守强平距(×0.85 再留 3mmr 缓冲)内放得下。
+//   [2026-10-04→10-12] 原公式用 slFloorPct(2%地板)口径, SL=2% 单子封顶≈25x 几乎不咬合;
+//   改用实际 slPct 后: SL=2%→25x(不咬合), SL=8%/mmr0.5%→9x(开仓即提前降杠杆, 保证金需求
+//   在开仓预算内可见)。返回 0=不封(mmr≤0 查不到 / slPct≤0 算不出 / 结果<1x 无意义)。
+//   [铁律] 只收紧不放宽; 这是开仓时的风险预算不是拦截层, 不碰 gate/bridge。
+func openLeverageCap(slPct, mmr float64) int {
+	if slPct <= 0 || mmr <= 0 {
+		return 0
+	}
+	if levMax := int(100.0 / (slPct/0.85 + 300.0*mmr)); levMax >= 1 {
+		return levMax
+	}
+	return 0
+}
+
+// applyOpenLeverageCap 把 openLeverageCap 施加到 (leverage, size): 封顶咬合时尺寸按
+// 59102 降档同款口径等比换算(保证金占用不变), 否则原样返回。
+func applyOpenLeverageCap(leverage int, size, slPct, mmr float64) (int, float64, bool) {
+	if levMax := openLeverageCap(slPct, mmr); levMax >= 1 && leverage > levMax {
+		return levMax, size * float64(levMax) / float64(leverage), true
+	}
+	return leverage, size, false
+}
+
 // OpenPosition 开仓（限价单+OCO）
 // [2026-09-28 P0 死锁修复] 原实现 e.mu.Lock()+defer Unlock() 全程持锁,
 //   SetLeverage(5s×3)+GetBestBidAsk(2s)+PlaceOrder(15s)+51004重试(无超时45s)
@@ -677,16 +702,18 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 
 	// [2026-10-04 高mmr币杠杆自适应封顶] ON事故: mmr3.5% @10x → 强平距6.5% < 安全垫2mmr=7% →
 	//   保守强平距-0.5% → SL被压0.2% → [SL地板拒单] = 高mmr币永远开不出单(信号全被墙吃)。
-	//   根治: 杠杆按币种封顶 lev ≤ 100/(slFloor/0.85 + 3×mmr) — 保证2%地板在保守强平距内放得下。
-	//   ON: 10x→7x, 强平距6.5%→10.8%, 开仓不再被拒且强平更远。基准杠杆不动, 仅高mmr币自动降。
+	//   根治: 杠杆按币种封顶。[2026-10-12 改用实际SL距离] lev ≤ 100/(slPct/0.85 + 3×mmr),
+	//   slPct=函数入参的实际止损%(调用方已含地板钳终值), 不再用 slFloorPct(2%地板)口径:
+	//   SL=2% 单子封顶 25x 不咬合(基准杠杆不动), SL=8%/mmr0.5% 开仓即封 ≈9x(提前降杠杆,
+	//   保证金需求开仓预算内可见)。ON 型 mmr3.5% 依旧自动降(10x→7x), 强平更远。
 	//   [铁律] 只收紧不放宽, 尺寸按 59102 降档同款口径等比换算。
+	//   [唯一裁判] 这是开仓时的风险预算不是拦截层, 不碰 gate/bridge; mmr≤0/slPct≤0 算不出→不封。
 	if e.client != nil {
 		if mmr := e.client.GetMMR(sig.Symbol, size); mmr > 0 { // [2026-10-11] 按张数取分层mmr
-			if levMax := int(100.0 / (slFloorPct/0.85 + 300.0*mmr)); levMax >= 1 && leverage > levMax {
-				logWarn("executor", "[杠杆封顶] %s mmr=%.2f%% %dx→%dx (SL地板%.1f%%放得下, 保守强平距≥%.2f%%)",
-					sig.Symbol, mmr*100, leverage, levMax, slFloorPct, slFloorPct/0.85)
-				size = size * float64(levMax) / float64(leverage)
-				leverage = levMax
+			if newLev, newSize, capped := applyOpenLeverageCap(leverage, size, slPct, mmr); capped {
+				logWarn("executor", "[杠杆封顶] %s mmr=%.2f%% %dx→%dx (实际SL%.1f%%放得下, 保守强平距≥%.2f%%)",
+					sig.Symbol, mmr*100, leverage, newLev, slPct, slPct/0.85)
+				size, leverage = newSize, newLev
 				out.Leverage = leverage
 				out.Size = size
 			}
