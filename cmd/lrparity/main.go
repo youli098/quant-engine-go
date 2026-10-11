@@ -193,6 +193,12 @@ func main() {
 	}
 
 	out := make([]outQ, 0, len(cfg.Queries))
+	// [2026-10-11] 批量重放加速: 池中位/4H线按 (nowMs|sym) 缓存, 百万级查询不再逐条重算
+	poolCache := map[int64]struct {
+		med [3]float64
+		cnt [3]int
+	}{}
+	c4hCache := map[string][]okx.Candle{}
 	for _, q := range cfg.Queries {
 		res := outQ{Id: q.Id, Sym: q.Sym, NowMs: q.NowMs, Offset: q.Offset}
 		nowMs := q.NowMs
@@ -215,16 +221,24 @@ func main() {
 			out = append(out, res)
 			continue
 		}
-		c4H, err := loadSeries(cfg.C4hDirs, q.Sym, "_4h.json")
-		if err != nil {
-			res.Reason = err.Error()
-			out = append(out, res)
-			continue
+		c4H, ok4 := c4hCache[q.Sym]
+		if !ok4 {
+			c4H, err = loadSeries(cfg.C4hDirs, q.Sym, "_4h.json")
+			if err != nil {
+				res.Reason = err.Error()
+				out = append(out, res)
+				continue
+			}
+			c4hCache[q.Sym] = c4H
 		}
-		med, cnt := poolMedian(all4h, nowMs)
-		res.PoolN = cnt
-		res.Pool = med
-		feats, ok := signal.ExtractLRFeatures(eval, c4H, nowMs, med)
+		pc, okp := poolCache[nowMs]
+		if !okp {
+			pc.med, pc.cnt = poolMedian(all4h, nowMs)
+			poolCache[nowMs] = pc
+		}
+		res.PoolN = pc.cnt
+		res.Pool = pc.med
+		feats, ok := signal.ExtractLRFeatures(eval, c4H, nowMs, pc.med)
 		if !ok {
 			res.Reason = "ExtractLRFeatures warmup 不足"
 			out = append(out, res)
