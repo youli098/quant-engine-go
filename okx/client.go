@@ -1628,7 +1628,13 @@ func (c *Client) PlaceTriggerOrder(instID, side, posSide, sz, slTriggerPx, slOrd
 		"sz":        sz,
 		"triggerPx": slTriggerPx,
 		"orderPx":   slOrdPx,
-		"stpMode":   "cancel_taker",
+		// [2026-10-11 防扫针] SL 触发基准=标记价(原默认 latest=最新价)。
+		//   薄盘口单交易所扎针(实证 CHIP 10-11: 最新价0.07199针尖扫掉SL, 标记价根本没动,
+		//   砸回0.069后仓位已没了, 白亏10.9U)。强平本身按标记价判 -> SL与强平同一把尺,
+		//   SL又挂在0.85x保守强平距内侧 -> 标记价真砸时先触SL后强平, 语义不变。
+		//   真行情标记价慢半拍, 晚出场成本待全历史复核(回滚点: 本行)。
+		"triggerPxType": "mark",
+		"stpMode":       "cancel_taker",
 		// [P1-②] 保护单必须 reduce-only: 触发时只减仓绝不开新仓。
 		// 净仓模式下若仓位已被 OCO/强平/手动平掉, 普通 trigger 触发会【反向开仓】,
 		// reduceOnly=true 时 OKX 拒绝此类挂单(51169)或触发即弃, 消灭反向裸仓。
@@ -1667,7 +1673,11 @@ func (c *Client) PlaceAlgoOrder(instID, side, posSide, sz, tpTriggerPx, tpOrdPx,
 		"tpOrdPx":     tpOrdPx,
 		"slTriggerPx": slTriggerPx,
 		"slOrdPx":     slOrdPx,
-		"stpMode":     "cancel_taker",
+		// [2026-10-11 防扫针] SL触发=标记价(防单交易所扎针, 与强平同基准, 见 PlaceTriggerOrder 注);
+		//   TP触发显式钉 last(OKX默认值, 显式防漂移): 止盈吃针是提前锁利, 无痛, 不动。
+		"slTriggerPxType": "mark",
+		"tpTriggerPxType": "last",
+		"stpMode":         "cancel_taker",
 		// [P1-②] 保护单必须 reduce-only(同 PlaceTriggerOrder): 触发只减仓不开新仓,
 		// 净仓模式下仓位没了再触发 OCO 不会反向开仓。
 		"reduceOnly": "true",
