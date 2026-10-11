@@ -816,8 +816,10 @@ type mmrTier struct {
 // 查不到返回 0.06（保守偏大，宁可止损更紧也别被强平；[2026-10-11 P0] 0.02→0.06）。
 func (c *Client) GetMMR(instID string, targetSz ...float64) float64 {
 	sz := 0.0
-	if len(targetSz) > 0 && targetSz[0] > 0 {
-		sz = targetSz[0]
+	if len(targetSz) > 0 && targetSz[0] != 0 {
+		sz = math.Abs(targetSz[0]) // [2026-10-11 P0] net模式空单 Size 为负(-972), 旧值直传
+		//  会命中 selectMMR 的"未知取最高档"兜底 → mmr=46% 垃圾档 → 保证金保障按50%兜底
+		//  疯狂补保证金($63)+强平距负数告警刷屏。张数天然是无符号数, 取绝对值。
 	}
 	key := instID
 	if sz > 0 {
