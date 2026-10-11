@@ -1950,6 +1950,8 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	}
 	logInfo("executor", "[OCO] %s 已挂 SL=%s(市价) TP=%s(限价) algoId=%s",
 		symbol, formatPrice(slAdj), formatPrice(tpAdj), result.AlgoID)
+	// [2026-10-11] 真实触发价落盘: 带仓重启补挂时按开仓时刻读回, 不再用默认2%/3%几何
+	e.SavePosStops(symbol, placedSL, placedTP)
 	return result.AlgoID, fillPrice, placedSL, placedTP
 }
 
@@ -4564,6 +4566,14 @@ func (e *Executor) syncFromOKXOnce() error {
 			entryTime = et
 			entryApprox = false
 			logInfo("executor", "[同步] %s 真实开仓时刻(fills)=%s", p.Symbol, et.Format("2006-01-02 15:04:05"))
+		}
+		// [2026-10-11 止损原值恢复] 同步导入的仓位按开仓时刻(entryTime)读回真实触发价,
+		//   覆盖默认2%/3%几何(10-11 TIA假止损-3.82U/MAGIC假止盈0.09%事故根因)。
+		//   记录与开仓时刻差>30min 视为串仓不认。注意: 本块在 calcStops/强平距收紧之后
+		//   只做"取原值", 不再收紧 —— 原值挂出时已经过同一套钳制, 语义等价。
+		if s, t, ok := e.LoadPosStopsAt(p.Symbol, entryTime); ok {
+			sl, tp = s, t
+			logInfo("executor", "[同步] %s 止损止盈恢复原值 SL=%.6g TP=%.6g (pos_stops)", p.Symbol, sl, tp)
 		}
 		newPos := &Position{
 			Symbol:      p.Symbol,

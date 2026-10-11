@@ -457,7 +457,15 @@ func (e *Engine) Start() error {
 					continue
 				}
 				logInfo("engine-core", "[启动对账] %s 无保护单, 启动补挂OCO goroutine", sym)
-				if algoID, _ := e.executor.PlaceOCOWithPrice(sym, pos.Side, pos.Size, pos.StopLoss, pos.TakeProfit); algoID != "" {
+				// [2026-10-11 止损原值恢复] 补挂用真实触发价(pos_stops按开仓时刻匹配),
+				//   不用重启后记录里的默认2%/3%几何(10-11 TIA假止损-3.82U事故根因)。
+				slPx, tpPx := pos.StopLoss, pos.TakeProfit
+				if s, t, ok := e.executor.LoadPosStopsAt(sym, pos.FilledAt); ok {
+					slPx, tpPx = s, t
+					e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.StopLoss, p.TakeProfit = s, t })
+					logInfo("engine-core", "[启动对账] %s 止损止盈恢复原值 SL=%.6g TP=%.6g (pos_stops)", sym, s, t)
+				}
+				if algoID, _ := e.executor.PlaceOCOWithPrice(sym, pos.Side, pos.Size, slPx, tpPx); algoID != "" {
 					e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.AlgoID = algoID })
 					logInfo("engine-core", "[启动对账] %s 补挂OCO成功 algoId=%s", sym, algoID)
 				} else {
