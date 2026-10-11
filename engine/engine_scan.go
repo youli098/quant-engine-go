@@ -16,6 +16,40 @@ import (
 	"time"
 )
 
+// sigResult Phase1 并行评估结果 → Phase2 开仓候选。
+// [2026-10-11] 由 scanCycle 内部类型提升为包级: 排序提取为 sortSigResults 后,
+//   测试可直接调用真实生产函数 —— 旧测试复刻副本(sortSliceStableForTest)当被测对象,
+//   生产排序改了测试照样绿 = 假证。
+type sigResult struct {
+	sig    *signal.Signal
+	symbol string
+	price  float64
+}
+
+// sortSigResults 候选排序 —— scanCycle 唯一排序入口。测试必须直接调本函数,
+// 禁止在测试里复刻排序逻辑(复刻副本测不出生产变更 = 假证)。
+// 【2026-08-29】O(n²)冒泡→O(n log n) sort.SliceStable(同键保持原序, 确定性)。
+// [2026-09-21 LR接线] LR 模式排序 = 币序(Seq 升序) — champion 配置
+//   (exp162: 最强优先全期 −9%、随机 +23% 但分段翻转判死; 币序=现状最优,
+//    且训练里每 bar 候选均 0.24 个, 排序仅在极罕见爆仓场景起作用)。
+// [P1-④ 修复] 排序键固定为 (strategy, 币序/异常度), 与 goroutine 完成序无关:
+//   原 `lrSort := candidates[0].sig.Strategy == LR` —— candidates[0] 是**最先完成**
+//   的 goroutine, 混合策略时排序键由完成序随机决定(同一批候选两轮可排出两种顺序)。
+//   现先按 strategy 字典序分组(固定), 组内: LR 按币序 Seq 升序, 其余按标准化
+//   异常度降序。单策略场景(实盘常态: 全 LR 或全非 LR)结果与原实现逐序一致。
+func sortSigResults(cands []sigResult) {
+	sort.SliceStable(cands, func(i, j int) bool {
+		si, sj := cands[i].sig, cands[j].sig
+		if si.Strategy != sj.Strategy {
+			return si.Strategy < sj.Strategy // 先 strategy(字典序, 固定分组)
+		}
+		if si.Strategy == signal.LRStrategyName {
+			return si.Seq < sj.Seq // LR: 币序(Seq 升序) — champion 配置
+		}
+		return normDeviation(si) > normDeviation(sj) // 其余: 标准化异常度降序
+	})
+}
+
 func (e *Engine) scanCycle() {
 	// 分批扫描：每批100个币种
 	batchSize := 100
@@ -68,11 +102,6 @@ func (e *Engine) scanCycle() {
 	e.executor.PrepareCooldownSnapshot()
 
 	// Phase 1: 并行信号评估（纯缓存+CPU，不碰executor锁）
-	type sigResult struct {
-		sig    *signal.Signal
-		symbol string
-		price  float64
-	}
 	var mu sync.Mutex
 	// [P1-①] collected 由 Phase1 goroutine 持 mu append; candidates 是 Phase2 消费用
 	//   快照(等待结束后深拷贝)。120s 超时后残留 goroutine 仍会 append collected,
@@ -262,27 +291,10 @@ func (e *Engine) scanCycle() {
 		}
 		return
 	}
-	// 【2026-08-29 修复】O(n²)冒泡排序→O(n log n) sort.SliceStable。
-	// 候选数大时(400+币扫描, 单轮可达数十~上百)冒泡排序 CPU 开销显著。
-	// SliceStable 保持同分信号原有顺序(确定性), 排序键=标准化异常度=|偏离度|/ATR% 降序。
-	// [2026-09-21 LR接线] LR 模式排序 = 币序(Seq 升序) — champion 配置
-	//   (exp162: 最强优先全期 −9%、随机 +23% 但分段翻转判死; 币序=现状最优,
-	//    且训练里每 bar 候选均 0.24 个, 排序仅在极罕见爆仓场景起作用)。
-	// [P1-④ 修复] 排序键固定为 (strategy, 币序/异常度), 与 goroutine 完成序无关:
-	//   原 `lrSort := candidates[0].sig.Strategy == LR` —— candidates[0] 是**最先完成**
-	//   的 goroutine, 混合策略时排序键由完成序随机决定(同一批候选两轮可排出两种顺序)。
-	//   现先按 strategy 字典序分组(固定), 组内: LR 按币序 Seq 升序, 其余按标准化
-	//   异常度降序。单策略场景(实盘常态: 全 LR 或全非 LR)结果与原实现逐序一致。
-	sort.SliceStable(candidates, func(i, j int) bool {
-		si, sj := candidates[i].sig, candidates[j].sig
-		if si.Strategy != sj.Strategy {
-			return si.Strategy < sj.Strategy // 先 strategy(字典序, 固定分组)
-		}
-		if si.Strategy == signal.LRStrategyName {
-			return si.Seq < sj.Seq // LR: 币序(Seq 升序) — champion 配置
-		}
-		return normDeviation(si) > normDeviation(sj) // 其余: 标准化异常度降序
-	})
+	// 候选排序: 唯一实现在 sortSigResults(包级可测函数, 语义/演进见其注释)。
+	// [2026-10-11] 从 scanCycle 内联提取 —— 测试直接调 sortSigResults 真实生产函数,
+	//   旧测试复刻副本(sortSliceStableForTest)当被测对象 = 假证, 已废除。
+	sortSigResults(candidates)
 
 	// 预计算本轮要开几个仓，均分保证金（防止先到先得）
 	// 打印排序后顺序（前10个）
@@ -497,70 +509,17 @@ func (e *Engine) scanCycle() {
 
 		// size 已在上方计算并检查过，这里直接用于风险检查
 
-		// 单笔最大账户风险检查：美元亏损不超总权益的5%
-		// ZBT实例: $8.42名义×6.1%SL=$0.51亏=7.3%账户 → 降到$0.35亏=5%账户
-		// 【2026-09-11 推翻该修复: 它是错的】止损时亏的是名义xSL%(价格反向走SL%), 保证金xSL% 只在1x杠杆成立——旧代码低估真实风险=杠杆倍数(7~13x)。实例 CNPY: 保证金$1.67x6%=$0.10 过门(阈值$0.27), 名义$11.70x6%=$0.70=权益13%, 实亏-0.715 完全吻合。被当作误杀撤掉的原逻辑(名义xSL%)才是对的。
-		// 旧逻辑 notional×SL% 把杠杆放大了lever倍($144×5.4%=$7.86), 但阈值=权益×5%($3.28),
-		// 量纲不匹配→小杠杆币(10x)全被误杀(NOW: $7.86>$3.28砍到0.5张, 保证金$6)。
-		// 正确: 美元风险=保证金×SL%($15.58×5.4%=$0.84), 杠杆已扣, 不触发缩减。
-		ctVal := e.ctValOf(c.symbol)
-		if ctVal > 0 && c.sig.SLPct > 0 {
-			// [2026-10-11 风险口径修正] 最坏亏损按【收窄后最终止损×穿仓系数】计:
-			//   旧口径拿收窄前 SLPct(=8%) 砍仓, 而真止损在 OpenPosition 才被强平钳收到
-			//   2.6%~6.9% → 风险预算只用掉 31%(MAGIC 10-11 实证 $4.2/$13.4), 同日三仓
-			//   最坏亏损 3.1%/9.0%/7.1% 乱跳。现口径: 最坏亏损(含 RISK_SLIP_K 穿仓)恒 ≤
-			//   MAX_RISK_PCT×权益; 尺寸恒等 min(预算配仓, 风险配仓) —— 本块只砍不加,
-			//   预算配仓(dynamicMargin→size)是结构上的硬顶, 除法放大在结构上不存在。
-			effLev, finalSL := e.executor.PreviewFinalSL(c.symbol, lever, c.sig.SLPct, size)
-			sizeAtFill := size
-			if effLev > 0 && effLev != lever {
-				sizeAtFill = size * float64(effLev) / float64(lever) // 与 OpenPosition 杠杆封顶等比换算同款(保证金不变)
-			}
-			slipK := envFloat("RISK_SLIP_K", 1.5)
-			if slipK < 1 {
-				slipK = 1.5
-			}
-			perUnitRisk := c.price * ctVal * finalSL / 100 * slipK // 每张最坏美元亏损(含穿仓)
-			notionalRiskReal := sizeAtFill * perUnitRisk
-			// notionalRisk 已由 notionalRiskReal 取代(2026-09-11)
-			// [2026-09-14] 从硬编码 0.05 提升为可配置项 MAX_RISK_PCT(config.json risk 段)。
-			// 理由: 实测这是"每仓真实大小"的唯一约束 —— 上游三条都不生效:
-			//   单仓预算 margin_per_pos_pct×权益(=$20)  -> 先被 权益/maxPos×0.95(=$7.6) 封顶,
-			//   再被本闸门(=$3.7) 压低; max_account_leverage 当前仅用 4.1x « 13, 也不约束。
-			// 有效上限: 本闸门与封顶交叉于约 10.3%(SL6%/L9) ——
-			//   超过该点封顶接管, 必须同时抬 margin_per_pos_pct 或下调 max_positions 才继续有效。
-			// 安全性: <=0 视为非法并回落 0.05。否则 maxDollarRisk=0 会让下面 `maxDollarRisk > 0`
-			//   的判断直接跳过缩减 -> 变成完全没有单笔风险上限(静默失效, 危险)。
-			maxRiskPct := envFloat("MAX_RISK_PCT", 0.05)
-			if maxRiskPct <= 0 {
-				maxRiskPct = 0.05
-			}
-			maxDollarRisk := totalEquity * maxRiskPct
-			if notionalRiskReal > maxDollarRisk && maxDollarRisk > 0 {
-				// 缩减size使最坏亏损降到阈值内(风险对 size 线性, 杠杆封顶等比换算不改变比例)
-				riskScale := maxDollarRisk / notionalRiskReal
-				lotSz := e.lotSzOf(c.symbol)
-				origSize := size
-				size = riskCutSize(size, perUnitRisk, maxDollarRisk, lotSz)
-				// [P0-1] 禁止抬到 lotSz 硬开：低于 minSz 直接跳过
-				if minSz := e.minSzOf(c.symbol); size < minSz {
-					e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后 %g < minSz %g", c.symbol, size, minSz))
-					continue
-				}
-				// [P2 修复] 风险缩仓后复查 min_notional: 缩后名义可能跌破$5下限,
-				//   手续费覆盖不了 → 与上方 min_notional 检查同口径走拒单分支, 不硬开。
-				if notionalAfter := size * c.price * e.ctValOf(c.symbol); notionalAfter < minNotional {
-					e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
-						c.symbol, notionalAfter, minNotional))
-					continue
-				}
-				e.addLog(fmt.Sprintf("[风险限额] %s 最坏风险$%.2f(止损%.2f%%×穿仓%.1f)>阈值$%.2f(%.0f%%账户), 缩减%.0f%% %g→%g张",
-					c.symbol, notionalRiskReal, finalSL, slipK, maxDollarRisk, maxRiskPct*100, riskScale*100, origSize, size))
-			} else {
-				e.addLog(fmt.Sprintf("[风险限额] %s 通过 最坏风险$%.2f ≤ 阈值$%.2f (止损%.2f%%×穿仓%.1f, 保证金$%.2f)",
-					c.symbol, notionalRiskReal, maxDollarRisk, finalSL, slipK, dynamicMargin))
-			}
+		// 单笔最大账户风险检查: 美元最坏亏损 ≤ MAX_RISK_PCT×权益, 超阈值 riskCutSize 缩仓。
+		// 整块提取为 perTradeRiskGate(engine_size.go) 以便直接单测 —— 测试打真实函数, 不许复刻副本。
+		// [P1 修复 2026-10-11] ctVal<=0 或 SLPct<=0(数据缺失) → **拒开该候选**, 绝不跳过风险检查
+		//   裸开仓: 旧 `if ctVal > 0 && c.sig.SLPct > 0` 数据缺失时整段 MAX_RISK_PCT 上限+
+		//   riskCutSize 缩仓被静默跳过 = 无单笔风险上限裸开(fail-safe 反向)。数据不全不开仓。
+		// 口径演进/最坏亏损定义详见 perTradeRiskGate 注释。
+		gateSize, gateOK := e.perTradeRiskGate(c.symbol, c.sig.SLPct, c.price, lever, size, dynamicMargin, totalEquity, minNotional)
+		if !gateOK {
+			continue
 		}
+		size = gateSize
 
 		// 组合级风控：相关性、VaR、回撤检查
 		// 【P0修复】peak 现在用 totalEq 维护（见 SyncBalance），这里传的 totalEq 也是

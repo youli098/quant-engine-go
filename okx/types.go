@@ -2,6 +2,8 @@ package okx
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -19,22 +21,28 @@ func (f *FlexFloat) UnmarshalJSON(b []byte) error {
 	// 先试裸 number
 	var n float64
 	if err := json.Unmarshal(b, &n); err == nil {
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return fmt.Errorf("FlexFloat: 非有限值 %q（风控字段拒绝静默归0）", string(b))
+		}
 		*f = FlexFloat(n)
 		return nil
 	}
 	// 再试字符串包裹（去首尾引号）
-	s := string(b)
-	s = trimQuotes(s)
-	if v, err := strconv.ParseFloat(s, 64); err == nil {
-		*f = FlexFloat(v)
+	s := strings.TrimSpace(trimQuotes(string(b)))
+	if s == "" || s == "null" {
+		// 空/null = 字段未提供（OKX 常态），按 0 处理，由调用方按「不可用」消费。
+		*f = 0
 		return nil
 	}
-	// 空/null → 0；垃圾串也归 0（保持兼容），但记日志便于排查。[审计#54]
-	trimmed := strings.TrimSpace(s)
-	if trimmed != "" && trimmed != "null" {
-		logInfo("types", "[okx][审计#54] FlexFloat 无法解析 %q, 归 0（兼容行为）", string(b))
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		// [2026-10-11 F组①] 垃圾串不再归 0: FlexFloat 覆盖 pos 等风控字段，
+		// 静默归 0 = 活仓被当空仓/强平距算错（实测有仓位强平线算错的事故）。
+		// 格式漂移（string/number/带小数）继续兼容，但真解析不了必须报错拒收，
+		// 宁可整包解析失败，也不拿错值继续算。
+		return fmt.Errorf("FlexFloat: 无法解析 %q（风控字段拒绝静默归0）", string(b))
 	}
-	*f = 0
+	*f = FlexFloat(v)
 	return nil
 }
 
@@ -46,6 +54,8 @@ func trimQuotes(s string) string {
 }
 
 // parseFlex 同时接受裸 number 与 "number"，用于替代脆弱的 `,string` tag。[审计#24/#53]
+// [2026-10-11 F组①] 仅限非风控字段(Balance/fee/ts 等)；mmr/liqPx/markPx/avgPx/pos/size
+// 等风控字段必须走 parseFlexStrict —— 垃圾值静默归 0 会让强平距高估（实测事故）。
 func parseFlex(raw json.RawMessage) float64 {
 	if len(raw) == 0 {
 		return 0
@@ -56,6 +66,38 @@ func parseFlex(raw json.RawMessage) float64 {
 	}
 	v, _ := strconv.ParseFloat(strings.Trim(string(raw), `"`), 64)
 	return v
+}
+
+// parseFlexStrict [2026-10-11 F组①] 严格版 parseFlex：失败返回 error，绝不返回 0 蒙混。
+// 语义约定：
+//   - 缺失/空串/null → (0, nil)：字段「未提供」（OKX 常态，如未成交 avgPx=""），
+//     0 表示不可用而非真值，由调用方按不可用消费（告警不猜值）；
+//   - 垃圾串/NaN/Inf → (0, error)：解析不了必须报错拒收，宁可整包解析失败，
+//     也不拿 0 继续算风控（归 0 会高估强平距 → 止损贴强平被抢跑）。
+func parseFlexStrict(raw json.RawMessage) (float64, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if len(raw) == 0 || trimmed == "" || trimmed == "null" {
+		return 0, nil
+	}
+	var n float64
+	if err := json.Unmarshal(raw, &n); err == nil {
+		if math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, fmt.Errorf("parseFlexStrict: 非有限值 %q", trimmed)
+		}
+		return n, nil
+	}
+	s := strings.TrimSpace(trimQuotes(trimmed))
+	if s == "" || s == "null" {
+		return 0, nil
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parseFlexStrict: 无法解析 %q: %w", trimmed, err)
+	}
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("parseFlexStrict: 非有限值 %q", trimmed)
+	}
+	return v, nil
 }
 
 func rawStr(raw json.RawMessage) string {
@@ -103,7 +145,10 @@ type Position struct {
 	MMR           float64   `json:"mgnRatio"` // 维持保证金率
 }
 
-// UnmarshalJSON [审计#24] 兼容裸数字与字符串数字，防整包解析失败
+// UnmarshalJSON [审计#24] 兼容裸数字与字符串数字，防整包解析失败。
+// [2026-10-11 F组①] pos/posSz/availPos/avgPx/liqPx/markPx/mgnRatio 为风控关键字段，
+// 走严格解析：垃圾值报错拒收（宁可整包失败，不静默归 0 继续算 —— 归 0 会让强平距
+// 高估、活仓被当空仓，实测有仓位强平线算错的事故）；字段缺失/空串按「不可用」处理。
 func (p *Position) UnmarshalJSON(b []byte) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil {
@@ -113,24 +158,58 @@ func (p *Position) UnmarshalJSON(b []byte) error {
 	p.Side = rawStr(raw["posSide"])
 	// [P0-A2] Size 改解析真字段 raw["pos"](保留符号)。pos 缺失时退回 posSz 兜底,
 	// 防手工构造/旧 fixture 里只有 posSz 的情形归 0。
-	if len(raw["pos"]) > 0 {
-		p.Size = parseFlex(raw["pos"])
+	if posRaw := raw["pos"]; len(posRaw) > 0 {
+		var pf FlexFloat
+		if err := pf.UnmarshalJSON(posRaw); err != nil {
+			return fmt.Errorf("Position %s pos: %w", p.Symbol, err)
+		}
+		p.Pos = pf
+		p.Size = float64(pf)
 	} else {
-		p.Size = parseFlex(raw["posSz"])
+		sz, err := parseFlexStrict(raw["posSz"])
+		if err != nil {
+			return fmt.Errorf("Position %s posSz: %w", p.Symbol, err)
+		}
+		p.Size = sz
 	}
-	var pf FlexFloat
-	if len(raw["pos"]) > 0 {
-		_ = pf.UnmarshalJSON(raw["pos"])
+	for _, fs := range []struct {
+		name string
+		raw  json.RawMessage
+		dst  *float64
+	}{
+		{"availPos", raw["availPos"], &p.AvailPos},
+		{"avgPx", raw["avgPx"], &p.AvgPrice},
+		{"liqPx", raw["liqPx"], &p.LiquidPrice},
+		{"markPx", raw["markPx"], &p.MarkPrice},
+		{"mgnRatio", raw["mgnRatio"], &p.MMR},
+	} {
+		v, err := parseFlexStrict(fs.raw)
+		if err != nil {
+			return fmt.Errorf("Position %s %s: %w", p.Symbol, fs.name, err)
+		}
+		*fs.dst = v
 	}
-	p.Pos = pf
-	p.AvailPos = parseFlex(raw["availPos"])
-	p.AvgPrice = parseFlex(raw["avgPx"])
+	// 非风控字段(不参与强平/止损/仓位判定)保留宽松解析。
 	p.Leverage = parseFlex(raw["lever"])
-	p.LiquidPrice = parseFlex(raw["liqPx"])
-	p.MarkPrice = parseFlex(raw["markPx"])
 	p.UnrealizedPnl = parseFlex(raw["upl"])
 	p.Margin = parseFlex(raw["margin"])
-	p.MMR = parseFlex(raw["mgnRatio"])
+	// [2026-10-11 F组①] 活仓关键字段缺失/为 0：告警不猜值 —— 0 表示「不可用」而非真值，
+	// 调用方（liqPx=0 不得当强平价用、avgPx=0 不得算成本）应按不可用处理。
+	if p.Size != 0 {
+		for _, fs := range []struct {
+			name string
+			raw  json.RawMessage
+		}{
+			{"avgPx", raw["avgPx"]},
+			{"liqPx", raw["liqPx"]},
+			{"markPx", raw["markPx"]},
+			{"mgnRatio", raw["mgnRatio"]},
+		} {
+			if v, _ := parseFlexStrict(fs.raw); v == 0 {
+				logWarn("types", "[okx][F组①] Position %s 活仓 %s 缺失/为0，按不可用处理（不猜值）", p.Symbol, fs.name)
+			}
+		}
+	}
 	return nil
 }
 
@@ -171,8 +250,18 @@ func (o *OrderResult) UnmarshalJSON(b []byte) error {
 	o.Msg = rawStr(raw["msg"])
 	o.SCode = rawStr(raw["sCode"])
 	o.SMsg = rawStr(raw["sMsg"])
-	o.AccFillSz = parseFlex(raw["accFillSz"])
-	o.AvgPx = parseFlex(raw["avgPx"])
+	// [2026-10-11 F组①] accFillSz/avgPx(累计成交张数/成交均价)走严格解析:
+	// 垃圾值报错拒收(归 0 = 有成交被当没成交/成本算错)。""/缺失(未成交常态) → 0。
+	accFillSz, err := parseFlexStrict(raw["accFillSz"])
+	if err != nil {
+		return fmt.Errorf("OrderResult %s accFillSz: %w", o.OrderID, err)
+	}
+	o.AccFillSz = accFillSz
+	avgPx, err := parseFlexStrict(raw["avgPx"])
+	if err != nil {
+		return fmt.Errorf("OrderResult %s avgPx: %w", o.OrderID, err)
+	}
+	o.AvgPx = avgPx
 	return nil
 }
 
@@ -207,8 +296,18 @@ func (f *Fill) UnmarshalJSON(b []byte) error {
 	f.OrderID = rawStr(raw["ordId"])
 	f.Symbol = rawStr(raw["instId"])
 	f.Side = rawStr(raw["side"])
-	f.Price = parseFlex(raw["fillPx"])
-	f.Size = parseFlex(raw["fillSz"])
+	// [2026-10-11 F组①] fillPx/fillSz(成交价/成交量)走严格解析: 垃圾值报错拒收,
+	// 归 0 = 成交记录算错(PnL/手续费基数全错)。fee/ts 非风控字段保留宽松解析。
+	fillPx, err := parseFlexStrict(raw["fillPx"])
+	if err != nil {
+		return fmt.Errorf("Fill %s fillPx: %w", f.TradeID, err)
+	}
+	f.Price = fillPx
+	fillSz, err := parseFlexStrict(raw["fillSz"])
+	if err != nil {
+		return fmt.Errorf("Fill %s fillSz: %w", f.TradeID, err)
+	}
+	f.Size = fillSz
 	f.Fee = parseFlex(raw["fee"])
 	f.Timestamp = int64(parseFlex(raw["ts"]))
 	return nil

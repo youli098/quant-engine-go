@@ -35,7 +35,27 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	volFactor := 1.0
 	atrLeverDamp := envFloat("ATR_LEVER_DAMP", 0.25)
 	atrLeverFloor := envFloat("ATR_LEVER_FLOOR", 0.4)
-	if sig != nil && sig.AtrPct > 0 {
+	// 地板线夹取 [0,1]: 防非法配置把"下限"抬成杠杆放大器(>1)或负数。
+	if atrLeverFloor > 1.0 {
+		atrLeverFloor = 1.0
+	}
+	if atrLeverFloor < 0 {
+		atrLeverFloor = 0
+	}
+	// [P1 修复 2026-10-11] ATR 缺失/为零 = 波动未知 ≠ 低波动, 绝不放行 volFactor=1.0 满杠杆:
+	//   旧逻辑 `if sig != nil && sig.AtrPct > 0` 整块跳过(含"高波动封杠杆"整段) → ATR 缺失的
+	//   候选无惩罚拿满杠杆, 是「缺失当安全」的激进方向, 违反 fail-safe 铁律(数据缺失宁可少开)。
+	//   现改为: 缺失时 volFactor 取下限 ATR_LEVER_FLOOR(保守档, 与高波动封顶同一条地板线)并
+	//   logWarn 留痕 —— 与已知低波动(ATR≤1% → volFactor=1.0)明确区分。
+	if sig == nil || sig.AtrPct <= 0 {
+		volFactor = atrLeverFloor
+		sym, atrVal := "", 0.0
+		if sig != nil {
+			sym, atrVal = sig.Symbol, sig.AtrPct
+		}
+		logWarn("risk", "[杠杆] %s ATR缺失(AtrPct=%.4g<=0), volFactor取下限%.2f(保守档), 不按低波动放行",
+			sym, atrVal, volFactor)
+	} else {
 		if sig.AtrPct > 1.0 {
 			volFactor = 1.0 - (sig.AtrPct-1.0)*atrLeverDamp
 		}
@@ -199,6 +219,78 @@ func riskCutSize(size, perUnitRisk, maxDollarRisk, lotSz float64) float64 {
 		return size
 	}
 	return alignOrderSize(size*(maxDollarRisk/worst), lotSz)
+}
+
+// perTradeRiskGate 单笔最大账户风险检查(美元最坏亏损不超总权益的 MAX_RISK_PCT)。
+// 整块提取自 scanCycle 以便直接单测 —— 测试必须调本函数, 禁止在测试里复刻副本(假证)。
+// 返回 (缩仓后张数, 是否放行): allow=false 时调用方必须跳过该候选, 绝不硬开。
+//
+// [P1 修复 2026-10-11] 数据不全不开仓: ctVal<=0 或 slPct<=0(数据缺失) → 拒开(allow=false)。
+//   旧实现 `if ctVal > 0 && c.sig.SLPct > 0` 数据缺失时整段单笔风险检查(MAX_RISK_PCT 上限
+//   + riskCutSize 缩仓)被静默跳过 → 无单笔风险上限裸开仓(fail-safe 反向,「缺失当安全」)。
+//
+// 历史口径演进(自 scanCycle 原注释保留):
+//   ZBT实例: $8.42名义×6.1%SL=$0.51亏=7.3%账户 → 降到$0.35亏=5%账户
+//   【2026-09-11 推翻该修复: 它是错的】止损时亏的是名义xSL%(价格反向走SL%), 保证金xSL%
+//   只在1x杠杆成立——旧代码低估真实风险=杠杆倍数(7~13x)。实例 CNPY: 保证金$1.67x6%=$0.10
+//   过门(阈值$0.27), 名义$11.70x6%=$0.70=权益13%, 实亏-0.715 完全吻合。
+//   正确: 美元风险=最坏亏损口径(见下), 杠杆已扣。
+//   [2026-10-11 风险口径修正] 最坏亏损按【收窄后最终止损×穿仓系数】计:
+//   旧口径拿收窄前 SLPct(=8%) 砍仓, 而真止损在 OpenPosition 才被强平钳收到
+//   2.6%~6.9% → 风险预算只用掉 31%(MAGIC 10-11 实证 $4.2/$13.4)。现口径: 最坏亏损
+//   (含 RISK_SLIP_K 穿仓)恒 ≤ MAX_RISK_PCT×权益; 本块只砍不加, 预算配仓
+//   (dynamicMargin→size)是结构上的硬顶, 除法放大在结构上不存在。
+//   [2026-09-14] 硬编码 0.05 → 可配置 MAX_RISK_PCT(config.json risk 段), <=0 回落 0.05:
+//   否则 maxDollarRisk=0 会让 `maxDollarRisk > 0` 判断直接跳过缩减 → 完全没有单笔风险上限
+//   (静默失效, 危险)。
+func (e *Engine) perTradeRiskGate(symbol string, slPct, price float64, lever int, size, dynamicMargin, totalEquity, minNotional float64) (float64, bool) {
+	ctVal := e.ctValOf(symbol)
+	if ctVal <= 0 || slPct <= 0 {
+		e.addLog(fmt.Sprintf("[跳过] %s 数据不全不开仓: ctVal=%.4g SLPct=%.4g%% (单笔风险闸输入缺失, 拒开)", symbol, ctVal, slPct))
+		logError("risk", "[风险闸] %s 数据不全不开仓: ctVal=%.4g SLPct=%.4g%%", symbol, ctVal, slPct)
+		return size, false
+	}
+	effLev, finalSL := e.executor.PreviewFinalSL(symbol, lever, slPct, size)
+	sizeAtFill := size
+	if effLev > 0 && effLev != lever {
+		sizeAtFill = size * float64(effLev) / float64(lever) // 与 OpenPosition 杠杆封顶等比换算同款(保证金不变)
+	}
+	slipK := envFloat("RISK_SLIP_K", 1.5)
+	if slipK < 1 {
+		slipK = 1.5
+	}
+	perUnitRisk := price * ctVal * finalSL / 100 * slipK // 每张最坏美元亏损(含穿仓)
+	notionalRiskReal := sizeAtFill * perUnitRisk
+	maxRiskPct := envFloat("MAX_RISK_PCT", 0.05)
+	if maxRiskPct <= 0 {
+		maxRiskPct = 0.05
+	}
+	maxDollarRisk := totalEquity * maxRiskPct
+	if notionalRiskReal > maxDollarRisk && maxDollarRisk > 0 {
+		// 缩减size使最坏亏损降到阈值内(风险对 size 线性, 杠杆封顶等比换算不改变比例)
+		riskScale := maxDollarRisk / notionalRiskReal
+		lotSz := e.lotSzOf(symbol)
+		origSize := size
+		size = riskCutSize(size, perUnitRisk, maxDollarRisk, lotSz)
+		// [P0-1] 禁止抬到 lotSz 硬开：低于 minSz 直接跳过
+		if minSz := e.minSzOf(symbol); size < minSz {
+			e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后 %g < minSz %g", symbol, size, minSz))
+			return size, false
+		}
+		// [P2 修复] 风险缩仓后复查 min_notional: 缩后名义可能跌破$5下限,
+		//   手续费覆盖不了 → 与上方 min_notional 检查同口径走拒单分支, 不硬开。
+		if notionalAfter := size * price * e.ctValOf(symbol); notionalAfter < minNotional {
+			e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后名义$%.0f < 下限$%.0f, 跳过（碎片化保护）",
+				symbol, notionalAfter, minNotional))
+			return size, false
+		}
+		e.addLog(fmt.Sprintf("[风险限额] %s 最坏风险$%.2f(止损%.2f%%×穿仓%.1f)>阈值$%.2f(%.0f%%账户), 缩减%.0f%% %g→%g张",
+			symbol, notionalRiskReal, finalSL, slipK, maxDollarRisk, maxRiskPct*100, riskScale*100, origSize, size))
+	} else {
+		e.addLog(fmt.Sprintf("[风险限额] %s 通过 最坏风险$%.2f ≤ 阈值$%.2f (止损%.2f%%×穿仓%.1f, 保证金$%.2f)",
+			symbol, notionalRiskReal, maxDollarRisk, finalSL, slipK, dynamicMargin))
+	}
+	return size, true
 }
 
 // calcPositionSizeFixed 用预计算的固定保证金计算仓位大小（Phase 2均分保证金用）

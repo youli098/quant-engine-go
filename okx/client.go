@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -54,6 +55,7 @@ func getString(m map[string]interface{}, key string) string {
 }
 
 // getFloat 从map中安全获取数值字段（支持字符串和数字两种格式，空字符串返回0）
+// [2026-10-11 F组①] 仅限非风控字段(instruments 规格等)；mmr 等风控字段必须走 getFloatStrict。
 func getFloat(m map[string]interface{}, key string) float64 {
 	if v, ok := m[key]; ok {
 		switch val := v.(type) {
@@ -69,6 +71,48 @@ func getFloat(m map[string]interface{}, key string) float64 {
 		}
 	}
 	return 0
+}
+
+// getFloatStrict [2026-10-11 F组①] 严格版 getFloat：垃圾值返回 error 而非静默归 0。
+// 键缺失/值 null → (0, nil) 表示「字段未提供」。
+func getFloatStrict(m map[string]interface{}, key string) (float64, error) {
+	v, ok := m[key]
+	if !ok {
+		return 0, nil
+	}
+	return parseFloatStrict(v)
+}
+
+// parseFloatStrict [2026-10-11 F组①] 严格版 parseFloat：失败返回 error，不返回 0 蒙混。
+// 用于 mmr/liqPx/markPx/avgPx/pos/size 等风控字段解析点 —— 垃圾值静默归 0 会让
+// 强平距高估（实测有仓位强平线算错的事故），宁可报错拒收。
+// 语义：缺失/空串/null → (0, nil)「未提供」（0 是不可用标记而非真值，调用方告警不猜值）；
+// 垃圾串/未知类型/NaN/Inf → (0, error)。
+func parseFloatStrict(v interface{}) (float64, error) {
+	switch val := v.(type) {
+	case float64:
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			return 0, fmt.Errorf("parseFloatStrict: 非有限值 %v", val)
+		}
+		return val, nil
+	case string:
+		s := strings.TrimSpace(val)
+		if s == "" {
+			return 0, nil
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil {
+			return 0, fmt.Errorf("parseFloatStrict: 无法解析 %q: %w", val, err)
+		}
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, fmt.Errorf("parseFloatStrict: 非有限值 %q", val)
+		}
+		return f, nil
+	case nil:
+		return 0, nil
+	default:
+		return 0, fmt.Errorf("parseFloatStrict: 未知类型 %T: %v", v, v)
+	}
 }
 
 // instKey / instEntry：合约规格按 (品种类型, 盘口) 分别缓存。
@@ -763,12 +807,13 @@ type mmrTier struct {
 // [P2-①] 可选 targetSz: 按目标持仓张数选对应 tier。OKX position-tiers 返回多档
 // (minSz~maxSz 各档 mmr 不同, 大仓位档 mmr 更高), 旧实现恒取 Data[0](tier1) ——
 // 大仓位按 tier1 的低 mmr 算强平距离 → 强平线偏乐观 → 止损挂在强平线外面 = 形同虚设。
-// 不传 sz 保持旧行为(取最小档 tier1)。结果缓存 key=instID 或 instID|sz。
+// 不传 sz = 未知张数 = 取最高档 mmr（最大 mmr = 最短强平距 = 最保守，[2026-10-11 P0]
+// 修正；旧"取最小档 tier1"行为已废止，勿改回）。结果缓存 key=instID 或 instID|sz。
 //
 // 强平距离 = 1/杠杆 - mmr。各币 mmr 差异极大（实测 BTC 0.4%、多数山寨 1%、
 // BOME/CRWV 2%、个别 5%），硬编码会让强平线算错几个百分点，
 // 直接导致止损单挂在强平线外面 = 形同虚设。
-// 查不到返回 0.02（保守偏大，宁可止损更紧也别被强平）。
+// 查不到返回 0.06（保守偏大，宁可止损更紧也别被强平；[2026-10-11 P0] 0.02→0.06）。
 func (c *Client) GetMMR(instID string, targetSz ...float64) float64 {
 	sz := 0.0
 	if len(targetSz) > 0 && targetSz[0] > 0 {
@@ -828,12 +873,25 @@ func (c *Client) getMMRTiers(instID string) ([]mmrTier, bool) {
 		return nil, false
 	}
 	tiers = make([]mmrTier, 0, len(resp.Data))
-	for _, row := range resp.Data {
-		m := getFloat(row, "mmr")
+	for i, row := range resp.Data {
+		// [2026-10-11 F组①] mmr/minSz/maxSz 走严格解析：垃圾值 = 整表不可信 → 拒收整表
+		// (不缓存)，由 GetMMR 走保守 0.06 兜底。静默归 0 跳行是 fail-open：丢掉高档 mmr
+		// 会让 selectMMR 取到更低档 → 强平距高估(激进方向)，与保守铁律相反。
+		m, err := parseFloatStrict(row["mmr"])
+		if err != nil {
+			logWarn("client", "[okx][F组①] GetMMR %s tier[%d] mmr 解析失败，拒收整表走保守0.06: %v", instID, i, err)
+			return nil, false
+		}
 		if m <= 0 {
 			continue
 		}
-		tiers = append(tiers, mmrTier{MinSz: getFloat(row, "minSz"), MaxSz: getFloat(row, "maxSz"), MMR: m})
+		minSz, err1 := parseFloatStrict(row["minSz"])
+		maxSz, err2 := parseFloatStrict(row["maxSz"])
+		if err1 != nil || err2 != nil {
+			logWarn("client", "[okx][F组①] GetMMR %s tier[%d] minSz/maxSz 解析失败，拒收整表走保守0.06: %v %v", instID, i, err1, err2)
+			return nil, false
+		}
+		tiers = append(tiers, mmrTier{MinSz: minSz, MaxSz: maxSz, MMR: m})
 	}
 	if len(tiers) == 0 {
 		logWarn("client", "[okx][审计#13] GetMMR %s 无有效tier(mmr<=0)，不缓存", instID)
@@ -848,7 +906,8 @@ func (c *Client) getMMRTiers(instID string) ([]mmrTier, bool) {
 }
 
 // selectMMR [P2-①] 按目标张数选 tier: 命中 [MinSz, MaxSz) 取该档; sz<=0 未给目标取
-// tier1(最小档, 同旧行为); 超出最高档取最高档。边界(正好等于 maxSz)归上一档 ——
+// 最高档(最大 mmr = 最短强平距 = 最保守, [2026-10-11 P0] 修正, 旧"取 tier1 最小档"
+// 行为已废止, 勿改回); 超出最高档取最高档。边界(正好等于 maxSz)归上一档 ——
 // 上档 mmr 更高 = 强平距离算更紧, 宁紧勿松。
 func selectMMR(tiers []mmrTier, sz float64) float64 {
 	if len(tiers) == 0 {
@@ -1918,6 +1977,14 @@ func (c *Client) GetFillsByOrder(instID, ordID, clOrdID string, limit ...int) ([
 	return resp.Data, nil
 }
 
+// ErrSetLeverageNoData [2026-10-11 F组②] set-leverage 外层 code=0 但 data 为空。
+// set-leverage 正常一定回一条明细；空 data = 响应结构变化/被中间层改写，杠杆到底
+// 设没设上根本无法确认。旧实现按成功放行（fail-open）：杠杆没设上却继续按新杠杆算
+// 张数下单 → 保证金敞口对不上 / 直接吃 51008。改为报错拒收，由调用方决定重试或
+// 放弃（trade/executor 对非 59102 错误重试 2 次后终止开仓 = fail-closed）。
+// 错误串不得携带 "59102"，否则会误触发 executor 的降档链。
+var ErrSetLeverageNoData = errors.New("set-leverage 响应 data 为空(无法确认杠杆已设置)")
+
 // setLeverageRespError 解析 set-leverage 的返回，判断到底成功没有。
 //
 // 拆成纯函数是为了能脱离网络做单测（doRequest 要真打交易所）。
@@ -1929,6 +1996,9 @@ func (c *Client) GetFillsByOrder(instID, ordID, clOrdID string, limit ...int) ([
 //  2. 更坏的：按上一次的杠杆成交，但张数是按新杠杆算出来的，保证金敞口对不上。
 // 所以错误串里必须原样带上 sCode —— executor 依赖 strings.Contains(err, "59102")
 // 来决定是否降档。
+//
+// [2026-10-11 F组②] data 为空且 code=0 也不再按成功放行（原 fail-open 已废止）：
+// 无法确认杠杆真设置上了，返回 ErrSetLeverageNoData 交调用方 fail-closed 处理。
 func setLeverageRespError(data []byte) error {
 	var resp struct {
 		Code string `json:"code"`
@@ -1943,9 +2013,10 @@ func setLeverageRespError(data []byte) error {
 	if resp.Code != "0" {
 		return fmt.Errorf("OKX API error: %s", string(data))
 	}
-	// data 为空且 code=0：按成功处理。set-leverage 正常一定会回一条明细，
-	// 但万一返回结构变了，宁可按成功——否则会把所有开仓全卡死（fail-open 于此处，
-	// fail-closed 于下面真看到 sCode 的情形）。
+	if len(resp.Data) == 0 {
+		logWarn("client", "[okx][F组②] set-leverage code=0 但 data 为空，无法确认杠杆已设置: %.200s", string(data))
+		return fmt.Errorf("%w: raw=%.300s", ErrSetLeverageNoData, string(data))
+	}
 	for _, d := range resp.Data {
 		if d.SCode != "" && d.SCode != "0" {
 			return fmt.Errorf("OKX set-leverage 明细失败: sCode=%s sMsg=%s (raw=%s)",

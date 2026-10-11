@@ -443,19 +443,22 @@ func (e *Engine) Start() error {
 					logInfo("engine-core", "[启动对账] 已请求关停, 中止补挂OCO")
 					return
 				}
-				if algos, aerr := e.client.GetPendingProtectAlgos(sym); aerr == nil && len(algos) > 0 {
-					if id, ok := algos[0]["algoId"].(string); ok && id != "" {
-						e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.AlgoID = id })
-						continue
-					}
-				}
-				// 交易所没保护单，启动 goroutine 补挂 OCO
 				e.mu.RLock()
 				pos, ok := e.executor.GetPositions()[sym]
 				e.mu.RUnlock()
 				if !ok {
 					continue
 				}
+				// [2026-10-11 P1 孤儿保护单] 回填前四重校验(方向/张数±25%/触发价带/年代):
+				//   校验不过 = 孤儿旧单, 不回填 AlgoID, 走下方补挂(查重链撤旧挂新)。
+				if algos, aerr := e.client.GetPendingProtectAlgos(sym); aerr == nil && len(algos) > 0 {
+					if id, ok := trade.FirstValidProtectAlgo(algos, pos.Side, pos.Size, pos.EntryPrice, trade.PosOpenTimeFor(pos)); ok {
+						e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.AlgoID = id })
+						continue
+					}
+					logWarn("engine-core", "[启动对账] %s 交易所保护单未过四重校验(疑孤儿单), 不回填, 走补挂", sym)
+				}
+				// 交易所没保护单，启动 goroutine 补挂 OCO
 				logInfo("engine-core", "[启动对账] %s 无保护单, 启动补挂OCO goroutine", sym)
 				// [2026-10-11 止损原值恢复] 补挂用真实触发价(pos_stops按开仓时刻匹配),
 				//   不用重启后记录里的默认2%/3%几何(10-11 TIA假止损-3.82U事故根因)。
@@ -477,8 +480,17 @@ func (e *Engine) Start() error {
 
 		for sym := range livePosSyms {
 			if algos, aerr := e.client.GetPendingProtectAlgos(sym); aerr == nil && len(algos) > 0 {
-				if id, ok := algos[0]["algoId"].(string); ok && id != "" {
+				// [2026-10-11 P1 孤儿保护单] 回填前四重校验; 拿不到本地持仓实据 = 不猜不认领,
+				//   由后续启动对账/看门狗走补挂流程(fail-safe: 宁可漏回填触发补挂, 不认孤儿单)。
+				pos, pok := e.executor.GetPositions()[sym]
+				if !pok {
+					logWarn("engine-core", "[启动] %s 拿不到本地持仓实据, 保护单不回填(不猜), 交补挂链", sym)
+					continue
+				}
+				if id, ok := trade.FirstValidProtectAlgo(algos, pos.Side, pos.Size, pos.EntryPrice, trade.PosOpenTimeFor(pos)); ok {
 					e.executor.UpdatePositionField(sym, func(p *trade.Position) { p.AlgoID = id })
+				} else {
+					logWarn("engine-core", "[启动] %s 交易所保护单未过四重校验(疑孤儿单), 不回填", sym)
 				}
 			}
 		}

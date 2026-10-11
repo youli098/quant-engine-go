@@ -652,15 +652,84 @@ func TestPlaceOrder_名义不足5USDT被拒(t *testing.T) {
 	}
 }
 
-// ---- #54 FlexFloat 垃圾串归 0 且不 panic ----
-
-func TestFlexFloat_垃圾串归0不panic(t *testing.T) {
+// ---- #54 FlexFloat 垃圾串必须报错拒收 [2026-10-11 F组① 修正] ----
+//
+// 旧断言把 fail-open 固化成预期(垃圾串不报错、归 0 继续)。FlexFloat 覆盖 pos 等
+// 风控字段: 垃圾值静默归 0 = 活仓被当空仓/强平距高估(实测有仓位强平线算错的事故)。
+// 新语义: 格式漂移(string/number/带小数)仍兼容; 真解析不了必须报错, 不许归 0 继续算。
+func TestFlexFloat_垃圾串必须报错不归0(t *testing.T) {
 	var f FlexFloat
-	if err := json.Unmarshal([]byte(`"garbage"`), &f); err != nil {
-		t.Fatalf("垃圾串不应报错(保持兼容), got %v", err)
+	err := json.Unmarshal([]byte(`"garbage"`), &f)
+	if err == nil {
+		t.Fatalf("垃圾串必须报错拒收(不许归0继续算), got f=%v err=nil", float64(f))
 	}
 	if f != 0 {
-		t.Fatalf("垃圾串应归 0, got %v", f)
+		t.Fatalf("解析失败后不得写入任何值, got %v", float64(f))
+	}
+	// 空串/裸 null = 字段未提供(OKX 常态), 仍按 0 处理不报错
+	for _, raw := range []string{`""`, `null`} {
+		var f2 FlexFloat
+		if err := json.Unmarshal([]byte(raw), &f2); err != nil || f2 != 0 {
+			t.Fatalf("raw=%s 应按未提供归0不报错, got f=%v err=%v", raw, float64(f2), err)
+		}
+	}
+}
+
+// TestPosition_风控关键字段垃圾值必须报错 [2026-10-11 F组①]
+// pos/posSz/availPos/avgPx/liqPx/markPx/mgnRatio 垃圾值一律报错拒收(整包失败),
+// 不许归 0 继续算: 归 0 会让强平距高估、活仓被当空仓。
+func TestPosition_风控关键字段垃圾值必须报错(t *testing.T) {
+	cases := []string{
+		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"garbage"}`,
+		`{"instId":"BTC-USDT-SWAP","posSide":"long","posSz":"garbage"}`,
+		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","availPos":"garbage"}`,
+		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","avgPx":"garbage"}`,
+		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","liqPx":"garbage"}`,
+		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","markPx":"garbage"}`,
+		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","mgnRatio":"garbage"}`,
+	}
+	for _, raw := range cases {
+		var p Position
+		if err := json.Unmarshal([]byte(raw), &p); err == nil {
+			t.Fatalf("关键字段垃圾值必须报错拒收(不许归0继续算): %s → %+v", raw, p)
+		}
+	}
+	// 空串/缺失 = 字段未提供 → 0 且不报错(OKX 常态: 未成交 avgPx=""、无强平价 liqPx="")
+	var p Position
+	if err := json.Unmarshal([]byte(`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","avgPx":"","liqPx":""}`), &p); err != nil {
+		t.Fatalf("字段未提供(空串)不应报错: %v", err)
+	}
+}
+
+// TestGetMMR_tier垃圾值必须走保守0_06 [2026-10-11 F组①]
+// mmr/minSz/maxSz 垃圾值 = 整表不可信 → 拒收整表(不缓存), GetMMR 走保守 0.06。
+// 不许静默归 0 跳行继续(丢高档 mmr → 强平距高估 = 激进方向)。
+func TestGetMMR_tier垃圾值必须走保守0_06(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"code": "0",
+			"data": []map[string]string{
+				{"minSz": "0", "maxSz": "100", "mmr": "garbage"},
+				{"minSz": "100", "maxSz": "0", "mmr": "0.05"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	c := newAuditClient(t, srv)
+	pch := make(chan struct{}, 10)
+	drainBucket(pch, 10)
+	c.publicLimit = pch
+
+	v := c.GetMMR("G-USDT-SWAP")
+	if v != 0.06 {
+		t.Fatalf("tier mmr 垃圾值必须走保守 0.06(不许归0继续), got %v", v)
+	}
+	c.mmrMu.RLock()
+	_, cached := c.mmrCache["G-USDT-SWAP"]
+	c.mmrMu.RUnlock()
+	if cached {
+		t.Fatal("tier 表含垃圾值时不得缓存(0.06/低档mmr 被缓存1h会把强平距算错)")
 	}
 }
 
@@ -771,20 +840,43 @@ func TestAlgoOrder_带clOrdId(t *testing.T) {
 	}
 }
 
-// ---- #50 parseFloat 不 panic ----
-
-func TestParseFloat_垃圾值不panic(t *testing.T) {
-	if v := parseFloat("not-a-number"); v != 0 {
-		t.Fatalf("垃圾串应归 0, got %v", v)
+// ---- #50 parseFloat [2026-10-11 F组① 修正] 风控字段必须走 parseFloatStrict ----
+//
+// 旧断言把 fail-open 固化成预期(垃圾值/nil/未知类型全归 0)。新语义:
+// 风控字段(mmr/liqPx/markPx/avgPx/pos/size)解析点用 parseFloatStrict, 垃圾值必须
+// 报错或走保守分支, 不许归 0 继续算; 宽松版 parseFloat 仅限非风控字段(candles/
+// 盘口深度), 且其行会被调用方的 >0 校验丢弃, 不进入任何计算。
+func TestParseFloatStrict_垃圾值必须报错不归0(t *testing.T) {
+	// 垃圾串/未知类型/NaN: 必须报错, 不许归 0
+	for _, v := range []interface{}{"not-a-number", struct{}{}, "NaN", "Inf", true} {
+		got, err := parseFloatStrict(v)
+		if err == nil {
+			t.Fatalf("parseFloatStrict(%v) 必须报错(不许归0继续), got %v", v, got)
+		}
+		if got != 0 {
+			t.Fatalf("解析失败不得返回蒙混值, got %v", got)
+		}
 	}
-	if v := parseFloat(nil); v != 0 {
-		t.Fatalf("nil 应归 0, got %v", v)
+	// getFloatStrict 同语义: 键在值垃圾 → 报错
+	if _, err := getFloatStrict(map[string]interface{}{"mmr": "garbage"}, "mmr"); err == nil {
+		t.Fatal("getFloatStrict 垃圾值必须报错")
 	}
-	if v := parseFloat(struct{}{}); v != 0 {
-		t.Fatalf("未知类型应归 0, got %v", v)
+	// 正常串/裸数字照常解析
+	if v, err := parseFloatStrict("3.14"); err != nil || v != 3.14 {
+		t.Fatalf("正常串应解析: v=%v err=%v", v, err)
 	}
-	if v := parseFloat("3.14"); v != 3.14 {
-		t.Fatalf("正常串应解析, got %v", v)
+	if v, err := parseFloatStrict(float64(2.5)); err != nil || v != 2.5 {
+		t.Fatalf("裸数字应解析: v=%v err=%v", v, err)
+	}
+	// 未提供(缺失/null/空串) → 0 且不报错: 0 是「不可用」标记而非真值,
+	// 由调用方按不可用消费(如 GetMMR 失败走保守 0.06、liqPx 缺失告警不猜值)
+	for _, v := range []interface{}{nil, ""} {
+		if got, err := parseFloatStrict(v); err != nil || got != 0 {
+			t.Fatalf("未提供应返回 (0,nil): v=%v got=%v err=%v", v, got, err)
+		}
+	}
+	if got, err := getFloatStrict(map[string]interface{}{"a": 1}, "mmr"); err != nil || got != 0 {
+		t.Fatalf("缺失键应返回 (0,nil): got=%v err=%v", got, err)
 	}
 }
 

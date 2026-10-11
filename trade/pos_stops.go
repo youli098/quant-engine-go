@@ -33,16 +33,19 @@ type stopsRec struct {
 var posStopsMu sync.Mutex
 
 // posStopsPath 与 riskStatePath 同规矩: 优先 trades.db 同目录, 次 exe 目录, 兜底相对名。
+// [2026-10-11 E组] 文件名带账户后缀(demo/live): 两个账户共用一份 = 切账户后
+// 旧账户的止损原值串到新账户的恢复仓头上(按开仓时刻匹配也挡不住同币秒级重开)。
 func (e *Executor) posStopsPath() string {
+	name := "pos_stops." + e.accountTag() + ".json"
 	if e.db != nil {
 		if p := e.db.Path(); p != "" {
-			return filepath.Join(filepath.Dir(p), posStopsFile)
+			return filepath.Join(filepath.Dir(p), name)
 		}
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
-		return filepath.Join(filepath.Dir(exe), posStopsFile)
+		return filepath.Join(filepath.Dir(exe), name)
 	}
-	return posStopsFile
+	return name
 }
 
 // SavePosStops OCO 成功落地时记录真实触发价(同币覆盖旧记录)。

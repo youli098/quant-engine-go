@@ -38,7 +38,7 @@ func TestRiskState_原子写与bak回退(t *testing.T) {
 	e.setCooldownLocked("BB-USDT-SWAP", 5*time.Minute)
 	e.mu.Unlock()
 
-	path := filepath.Join(dir, riskStateFile)
+	path := filepath.Join(dir, e.riskStateFileName()) // [E组] 文件名带账户后缀
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("风险状态应写在 trades.db 同目录: %v", err)
 	}

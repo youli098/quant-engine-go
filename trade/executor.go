@@ -484,6 +484,9 @@ func (e *Executor) resolveEntryTime(pos *Position) time.Time {
 
 // markRecorded 记账指纹登记: 返回 true=24h 内已记过(调用方应跳过), false=首次(已登记)。
 func (e *Executor) markRecorded(recKey string) bool {
+	// [2026-10-11 E组] 指纹加账户前缀: demo/live 是两个账户, 同 symbol|side|分钟|pnl 的
+	//   两笔不同账户交易不能互认去重(否则新账户首笔被旧账户指纹吞掉漏记)。
+	recKey = e.accountTag() + "|" + recKey
 	e.recordedKeysMu.Lock()
 	defer e.recordedKeysMu.Unlock()
 	if e.recordedKeys == nil {
@@ -904,9 +907,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		}
 		if bookOK {
 			if b, a := parsePx(bid), parsePx(ask); b > 0 && a > b {
-				if spread := (a - b) / b * 100; spread > e.maxSpreadPct {
+				// [F组⑨] 点差判据收敛到生产纯函数 spreadTooWide(测试直测生产实现)
+				if spreadTooWide(bid, ask, e.maxSpreadPct) {
 					return out, fmt.Errorf("盘口过宽 %.3f%% > %.1f%%: %s",
-						spread, e.maxSpreadPct, sig.Symbol)
+						(a-b)/b*100, e.maxSpreadPct, sig.Symbol)
 				}
 				// [2026-09-12 新增] 最大偏离保护: 盘口已远离"信号价"就放弃, 不追价。
 				// 动机(实测19笔): 入场滑点均值+0.071% / p90 +0.588% / 最大 +1.81%(STRK),
@@ -981,12 +985,8 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 
 	if pxStr == "" {
 		// 盘口拿不到或模拟盘时，用现价往成交方向偏移 0.1%，以成交为先（taker 行为）
-		px := currentPrice
-		if sig.Direction == "buy" {
-			px *= 1.001
-		} else {
-			px *= 0.999
-		}
+		// [F组⑨] 回退价收敛到生产纯函数 entryFallbackPx(测试直测生产实现)
+		px := entryFallbackPx(sig.Direction, currentPrice)
 		// [审计#1] 按 tickSz 格式化, 不用固定小数位
 		tickSz := 0.0
 		if inst := e.instOf(sig.Symbol); inst != nil {
@@ -1990,6 +1990,27 @@ func parsePx(s string) float64 {
 	return v
 }
 
+// entryFallbackPx 盘口拿不到/模拟盘时的回退挂单价: 往能成交的方向偏移 0.1%(买上卖下,
+// taker 行为)。旧方向是反的(买往下 ×0.999)=排队等, 07-31 成交率仅 5.8%。
+// [F组⑧⑨] 提取为生产纯函数, 测试直测生产实现(不再测试内复刻常量自证)。
+func entryFallbackPx(direction string, px float64) float64 {
+	if direction == "buy" {
+		return px * 1.001
+	}
+	return px * 0.999
+}
+
+// spreadTooWide 盘口差价是否超过阈值 maxSpreadPct(%)。解析不了/倒挂 → 不拦,
+// 交由后续流程处理(拦错=拒真单, 与保护初衷相反)。[F组⑨] OpenPosition 的点差
+// 判据收敛到本函数, 测试打生产实现而非测试内复刻(复刻=改阈值测试照绿的假证)。
+func spreadTooWide(bid, ask string, maxSpreadPct float64) bool {
+	b, a := parsePx(bid), parsePx(ask)
+	if !(b > 0 && a > b) {
+		return false
+	}
+	return (a-b)/b*100 > maxSpreadPct
+}
+
 // tpLimitPx 止盈的委托价：挂限价单吃 maker 费率(0.02%)，而非市价的 taker(0.05%)。
 //
 // 实测账单（07-25→07-31，677笔）：手续费 -$3.50，是已实现盈亏 -$0.48 的 7.3 倍。
@@ -2060,15 +2081,36 @@ func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl,
 	unlockOCO := e.lockOCOPlace(symbol)
 	defer unlockOCO()
 	// [P1-⑥] 同 placeOCO: 半份列表 fail-closed, 本轮不挂(防双挂反向开仓)
-	existing, okEx := e.pendingProtectAlgoIDs(symbol)
+	rows, okEx := e.pendingProtectAlgoRows(symbol)
 	if !okEx {
 		logError("executor", "[OCO重试] %s 查已有保护单失败/半份列表，本轮不挂", symbol)
 		return "", false
 	}
-	if len(existing) > 0 {
-		// [P1-2b] 复用旧单标记 reused=true: 挂的仍是旧SL/TP, 调用方不得回写本次值
-		logInfo("executor", "[OCO] %s 已有OCO单(algoId=%s)，复用不重复挂(reused)", symbol, existing[0])
-		return existing[0], true
+	if len(rows) > 0 {
+		// [2026-10-11 P1 孤儿保护单] 复用前四重校验(方向/张数±25%/触发价带/年代):
+		//   校验不过 = 孤儿旧单, 不复用(复用孤儿=挂着对本仓不生效的保护=裸奔) → 撤旧挂新。
+		//   撤失败 fail-closed: 标 NeedsStopGuard 且不挂新单(孤儿还在就挂新 = 双单,
+		//   都触发时第二单在 net 模式反向开仓)。
+		e.mu.RLock()
+		posPtr := e.positions[symbol]
+		e.mu.RUnlock()
+		if id, ok := FirstValidProtectAlgo(rows, direction, size, ref, PosOpenTimeFor(posPtr)); ok {
+			// [P1-2b] 复用旧单标记 reused=true: 挂的仍是旧SL/TP, 调用方不得回写本次值
+			logInfo("executor", "[OCO] %s 已有OCO单(algoId=%s)，复用不重复挂(reused)", symbol, id)
+			return id, true
+		}
+		for _, r := range rows {
+			aid, _ := r["algoId"].(string)
+			if aid == "" {
+				continue
+			}
+			if cerr := e.client.CancelAlgos(aid, symbol); cerr != nil {
+				logError("executor", "[OCO重试] %s 撤孤儿保护单失败 algoId=%s: %v — fail-closed不挂新单(防双单反向开仓), 标NeedsStopGuard", symbol, aid, cerr)
+				e.UpdatePositionField(symbol, func(p *Position) { p.NeedsStopGuard = true })
+				return "", false
+			}
+			logWarn("executor", "[OCO重试] %s 已撤孤儿保护单 algoId=%s, 换挂本仓OCO(撤旧挂新)", symbol, aid)
+		}
 	}
 
 	side := "sell"
@@ -2245,6 +2287,38 @@ func pickExitFromFills(fills []okx.Fill, pos *Position, nowMs int64) (float64, i
 // (大鱼收成小鱼) 两起事故的共同出生地。SL 再由强平钳(0.85×保守强平距)收窄后挂出。
 func importFallbackStopsPct() (slPct, tpPct float64) {
 	return 8.0, 24.0
+}
+
+// ensureImportStopMargin [2026-10-11 铁律①] 恢复仓 OCO 落地后的止损保证金保障。
+// 失败链与 OpenPosition 成交后保障同一条(用户定): ①AddPositionMargin 加保证金
+// → ②失败降杠杆(逐仓降杠杆=自动补保证金) → ③都失败(余额不足)止损照挂目标值+告警。
+// 绝不平仓、绝不把止损改窄。[并发安全] 纯网络调用, 调用方必须处于无锁上下文
+// (同步导入的 OCO goroutine), 遵守"网络调用移出锁外"铁律(09-28 死锁教训)。
+func (e *Executor) ensureImportStopMargin(pos *Position, slPct float64) {
+	if pos == nil || slPct <= 0 {
+		return
+	}
+	ctv := pos.CtVal
+	if ctv <= 0 {
+		ctv = e.ctValOf(pos.Symbol) // 查不到=0 → EnsureStopMargin 按 notional<=0 直接放行
+	}
+	notional := pos.Size * pos.EntryPrice * ctv
+	lev := pos.Leverage
+	if lev <= 0 {
+		lev = 10
+	}
+	if effLev, ok := EnsureStopMargin(e.client, pos.Symbol, notional, lev, slPct); !ok {
+		logError("executor", "[保证金保障] %s 加保证金/降杠杆均失败(余额不足?), 恢复仓止损%.2f%%照挂目标值+告警(绝不平仓/绝不改窄)",
+			pos.Symbol, slPct)
+	} else if effLev != lev {
+		logInfo("executor", "[保证金保障] %s 有效杠杆 %dx→%dx, 恢复仓止损%.2f%%完整表达(强平线已推远)",
+			pos.Symbol, lev, effLev, slPct)
+		e.UpdatePositionField(pos.Symbol, func(p *Position) {
+			if p == pos {
+				p.Leverage = effLev
+			}
+		})
+	}
 }
 
 // recordGhostClose 幽灵仓记账: 平仓请求失败但 OKX 端已被 OCO/强平平掉时，
@@ -3066,12 +3140,10 @@ func parseProtectAlgoIDs(all []map[string]interface{}) ([]string, bool) {
 	return ids, true
 }
 
-// pendingProtectAlgoIDs 查该合约全部挂起保护单(oco + conditional), 返回 algoId 列表。
-// ok=false 表示"查不全/半份列表"。[P1-⑥] GetPendingProtectAlgos 的合并层会把
-// 单类查询失败掩盖成空/半份结果(err=nil): 防重场景消费方会把半份列表当"无单"双挂 OCO
-// (两单都触发时第二单在 net 模式反向开仓), 清理场景会漏撤残留单且误报"已清干净"。
-// 调用方一律 fail-closed: ok=false 就跳过本轮, 交重试链/看门狗兜底。
-func (e *Executor) pendingProtectAlgoIDs(symbol string) ([]string, bool) {
+// pendingProtectAlgoRows 查该合约全部挂起保护单(oco + conditional)的【完整原始行】。
+// ok=false 表示"查不全/半份列表"。认领(回填 AlgoID/复用)前必须拿整行做
+// ValidProtectAlgo 四重校验, 只有 algoId 列表不够 —— 孤儿单只有一个 id 是认不出来的。
+func (e *Executor) pendingProtectAlgoRows(symbol string) ([]map[string]interface{}, bool) {
 	if e.client == nil {
 		return nil, false
 	}
@@ -3080,7 +3152,24 @@ func (e *Executor) pendingProtectAlgoIDs(symbol string) ([]string, bool) {
 	if err1 != nil || err2 != nil {
 		return nil, false
 	}
-	return parseProtectAlgoIDs(append(append([]map[string]interface{}{}, oco...), cond...))
+	rows := append(append([]map[string]interface{}{}, oco...), cond...)
+	if _, ok := parseProtectAlgoIDs(rows); !ok {
+		return nil, false // [P1-⑥] 条目缺 algoId = 半份列表, fail-closed
+	}
+	return rows, true
+}
+
+// pendingProtectAlgoIDs 查该合约全部挂起保护单(oco + conditional), 返回 algoId 列表。
+// ok=false 表示"查不全/半份列表"。[P1-⑥] GetPendingProtectAlgos 的合并层会把
+// 单类查询失败掩盖成空/半份结果(err=nil): 防重场景消费方会把半份列表当"无单"双挂 OCO
+// (两单都触发时第二单在 net 模式反向开仓), 清理场景会漏撤残留单且误报"已清干净"。
+// 调用方一律 fail-closed: ok=false 就跳过本轮, 交重试链/看门狗兜底。
+func (e *Executor) pendingProtectAlgoIDs(symbol string) ([]string, bool) {
+	rows, ok := e.pendingProtectAlgoRows(symbol)
+	if !ok {
+		return nil, false
+	}
+	return parseProtectAlgoIDs(rows)
 }
 
 // cleanupLeftoverProtectOrders 平仓路径尾部的保护单清理(原 ClosePosition 现成模式):
@@ -3206,6 +3295,9 @@ func (e *Executor) setBlacklistLocked(sym string, dur time.Duration) {
 // riskStateFile 冷却/连亏/黑名单/记账指纹持久化 — [10-09] 重启无罪释放根治。
 // [P0-B1 路径根治] 文件名不变, 但按绝对路径读写(与 trades.db 同目录):
 // 原相对路径随进程 CWD 漂移 —— 换目录启动 = 读不到旧状态, 冷却/连亏整表蒸发。
+// [2026-10-11 E组] 文件名带账户后缀(riskStateFileName): demo↔live 两个账户共用
+// 一份文件 = 切账户后旧账户的冷却/连亏/记账指纹渗入新账户。旧版无后缀文件账户不可考
+// (加载时无法校验账户不符) → 按 fail-safe 弃用不迁移(见 LoadRiskState)。
 const riskStateFile = "risk_state.json"
 
 // riskStateJSON 落盘格式。[P1-②] recordedKeys(记账去重指纹)并入同一文件:
@@ -3218,18 +3310,24 @@ type riskStateJSON struct {
 	SavedAt    int64            `json:"savedAt"`
 }
 
+// riskStateFileName [2026-10-11 E组] 文件名带账户后缀: risk_state.demo.json / risk_state.live.json。
+// demo↔live 是两个账户, 共用一份文件 = 状态串账户。
+func (e *Executor) riskStateFileName() string {
+	return "risk_state." + e.accountTag() + ".json"
+}
+
 // riskStatePath 风险状态文件的绝对路径: 优先 trades.db 同目录(生产 db=exeRelative("trades.db")),
 // 无 db 时退 os.Executable() 目录, 都取不到才退相对名(仅兜底)。读写必须走同一函数, 防读写两个文件。
 func (e *Executor) riskStatePath() string {
 	if e.db != nil {
 		if p := e.db.Path(); p != "" {
-			return filepath.Join(filepath.Dir(p), riskStateFile)
+			return filepath.Join(filepath.Dir(p), e.riskStateFileName())
 		}
 	}
 	if exe, err := os.Executable(); err == nil && exe != "" {
-		return filepath.Join(filepath.Dir(exe), riskStateFile)
+		return filepath.Join(filepath.Dir(exe), e.riskStateFileName())
 	}
-	return riskStateFile
+	return e.riskStateFileName()
 }
 
 // riskFileMu 保存/恢复的文件级互斥: 异步持久化与同步保存并发时防 .tmp 互踩。
@@ -3315,13 +3413,13 @@ func (e *Executor) persistRiskState(muHeld bool) {
 func (e *Executor) LoadRiskState() {
 	path := e.riskStatePath()
 	b, err := os.ReadFile(path)
-	legacy := false
 	if err != nil {
+		// [2026-10-11 E组] 旧版无账户后缀文件(risk_state.json)账户不可考, 无法校验账户不符
+		//   → 弃用不迁移(fail-safe: 宁可状态从零开始+告警, 不把旧账户状态认领给当前账户)。
 		if lb, lerr := os.ReadFile(riskStateFile); lerr == nil && len(lb) > 0 {
-			b, legacy = lb, true
-		} else {
-			return
+			logWarn("executor", "[风险状态] 发现旧版无账户标记文件 %s, 账户不可验, 弃用不迁移(当前账户=%s)", riskStateFile, e.accountTag())
 		}
+		return
 	}
 	var in riskStateJSON
 	if jerr := json.Unmarshal(b, &in); jerr != nil {
@@ -3378,10 +3476,7 @@ func (e *Executor) LoadRiskState() {
 	e.recordedKeysMu.Unlock()
 	nCD, nBL, nLS := len(e.cooldowns), len(e.blacklist), len(e.lossStreak)
 	e.mu.Unlock()
-	if legacy {
-		logInfo("executor", "[风险状态] 从旧相对路径 %s 迁移恢复(今后读写 %s)", riskStateFile, path)
-	}
-	logInfo("executor", "[风险状态恢复] 冷却%d个/黑名单%d个/连亏%d个币/记账指纹%d个", nCD, nBL, nLS, nRec)
+	logInfo("executor", "[风险状态恢复] %s 冷却%d个/黑名单%d个/连亏%d个币/记账指纹%d个", path, nCD, nBL, nLS, nRec)
 }
 
 // nakedSuspect 一个疑似裸奔（无 OCO 保护）的持仓
@@ -3539,7 +3634,8 @@ func (e *Executor) CheckNakedPositions() {
 		// 先查交易所，确认真的裸着才平。
 		// [P1-⑥] 半份列表(单类查询失败被合并层掩盖/条目缺 algoId)按查询失败处理:
 		// 空的半份列表曾被当"确认无保护"→ 误杀其实有保护的仓位; fail-closed 跳过本轮。
-		ids, okIDs := e.pendingProtectAlgoIDs(s.Symbol)
+		// [2026-10-11 P1 孤儿保护单] 认领需要完整 algo 行做四重校验, 不只 id 列表。
+		rows, okIDs := e.pendingProtectAlgoRows(s.Symbol)
 		qErr := error(nil)
 		if !okIDs {
 			qErr = fmt.Errorf("GetPendingProtectAlgos 查询失败/半份列表")
@@ -3570,9 +3666,17 @@ func (e *Executor) CheckNakedPositions() {
 			p.NakedQueryFails = 0
 			p.NakedQueryFailSince = time.Time{}
 		})
-		if len(ids) > 0 {
-			id := ids[0]
-			{
+		// [2026-10-11 P1 孤儿保护单] 交易所有单 ≠ 本仓有保护: 认领前四重校验
+		//   (方向/张数±25%/触发价带/年代)。校验不过 = 孤儿旧单 —— 不回填 AlgoID、
+		//   不清 NeedsStopGuard、不重置嫌疑计时, 继续嫌疑计时(孤儿单不保护本仓)。
+		if len(rows) > 0 {
+			e.mu.RLock()
+			claimPos := e.positions[s.Symbol]
+			e.mu.RUnlock()
+			if claimPos == nil {
+				continue // 本地记录已消失, 无可认领对象
+			}
+			if id, ok := FirstValidProtectAlgo(rows, claimPos.Side, claimPos.Size, claimPos.EntryPrice, PosOpenTimeFor(claimPos)); ok {
 				e.UpdatePositionField(s.Symbol, func(p *Position) {
 					p.AlgoID = id
 					// [2026-09-25] NeedsStopGuard 终于被真正读取: 交易所确实有单,
@@ -3580,10 +3684,11 @@ func (e *Executor) CheckNakedPositions() {
 					p.NeedsStopGuard = false
 				})
 				logInfo("executor", "[OCO看门狗] %s 交易所已有OCO，回填 algoId=%s", s.Symbol, id)
+				// 有单: 重置嫌疑时间戳, 下一轮重新计时
+				e.UpdatePositionField(s.Symbol, func(p *Position) { p.NakedSuspectSince = time.Time{} })
+				continue
 			}
-			// 有单: 重置嫌疑时间戳, 下一轮重新计时
-			e.UpdatePositionField(s.Symbol, func(p *Position) { p.NakedSuspectSince = time.Time{} })
-			continue
+			logWarn("executor", "[OCO看门狗] %s 交易所保护单未过四重校验(疑孤儿单), 不回填不清NeedsStopGuard, 继续嫌疑计时", s.Symbol)
 		}
 		// 空列表: 可能真裸奔, 也可能OKX限流返回空(非err)。不立即判裸奔。
 		// 记录首次嫌疑时间, 超过窗口仍为空才强平。
@@ -3947,11 +4052,33 @@ func (e *Executor) IsCooldownFast(symbol string) bool {
 	return snap[symbol]
 }
 
-// SetClient 设置OKX客户端（模式切换用）
+// SetClient 设置OKX客户端（模式切换用）。
+// [2026-10-11 E组] demo↔live 切换 = 换账户: 旧账户 per-symbol 状态(持仓/冷却/黑名单/连亏/
+// 最近平仓/maker冷却/记账指纹)必须整表清空, 否则渗入新账户(旧冷却误拦新账户开仓、
+// 记账指纹误吞新账户首笔、旧持仓被记到新账户头上)。同模式重设(同账户重连/重启)不清。
 func (e *Executor) SetClient(c *okx.Client) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	oldDemo := e.client != nil && e.client.IsDemo()
+	newDemo := c != nil && c.IsDemo()
 	e.client = c
+	if oldDemo != newDemo {
+		e.positions = make(map[string]*Position)
+		e.cooldowns = make(map[string]time.Time)
+		e.blacklist = make(map[string]time.Time)
+		e.lossStreak = make(map[string]int)
+		e._cooldownSnap.Store(map[string]bool{}) // 快照同步清, 防旧冷却经 IsCooldownFast 漏一轮
+		e.recentClosesMu.Lock()
+		e.recentCloses = make(map[string]int64)
+		e.recentClosesMu.Unlock()
+		e.makerFailMu.Lock()
+		e.makerFailUntil = make(map[string]time.Time)
+		e.makerFailMu.Unlock()
+		e.recordedKeysMu.Lock()
+		e.recordedKeys = make(map[string]int64)
+		e.recordedKeysMu.Unlock()
+		logWarn("executor", "账户切换, 状态已清(demo=%v→%v: 持仓/冷却/黑名单/连亏/最近平仓/maker冷却/记账指纹)", oldDemo, newDemo)
+	}
 }
 
 // SetDB 设置交易记录数据库
@@ -4277,8 +4404,6 @@ func (e *Executor) syncFromOKXOnce() error {
 		slPct       float64 // SL%: OKX 保护单反查成功用之, 否则 config 默认
 		tpPct       float64
 		fromAlgo    bool // 命中 OKX 保护单反查(对应原循环的 break 点)
-		clamped     bool // 恢复仓 SL 被强平线收窄过(预取纯计算, 锁内只应用+打日志)
-		clampedSL   float64
 	}
 	// 一次网络调用拿全部保护单, 供所有恢复仓反查 SL/TP(原实现每仓各查一次)
 	allAlgos, allAlgosErr := e.client.GetAllPendingProtectAlgos()
@@ -4302,8 +4427,36 @@ func (e *Executor) syncFromOKXOnce() error {
 		}
 		slOK, tpOK := false, false
 		if prep.entry > 0 && allAlgosErr == nil {
+			// [2026-10-11 P1 孤儿保护单] 认领前四重校验(方向/张数±25%/触发价带/年代):
+			//   命中 instId 但校验不过 = 孤儿旧单, 不得置 fromAlgo 认领它,
+			//   按"无保护单"走 per-leg 兜底几何(校验过的合法行才认领)。
+			posSide := "buy"
+			if p.Pos < 0 || p.Size < 0 {
+				posSide = "sell"
+			}
+			posSz := math.Abs(p.Size)
+			if posSz == 0 {
+				posSz = math.Abs(float64(p.Pos))
+			}
+			// 开仓时刻用于④年代校验: fills 反推值优先, 其次本地可信 EntryTime, 都无=不可验
+			openT, hasOpen := entryTimes[p.Symbol]
+			if !hasOpen {
+				e.mu.RLock()
+				if lp := e.positions[p.Symbol]; lp != nil && !lp.EntryTime.IsZero() && !lp.EntryTimeApprox {
+					openT = lp.EntryTime
+					hasOpen = true
+				}
+				e.mu.RUnlock()
+			}
+			if !hasOpen {
+				openT = time.Time{}
+			}
 			for _, a := range allAlgos {
 				if fmt.Sprint(a["instId"]) != p.Symbol {
+					continue
+				}
+				if !ValidProtectAlgo(a, posSide, posSz, prep.entry, openT) {
+					logWarn("executor", "[同步] %s 保护单校验不过(疑孤儿单: 方向/张数/价带/年代), 不认领, 走兜底几何", p.Symbol)
 					continue
 				}
 				if v, ok := a["slTriggerPx"].(string); ok {
@@ -4333,18 +4486,18 @@ func (e *Executor) syncFromOKXOnce() error {
 		if !tpOK {
 			prep.tpPct = fbTP
 		}
-		// 恢复仓 SL 夹进强平线内 —— 与 clampSLToLiquidation 同款纯计算(liqDist=(1/L−mmr)×100),
-		// 不在锁内调它(它会打"[止损自适应]"日志且 GetMMR 冷缓存走网络), 应用时在锁内打日志。
+		// [2026-10-11 铁律①止损不收窄] 恢复仓强平钳块整块废止(旧: liqDist<=0 塞 0.5% 贴身止损
+		//   / liqDist>0 收窄目标几何 —— TIA假止损-3.82U 同类, 止损被外部因素改窄)。
+		//   止损 = 回测目标值(或兜底 8%/24%)照挂; 强平距放不下由本路径 OCO goroutine 成功后
+		//   EnsureStopMargin 加保证金/降杠杆把强平线推远(锁外), 绝不平仓、绝不改窄。
+		//   liqDist<=0 = 强平线贴着止损: logError 告警不猜, 不塞 0.5% 贴身止损。
 		if lev := int(p.Leverage); lev > 0 {
 			mmr := e.client.GetMMR(p.Symbol, p.Size) // [2026-10-11] 按真实张数取分层mmr
 			liqDist := (1.0/float64(lev) - mmr) * 100
-			clampedSL := 0.5
-			if liqDist > 0 {
-				clampedSL = clampSLTarget(liqDist, prep.slPct)
-			}
-			if clampedSL < prep.slPct {
-				prep.clamped = true
-				prep.clampedSL = clampedSL
+			if liqDist <= 0 {
+				logError("executor", "[同步告警] %s %dx 理论强平距%.3f%%<=0(mmr=%.3f%%): 止损%.3f%%照挂原值不收窄, "+
+					"由 EnsureStopMargin 加保证金/降杠杆推远强平线, 绝不塞0.5%%贴身止损",
+					p.Symbol, lev, liqDist, mmr*100, prep.slPct)
 			}
 		}
 		importPreps[p.Symbol] = prep
@@ -4568,8 +4721,11 @@ func (e *Executor) syncFromOKXOnce() error {
 		// GetMMR)已由上方 importPreps 在锁外预取, 这里只做纯内存应用。
 		prep, hasPrep := importPreps[p.Symbol]
 		if !hasPrep {
-			// 防御: 预取对所有 p.Symbol!="" 的行都建了条目, 正常不会缺; 缺了退纯数据, 不在锁内补网络
-			prep = importPrep{avgPx: p.AvgPrice, entry: p.AvgPrice, slPct: e.defaultSLPct, tpPct: e.defaultTPPct}
+			// 防御: 预取对所有 p.Symbol!="" 的行都建了条目, 正常不会缺; 缺了退纯数据, 不在锁内补网络。
+			// [2026-10-11 P1] SL/TP 取 importFallbackStopsPct(8%/24% 策略上限几何),
+			//   绝不用 e.defaultSLPct/defaultTPPct(2%/3% 假几何 —— TIA假止损-3.82U 事故根因)。
+			fbSL, fbTP := importFallbackStopsPct()
+			prep = importPrep{avgPx: p.AvgPrice, entry: p.AvgPrice, slPct: fbSL, tpPct: fbTP}
 		}
 		slPct := prep.slPct
 		tpPct := prep.tpPct
@@ -4598,12 +4754,8 @@ func (e *Executor) syncFromOKXOnce() error {
 		//   "引擎重启后从 OKX 恢复"的路径直接拿 config 默认或从 OKX 反查的 SL%，
 		//   没有夹取。高杠杆币上 config 默认（如 8%）可能整个落在强平线外，
 		//   恢复出来的仓位于是挂着一张永远不触发的止损单 —— 直到被强平。
-		//   (收窄的纯计算已在锁外预取, 见 importPreps)
-		if prep.clamped {
-			logInfo("executor", "[同步] %s 恢复仓止损 %.3f%% 落在强平线外(%dx)，收窄到 %.3f%%",
-				p.Symbol, slPct, int(p.Leverage), prep.clampedSL)
-			slPct = prep.clampedSL
-		}
+		//   [2026-10-11 铁律①] 该收窄钳块已废止: 止损不得被强平距改窄(见上方预取段注释),
+		//   放不下宽止损 = OCO 落地后 EnsureStopMargin 加保证金/降杠杆推远强平线。
 		sl, tp := calcStops(entry, side, slPct, tpPct)
 		// [P0-2 SL强平距断言·防线②] SyncFromOKX 恢复仓: OKX 返回了实际强平价 liqPx,
 		// SL 距强平价 <15%×强平距 → 收紧到 0.85×强平距并 logWarn("[SL越界]"),
@@ -4700,22 +4852,11 @@ func (e *Executor) syncFromOKXOnce() error {
 
 			// 先查交易所是否已有保护单（防重启前已挂但本地丢状态）
 			if algos, exErr := e.client.GetPendingProtectAlgos(sym); exErr == nil && len(algos) > 0 {
-				// [P2-15] 回填前校验保护单张数与本仓匹配(±25%): 防孤儿旧单被当新仓保护
-				//   (孤儿单张数/触发价与新仓不符→止损不覆盖全额→部分裸奔到强平)
-				if a0sz, ok := algos[0]["sz"]; ok && pos.Size > 0 {
-					var asz float64
-					switch v := a0sz.(type) {
-					case string:
-						asz, _ = strconv.ParseFloat(v, 64)
-					case float64:
-						asz = v
-					}
-					if asz > 0 && math.Abs(asz-pos.Size)/pos.Size > 0.25 {
-						logWarn("executor", "[同步OCO] %s 现有保护单张数%.4f与仓位%.4f不符(疑孤儿单), 不回填, 保持NeedsStopGuard", sym, asz, pos.Size)
-						return
-					}
-				}
-				if id, ok := algos[0]["algoId"].(string); ok && id != "" {
+				// [2026-10-11 P1 孤儿保护单] 回填前四重校验(方向/张数±25%/触发价带/年代),
+				//   取代旧"只查张数±25%"单点校验: 校验不过 = 孤儿旧单, 不回填 AlgoID,
+				//   落到下方本地价补挂(placeOCOWithPrice 查重链负责撤旧挂新),
+				//   绝不把孤儿单认领成本仓保护(=本仓裸奔+孤儿触发反向开仓)。
+				if id, ok := FirstValidProtectAlgo(algos, pos.Side, pos.Size, pos.EntryPrice, PosOpenTimeFor(pos)); ok {
 					e.mu.Lock()
 					if cur, ok := e.positions[sym]; ok && cur == pos {
 						pos.AlgoID = id
@@ -4723,8 +4864,12 @@ func (e *Executor) syncFromOKXOnce() error {
 					}
 					e.mu.Unlock()
 					logInfo("executor", "[同步OCO] %s 交易所已有保护单, 回填algoId=%s", sym, id)
+					// [2026-10-11 铁律①] 保护已落地 → 同样做止损保证金保障(锁外):
+					//   强平距放不下目标止损时加保证金/降杠杆推远强平线, 绝不改窄止损。
+					e.ensureImportStopMargin(pos, slPct)
 					return
 				}
+				logWarn("executor", "[同步OCO] %s 现有保护单均未过四重校验(疑孤儿单), 不回填, 补挂新OCO(撤旧挂新)", sym)
 			}
 
 			// 用本地价挂 OCO（同步仓位已成交，AvgPrice 即成交价）
@@ -4737,6 +4882,9 @@ func (e *Executor) syncFromOKXOnce() error {
 				e.mu.Unlock()
 				log.Printf("[同步OCO] %s 挂OCO成功 algoId=%s SL=%s TP=%s",
 					sym, algoID, formatPrice(sl), formatPrice(tp))
+				// [2026-10-11 铁律①] OCO 成功后(锁外)止损保证金保障: 强平距放不下宽止损
+				//   → 一次加保证金 → 失败一次降杠杆 → 都失败告警照挂目标止损, 绝不平仓/绝不改窄。
+				e.ensureImportStopMargin(pos, slPct)
 			} else {
 				logError("executor", "[同步OCO] %s 挂OCO失败, 标记NeedsStopGuard交看门狗", sym)
 				e.mu.Lock()

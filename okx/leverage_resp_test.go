@@ -1,6 +1,7 @@
 package okx
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -40,14 +41,30 @@ func TestSetLeverageResp_外层code非0(t *testing.T) {
 	}
 }
 
-// TestSetLeverageResp_data为空按成功
+// TestSetLeverageResp_data为空必须报错 [2026-10-11 F组② 修正]
 //
-// 有意 fail-open：set-leverage 正常一定回一条明细；若哪天返回结构变了，
-// 宁可按成功放行，也不能把所有开仓全卡死。风险由上层 51008 兜底。
-func TestSetLeverageResp_data为空按成功(t *testing.T) {
-	raw := `{"code":"0","msg":"","data":[]}`
-	if err := setLeverageRespError([]byte(raw)); err != nil {
-		t.Fatalf("data为空且code=0 应按成功处理(防卡死全部开仓)，实际: %v", err)
+// 旧断言把 fail-open 固化成预期(data 为空按成功放行, 自认"结构变了宁可放行")。
+// set-leverage 正常一定回一条明细; 空 data = 杠杆到底设没设上无法确认, 按成功放行
+// 的后果: 杠杆没设上却继续按新杠杆算张数下单 → 保证金敞口对不上/直接吃 51008。
+// 新语义: 必须报错拒收(sentinel ErrSetLeverageNoData), 由调用方 fail-closed ——
+// trade/executor 对非 59102 错误重试 2 次后终止开仓, 不会静默带错杠杆下单。
+func TestSetLeverageResp_data为空必须报错(t *testing.T) {
+	for _, raw := range []string{
+		`{"code":"0","msg":"","data":[]}`,
+		`{"code":"0","msg":"","data":null}`,
+	} {
+		err := setLeverageRespError([]byte(raw))
+		if err == nil {
+			t.Fatalf("data为空且code=0 无法确认杠杆已设置, 必须报错(不许静默当成功): %s", raw)
+		}
+		if !errors.Is(err, ErrSetLeverageNoData) {
+			t.Fatalf("应返回可判定的 ErrSetLeverageNoData 供调用方分支, got: %v", err)
+		}
+		// 契约: executor 按 strings.Contains(err, "59102") 触发降档链;
+		// 本错误不得携带 59102, 只能走"重试后终止开仓"的 fail-closed 路径。
+		if strings.Contains(err.Error(), "59102") {
+			t.Fatalf("不得携带 59102(会误触发降档链): %v", err)
+		}
 	}
 }
 
