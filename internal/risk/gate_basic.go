@@ -395,6 +395,29 @@ func (g shortTopProxGate) Allow(sig *contract.Signal, st *PortfolioState, ctx co
 	return true, ""
 }
 
+// longStockBlockGate [多单禁美股 2026-10-12] 美股代币禁开多(只拦多; 空单/加密币零影响)。
+//
+//	证据(3年283笔美股币多单 每笔-0.86% 合计-242%; 同期加密多单4564笔 每笔+0.43% 合计+1973%):
+//	美股代币做多侧是毒药 — 美股现货开盘买盘灌入拉盘打损的多单版死法, 直接禁。
+//	做空侧美股币是利润主力(每笔+0.66%), 本闸绝不碰空单。
+//	清单复用 stockTokenSet(与 us_open_stock_block / stock_panic_breadth 同一集合, 禁止复制清单)。
+//	裸名 = sym split('-')[0] (兼容 "NVDA-USDT-SWAP" 全名与裸名输入)。
+//	[10-01 S3 铁律] 本闸是"美股币禁多"语义的唯一裁判层, v2_bridge/策略层禁止再加第二道拦截。
+type longStockBlockGate struct{ on bool }
+
+func (g longStockBlockGate) Name() string  { return "long_stock_block" }
+func (g longStockBlockGate) Enabled() bool { return g.on }
+func (g longStockBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if !g.on || sig.Side != contract.SideBuy {
+		return true, "" // 空单零影响
+	}
+	sym := strings.Split(sig.Symbol, "-")[0]
+	if !stockTokenSet[sym] {
+		return true, "" // 加密币/清单外币零影响
+	}
+	return false, fmt.Sprintf("[多单禁美股] %s — 美股代币不开多", sym)
+}
+
 // dailyLossHaltGate [日亏熔断 2026-10-12] 当日(CST自然日)已实现亏损 <= -pct%×当前权益 → 熔断:
 // 多空全禁开新仓至次日0点(CST)。与 daily_loss_alert_u 的"仅告警"不同, 本闸可执行(真的拒单)。
 //

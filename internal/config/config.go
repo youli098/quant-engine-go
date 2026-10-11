@@ -71,6 +71,7 @@ type Gates struct {
 	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"`
 	ShortTopProxPct      float64 `json:"short_top_prox_pct"`  // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
 	DailyLossHaltPct     float64 `json:"daily_loss_halt_pct"` // [日亏熔断 2026-10-12] 当日亏损<=-该%×权益熔断开新仓至次日0点; 0=off
+	LongStockBlock       bool    `json:"long_stock_block"`    // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
 	UsOpenBlockSummer  string  `json:"us_open_block_summer"`
 	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸
 	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // 周末窗
@@ -145,6 +146,7 @@ func (f *Flex) Risk() risk.Config {
 		StockPanicBreadthPct: f.Gates.StockPanicBreadthPct,
 		ShortTopProxPct:     f.Gates.ShortTopProxPct,
 		DailyLossHaltPct:    f.Gates.DailyLossHaltPct,
+		LongStockBlock:      f.Gates.LongStockBlock,
 		UsOpenBlockSummer:  f.Gates.UsOpenBlockSummer,
 		UsOpenBlockWinter:  f.Gates.UsOpenBlockWinter,
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,

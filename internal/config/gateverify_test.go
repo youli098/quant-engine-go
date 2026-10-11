@@ -27,6 +27,7 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	if rc.NightMom24Pct != 3.0 || rc.NightMom24Hours != "23:00-06:00" { t.Fatalf("night_mom24未生效: %q %.1f", rc.NightMom24Hours, rc.NightMom24Pct) }
 	if rc.ShortTopProxPct != 0.01 { t.Fatalf("贴顶禁空未生效: %.3f", rc.ShortTopProxPct) }
 	if rc.DailyLossHaltPct != 10.0 { t.Fatalf("日亏熔断未生效: %.1f", rc.DailyLossHaltPct) }
+	if !rc.LongStockBlock { t.Fatal("多单禁美股闸未生效(gates.long_stock_block 应为 true)") }
 	if !rc.BtcUpPauseShort { t.Fatal("btc_up_pause门未生效") }
 	if !rc.LossCooldown { t.Fatal("loss_cooldown门未生效") }
 }

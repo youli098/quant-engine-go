@@ -372,6 +372,14 @@ REGISTRY = [
     ('flex lr_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=360'),
     ('flex 贴顶禁空阈值(short_top_prox_pct, 值+存在性)', '0.01', 'json', 'configs/config.flex.json', 'gates.short_top_prox_pct=0.01'),
     ('flex 日亏熔断阈值(daily_loss_halt_pct, 值+存在性)', '10.0', 'json', 'configs/config.flex.json', 'gates.daily_loss_halt_pct=10.0'),
+    ('flex 多单禁美股闸(long_stock_block, 值+存在性)', 'true', 'json', 'configs/config.flex.json', 'gates.long_stock_block=true'),
+    ('多单禁美股闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'longStockBlockGate\{on: cfg\.LongStockBlock\}'),
+    ('多单禁美股闸复用stockTokenSet(禁复制清单)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'stockTokenSet\[sym\]'),
+    ('flex lgb_long_r12 thr(做多score_floor)', '0.85', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.85'),
+    ('flex lgb_long_r12 thr_hi(做多带上限)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr_hi=0.9'),
+    ('flex lgb_long_r12 sl_atr(回测最优)', '12', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.exec.sl_atr=12'),
+    ('flex lgb_long_r12 tp_atr(回测最优)', '36', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.exec.tp_atr=36'),
+    ('flex lgb_long_r12 hold_min(回测最优)', '240', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.exec.hold_min=240'),
 ]
 
 
@@ -436,6 +444,7 @@ FLEX_GATES_EXPECTED = {
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
     'daily_loss_halt_pct': 10.0,  # [日亏熔断 2026-10-12] 当日已实现亏损<=-10%×权益 → 多空禁开新仓至次日0点(CST)
+    'long_stock_block': True,     # [多单禁美股 2026-10-12] 美股代币禁开多(3年283笔每笔-0.86%合计-242%); 空单零影响
 }
 
 

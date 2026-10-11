@@ -72,6 +72,7 @@ type Config struct {
 	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"` // [灾难闸 2026-10-11] 美股币板块24h上涨占比>该值禁空; 0=off
 	ShortTopProxPct      float64 `json:"short_top_prox_pct"`     // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
 	DailyLossHaltPct     float64 `json:"daily_loss_halt_pct"`    // [日亏熔断 2026-10-12] 当日已实现亏损<=-该%×权益 → 多空禁开新仓至次日0点(CST); 0=off
+	LongStockBlock       bool    `json:"long_stock_block"`       // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
 	UsOpenBlockSummer  string  `json:"us_open_block_summer"`  // [10-08] 夏令晚间闸 "21:20-06:00"
 	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸 "22:20-06:00"(美股22:30开)
 	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // [10-09] 周末窗 "23:00-06:00"(美股休市)
@@ -85,6 +86,7 @@ func Default() Config {
 		BtcUpPauseShort: true, BtcUpPausePct: 2.0,
 		LossCooldown: true, LossN: 2, LossBars: 288, // LossN/LossBars 仅文档(见 Config 字段注释)
 		VolGateK: 0, ChaseShort: true, ChaseShortPct: 20,
+		LongStockBlock: true, // [多单禁美股 2026-10-12] 美股币多单3年-242%, 默认禁
 	}
 }
 
@@ -108,6 +110,7 @@ func NewPipeline(cfg Config) *Pipeline {
 		usOpenBlockGate{spec: cfg.UsOpenBlock},                                                                       // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
 		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct},                                           // [10-07] 夜段拉盘币禁空
 		shortTopProxGate{pct: cfg.ShortTopProxPct},                                                                  // [贴顶禁空 2026-10-12] 贴24h高点<1%禁空(只拦空)
+		longStockBlockGate{on: cfg.LongStockBlock},                                                                  // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
 		stockPanicGate{pct: cfg.StockPanicBreadthPct},                                                                                            // [灾难闸 2026-10-11] 美股币板块普涨禁空
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸
