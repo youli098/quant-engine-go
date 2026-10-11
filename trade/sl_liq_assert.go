@@ -117,14 +117,13 @@ func previewFinalSLFrom(mmr float64, leverage int, slPct float64) (int, float64)
 	return effLev, out
 }
 
-// PreviewFinalSL previewFinalSLFrom 的取 mmr 包装(与实仓同源 GetMMR), 静默不打日志。
-// [2026-10-11] 加 sz: 按真实张数取分层 mmr(旧: 不传→最小档2%→强平距高估40%)。
+// PreviewFinalSL [2026-10-11 用户铁律] 止损=回测目标值, 永不收窄 —— 返回 (杠杆, slPct 原值)。
+// 旧钳链(previewFinalSLFrom)保留为验证数学(RequiredMarginRate/StopFitsAt 反解用),
+// 不再用于收窄止损; 强平距放不下由 EnsureStopMargin 加保证金/降杠杆解决。
 func (e *Executor) PreviewFinalSL(symbol string, leverage int, slPct float64, sz float64) (int, float64) {
-	mmr := 0.0
-	if e != nil && e.client != nil {
-		mmr = e.client.GetMMR(symbol, sz)
-	}
-	return previewFinalSLFrom(mmr, leverage, slPct)
+	_ = symbol
+	_ = sz
+	return leverage, slPct
 }
 
 // tightenSLToActualLiqPx 防线②纯计算: 用交易所实际强平价复核 SL。

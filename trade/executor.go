@@ -816,25 +816,21 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	//
 	// 位置要求：必须在上面的降档之后。强平距离依赖 leverage，若用降档前的旧杠杆
 	// 计算（14x→上限6%），降到 5x 后实际可容纳 16%，止损会被白白收紧。
-	slPctBeforeClamp := slPct
-	slPct = e.clampSLToLiquidation(sig.Symbol, leverage, slPct, size)
+	// [2026-10-11 用户铁律] 止损=回测最优几何(sig.SLPct, 12×ATR封顶8%地板2%), 永不被
+	//   强平距/杠杆/任何外部因素收窄(旧 clampSLToLiquidation/clampSLConservative 钳窄行为废止)。
+	//   强平距放不下时由成交后的保证金保障(placeOCO→EnsureStopMargin: 加保证金/降杠杆)
+	//   把强平线推远, 绝不平仓、绝不改窄止损。slPct 直通为 OCO 触发价基准。
 
-	// [P0-2 SL强平距断言·防线①] 估算侧保守强平距: liqDist−buffer(buffer=max(2×mmr, 15%×liqDist)),
-	// SL 距离必须 ≤ 0.85×保守强平距, 越界收紧并 logWarn("[SL收紧]")。
-	// 动机(ONE 强平事故): 估算强平距 6.11% vs 实际 5.52%, 旧 0.95×liqDist 把 SL 挂在
-	// 5.81% = 实际强平线外侧 → 先强平+罚款 1.73U。在 clampSLToLiquidation 之上只收紧不放宽。
-	slPct = e.clampSLConservative(sig.Symbol, leverage, slPct, size)
+	// [P0-2 防线①废止说明] 旧 clampSLConservative(越界收紧SL)与[SL收紧]链已按用户铁律
+	//   废止 —— 止损不许外部收窄。放不下宽止损=成交后 EnsureStopMargin 加保证金/降杠杆。
+	//   保证金保障失败时止损照挂目标值+告警(placeOCO 内), 强平线≈止损位最坏≈穿仓1.5x预算内。
 
-	// [P1-1 SL地板拒单] 收窄完成后 SL < 2.0% 地板 → 拒单, 不开 0.2% 止损仓。
-	// 收窄链(clampSLToLiquidation/clampSLConservative→slSafetyCap)的兜底下限只有 0.2%
-	// (可挂单下限, 不是安全值): 高杠杆下 SL 被压到 0.2% = 噪声止损, 开仓即被一根针扫掉,
-	// 白付 taker 费 + 进冷却。旧逻辑把 2.0% 地板静默压穿照常开仓; 现改为明确拒单:
-	// 返回错误由调用方放弃该信号, 日志醒目标出 [SL地板拒单]。
+	// [P1-1 SL地板拒单] SL < 2.0% 地板 → 拒单, 不开 0.2% 止损仓(地板校验对象=目标值本身)。
 	if slPct < slFloorPct {
-		logError("executor", "[SL地板拒单] %s %dx 强平收窄后SL=%.2f%% < 地板%.1f%%(收窄前%.2f%%), 拒绝开仓(不开0.2%%止损仓)",
-			sig.Symbol, leverage, slPct, slFloorPct, slPctBeforeClamp)
-		return out, fmt.Errorf("[SL地板拒单] %s: 强平收窄后SL %.2f%% < %.1f%%地板(收窄前%.2f%%, %dx)",
-			sig.Symbol, slPct, slFloorPct, slPctBeforeClamp, leverage)
+		logError("executor", "[SL地板拒单] %s %dx SL=%.2f%% < 地板%.1f%%(目标值), 拒绝开仓",
+			sig.Symbol, leverage, slPct, slFloorPct)
+		return out, fmt.Errorf("[SL地板拒单] %s: SL %.2f%% < %.1f%%地板(%dx)",
+			sig.Symbol, slPct, slFloorPct, leverage)
 	}
 
 	// 计算止损止盈（用当前价而非信号价）
@@ -1878,6 +1874,32 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 
 	logInfo("executor", "[OCO] %s 成交价=%s 成交张数=%.4g SL=%s TP=%s 滑点=%.2f%%", symbol, formatPrice(fillPrice), fillSize, formatPrice(sl), formatPrice(tp), slippage)
 
+	// [2026-10-11 用户铁律] 止损保证金保障(一次性算清, 无副作用循环):
+	//   sl/tp 已是回测目标值(不收窄); 若名义杠杆下强平线放不下宽止损,
+	//   一次 AddPositionMargin 加保证金 → 失败则一次 SetLeverage 降杠杆(=自动补保证金),
+	//   使止损完整表达; 都失败(余额不足)则照挂目标止损+告警, 绝不平仓/绝不改窄。
+	//   [并发安全] 此处位于 lockOCOPlace 之前 —— 零锁状态下做网络调用(遵守"网络调用移出锁外")。
+	if myPos != nil && fillPrice > 0 && slPct > 0 {
+		ctValM := e.ctValOf(symbol)
+		notional := fillSize * fillPrice * ctValM
+		e.mu.RLock()
+		levI := myPos.Leverage
+		e.mu.RUnlock()
+		if levI <= 0 {
+			levI = 10
+		}
+		if effLev, okM := EnsureStopMargin(e.client, symbol, notional, levI, slPct); !okM {
+			logError("executor", "[保证金保障] %s 加保证金/降杠杆均失败(余额不足?), 止损%.2f%%照挂目标值+告警(强平线可能贴近止损, 最坏≈穿仓1.5x预算内)", symbol, slPct)
+		} else if effLev != levI {
+			logInfo("executor", "[保证金保障] %s 有效杠杆 %dx→%dx, 止损%.2f%%完整表达(强平线已推远)", symbol, levI, effLev, slPct)
+			e.mu.Lock()
+			if p, ok := e.positions[symbol]; ok && p == myPos {
+				p.Leverage = effLev
+			}
+			e.mu.Unlock()
+		}
+	}
+
 	// [2026-08-19 Fix] 不再预挂OCO，等限价单成交后再挂保护单
 	// [2026-08-19 修复P3] 查重失败≠无单：贸然挂可能双挂，两单都触发时第二单会在
 	// net模式下反向开仓。查询失败时本轮不挂，交重试链/看门狗处理。
@@ -2156,6 +2178,15 @@ func (e *Executor) reconcileByFillsTS(pos *Position) (float64, time.Time, bool) 
 // 锚不到(成交窗口滚出/查不到) 且无 EntryTime → fail-safe 不猜(调用方走 PENDING_RECONCILE)。
 func pickExitFromFills(fills []okx.Fill, pos *Position, nowMs int64) (float64, int64, bool) {
 	if pos == nil {
+		return 0, 0, false
+	}
+	// [2026-10-11 P1] 入价未知不挑价: EntryPrice=0 时 ±3%锚定/±20%偏离过滤会静默关闭,
+	//   且调用方 px/0=+Inf 记成盈利 → 连亏清零(10-11 事故同族)。fail-safe 不猜。
+	if pos.EntryPrice <= 0 {
+		return 0, 0, false
+	}
+	// [2026-10-11 P1] 方向未知不挑价: Side 空串时'平仓须反向'过滤恒真, 任意成交都能当平仓价。
+	if pos.Side != "buy" && pos.Side != "sell" {
 		return 0, 0, false
 	}
 	now := nowMs
@@ -2503,7 +2534,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 					// 查fills获取真实成交价记账（对齐51023分支）
 					time.Sleep(1 * time.Second)
 					// [吞错清理] fills查询失败此前静默(平仓价退0), 补上下文(symbol/操作名)
-					fills, fillsErr := e.client.GetFills(symbol)
+					fills, fillsErr := e.client.GetFills(symbol, 100) // [2026-10-11] 默认10条窗太小,活跃币真实成交会被挤出
 					if fillsErr != nil {
 						logWarn("executor", "[平仓] %s 查fills(51023对账平仓价)失败: %v", symbol, fillsErr)
 					}
@@ -2511,15 +2542,15 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 					exitTs := time.Time{}
 					nowMs := time.Now().UnixMilli()
 					if len(fills) > 0 {
-						for _, f := range fills {
-							if f.Symbol == symbol && nowMs-f.Timestamp < 60000 && f.Price > 0 {
-								exitPrice = f.Price
-								exitTs = time.UnixMilli(f.Timestamp)
-								break
-							}
+						// [2026-10-11 P1] 复用锚定版挑单(方向过滤+入场成交锚定+±20%偏离过滤),
+						//   替代旧裸60s时间窗内联循环(无方向/无入场下界→会把上一单或本单开仓成交
+						//   当平仓价, 盈亏记反→连亏冷却失效, 10-11 MAGIC 事故同族)。
+						if px, ts, ok := pickExitFromFills(fills, pos, nowMs); ok {
+							exitPrice = px
+							exitTs = time.UnixMilli(ts)
 						}
 					}
-					if exitPrice > 0 {
+					if exitPrice > 0 && pos.EntryPrice > 0 { // [2026-10-11 P1] 入价未知不猜盈亏(防 px/0=+Inf 记成盈利清连亏)
 						var pnl float64
 						if pos.Side == "buy" {
 							pnl = (exitPrice/pos.EntryPrice - 1) - e.fee*2
@@ -2537,7 +2568,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 					} else {
 						// 没有真实成交价就不编造盈亏（对齐正常平仓路径exitPrice<=0的处理）
 						// [2026-09-28 记账漏洞修复] 但不能零写库: 写 PENDING_RECONCILE 占位行。
-						logInfo("executor", "[平仓] %s %s 已平仓但成交价未知(fills无60秒内记录) 原因=%s 盈亏以OKX账单为准, 写PENDING占位行",
+						logInfo("executor", "[平仓] %s %s 已平仓但成交价或入价未知(锚定挑单失败/入价缺失) 原因=%s 盈亏以OKX账单为准, 写PENDING占位行",
 							symbol, pos.Side, reason)
 						if e.onCloseLog != nil {
 							e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", symbol, pos.Side, reason))
@@ -4269,6 +4300,7 @@ func (e *Executor) syncFromOKXOnce() error {
 			prep.entry = prep.curPx
 			prep.entryFromTk = true
 		}
+		slOK, tpOK := false, false
 		if prep.entry > 0 && allAlgosErr == nil {
 			for _, a := range allAlgos {
 				if fmt.Sprint(a["instId"]) != p.Symbol {
@@ -4277,24 +4309,29 @@ func (e *Executor) syncFromOKXOnce() error {
 				if v, ok := a["slTriggerPx"].(string); ok {
 					if slPx, e1 := strconv.ParseFloat(v, 64); e1 == nil && slPx > 0 {
 						prep.slPct = math.Abs(prep.entry-slPx) / prep.entry * 100
+						slOK = true
 					}
 				}
 				if v, ok := a["tpTriggerPx"].(string); ok {
 					if tpPx, e2 := strconv.ParseFloat(v, 64); e2 == nil && tpPx > 0 {
 						prep.tpPct = math.Abs(tpPx-prep.entry) / prep.entry * 100
+						tpOK = true
 					}
 				}
 				prep.fromAlgo = true
 				break
 			}
 		}
-		// [2026-10-11 P0-2尾] 保护单反查不到(手动开仓/老仓位/pos_stops缺失)时,
-		//   禁用 config 默认 2%/3% 假几何 —— TIA 假止损-3.82U / MAGIC 假止盈把大鱼收成
-		//   小鱼(0.09%)两起事故的共同出生地。换策略上限几何 SL=8%/TP=24%(3:1),
-		//   再由下方强平钳收窄(与开仓路径同族), 永不制造贴身假止损。
-		//   优先级: 保护单反查 > pos_stops(导入块覆盖) > 本兜底。
-		if !prep.fromAlgo {
-			prep.slPct, prep.tpPct = importFallbackStopsPct()
+		// [2026-10-11 P0-2尾] 任一腿拿不到真实触发价(反查全miss、或命中但该腿字段缺失/解析失败),
+		//   该腿换策略上限几何 SL=8%/TP=24% —— 绝不回落 config 默认 2%/3% 假几何
+		//   (TIA假止损-3.82U / MAGIC假止盈大鱼收小鱼 的出生地; 单侧缺失是旧修复的盲区:
+		//   只要 fromAlgo=true 旧代码就跳过兜底, 单腿保留 2%/3%)。pos_stops 命中时导入块仍会覆盖。
+		fbSL, fbTP := importFallbackStopsPct()
+		if !slOK {
+			prep.slPct = fbSL
+		}
+		if !tpOK {
+			prep.tpPct = fbTP
 		}
 		// 恢复仓 SL 夹进强平线内 —— 与 clampSLToLiquidation 同款纯计算(liqDist=(1/L−mmr)×100),
 		// 不在锁内调它(它会打"[止损自适应]"日志且 GetMMR 冷缓存走网络), 应用时在锁内打日志。

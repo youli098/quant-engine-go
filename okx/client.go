@@ -1969,6 +1969,45 @@ func (c *Client) SetLeverage(instID, lever, mgnMode string) error {
 	return setLeverageRespError(data)
 }
 
+// AddPositionMargin [2026-10-11 铁律] 逐仓加保证金(把强平线推远, 保障宽止损不被强平抢跑)。
+//
+//	POST /api/v5/account/position/margin-balance  {instId, posSide, type:"add", amt}
+//	posSide: 账户 net_mode → "net"; amt 为 USDT 数量(字符串)。
+//	双层错误码校验(code + data[0].sCode, 审计#sCode教训)。
+func (c *Client) AddPositionMargin(instID string, amt float64) error {
+	if amt <= 0 {
+		return fmt.Errorf("AddPositionMargin amt<=0: %g", amt)
+	}
+	body := map[string]string{
+		"instId": instID,
+		"posSide": "net",
+		"type":   "add",
+		"amt":    strconv.FormatFloat(amt, 'f', -1, 64),
+	}
+	data, err := c.doRequest("POST", "/api/v5/account/position/margin-balance", body)
+	if err != nil {
+		return err
+	}
+	var resp struct {
+		Code string                   `json:"code"`
+		Msg  string                   `json:"msg"`
+		Data []map[string]interface{} `json:"data"`
+	}
+	if json.Unmarshal(data, &resp) != nil {
+		return fmt.Errorf("AddPositionMargin 响应解析失败: %.200s", string(data))
+	}
+	if resp.Code != "0" {
+		return fmt.Errorf("AddPositionMargin 失败 code=%s msg=%s", resp.Code, resp.Msg)
+	}
+	if len(resp.Data) > 0 {
+		if sc, _ := resp.Data[0]["sCode"].(string); sc != "" && sc != "0" {
+			sm, _ := resp.Data[0]["sMsg"].(string)
+			return fmt.Errorf("AddPositionMargin 业务失败 sCode=%s sMsg=%s", sc, sm)
+		}
+	}
+	return nil
+}
+
 // ClosePosition 平仓（sz为空时全量平仓，否则指定数量）
 func (c *Client) ClosePosition(instID, mgnMode, posSide string, sz ...string) error {
 	body := map[string]string{

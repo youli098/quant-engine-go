@@ -10,7 +10,6 @@ import (
 
 
 func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPos int) int {
-	base := 10.0 // [2026-10-01 用户] 一般杠杆10左右(基准); 高确定性信号经conviction升到15
 	// 余额因子：钱越少杠杆越低(防小资金归零); 大资金更敢玩(本金厚, 单笔亏1%伤不筋骨)
 	balFactor := 1.0
 	if balance < 3 {
@@ -47,8 +46,10 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 			volFactor = 1.0
 		}
 	}
-	// [2026-10-01 用户] 杠杆分档: 一般10左右, 系统更确定能盈利(信号分数高)可开到15。
-	// 确定性映射: score 0.5→0分(杠杆10), score 1.0→满分(杠杆15), 线性。
+	// [2026-10-11 用户铁律] 杠杆动态 4~15x 按信号质量(一般~10, 高确定15, 弱信号4);
+	//   止损=回测最优几何(12×ATR封顶8%)雷打不动 —— 强平距放不下宽止损时由保证金层兜
+	//   (MarginTopUp 加保证金/降杠杆, 见 trade/sl_margin.go), 杠杆档不参与止损收窄。
+	//   确定性映射: score 0.5→4x, score 1.0→15x, 线性。
 	conviction := 0.0
 	if sig != nil {
 		conviction = (sig.Score - 0.5) / 0.5
@@ -59,21 +60,10 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 			conviction = 1
 		}
 	}
-	lever := base + 5.0*conviction // 10~15
+	lever := 4.0 + 11.0*conviction // 4~15
 	lever *= balFactor * posFactor * volFactor
-	// [2026-09-30] 杠杆让位止损(用户: 杠杆必须动态+止损要放宽): 动态因子不动, 但杠杆被"止损所需空间"封顶。
-	// 止损=8×ATR(封顶8%, 与sl_atr8/sl_cap8口径一致)必须放进强平距离内, 否则先强平后止损
-	// (ONE案例: SL挂强平外=白挂+罚款1.73U; LIT案例: 15x下止损被压到5%档9分钟被噪音扫掉)。
-	// 例: ATR=3%→止损8%顶格→杠杆自动≤9x(强平距~11%>8%从容); ATR=0.5%→止损4%→15x不受限。
-	if sig != nil && sig.AtrPct > 0 {
-		slWant := math.Min(sig.AtrPct*8.0/100.0, 0.08) // 目标止损宽度(小数)
-		if levCapForSL := math.Floor(1.0/(slWant*1.2 + 0.005)); levCapForSL < lever {
-			lever = levCapForSL
-		}
-	}
-	// 杠杆优先，止损跟着杠杆走（不反过来用SL卡杠杆）。
-	// clampSLToLiquidation 会在开仓时根据实际杠杆自适应SL宽度。
-	const maxLeverHard = 15.0 // [2026-10-01 用户] 一般10左右, 高确定性可到15 → 硬顶15(确定性封顶)
+	// 杠杆优先级: 质量档(4~15)×动态因子, 硬顶15。
+	const maxLeverHard = 15.0 // [2026-10-11 用户] 杠杆4-15动态, 硬顶15
 	if lever > maxLeverHard {
 		lever = maxLeverHard
 	}
