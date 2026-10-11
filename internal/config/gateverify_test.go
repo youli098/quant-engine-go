@@ -21,7 +21,7 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	if rc.UsOpenStockBlock != "" { t.Fatalf("美股币全天禁应已摘除(改用新窗): %q", rc.UsOpenStockBlock) }
 	if rc.UsOpenStockBlockSummer != "21:20-07:00" { t.Fatalf("美股币夏令窗未生效: %q", rc.UsOpenStockBlockSummer) }
 	if rc.UsOpenStockBlockWinter != "22:20-07:00" { t.Fatalf("美股币冬令窗未生效: %q", rc.UsOpenStockBlockWinter) }
-	if rc.UsOpenStockBlockWeekend != "23:00-07:00" { t.Fatalf("美股币周末窗未生效: %q", rc.UsOpenStockBlockWeekend) }
+	if rc.UsOpenStockBlockWeekend != "00:00-24:00" { t.Fatalf("美股币周末全禁未生效: %q", rc.UsOpenStockBlockWeekend) }
 	if rc.StockPanicBreadthPct != 0.7 { t.Fatalf("灾难闸未生效: %.2f", rc.StockPanicBreadthPct) }
 	if rc.UsOpenBlockWeekend != "23:00-06:00" { t.Fatalf("周末窗未生效: %q", rc.UsOpenBlockWeekend) }
 	if rc.NightMom24Pct != 3.0 || rc.NightMom24Hours != "23:00-06:00" { t.Fatalf("night_mom24未生效: %q %.1f", rc.NightMom24Hours, rc.NightMom24Pct) }

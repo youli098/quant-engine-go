@@ -342,7 +342,7 @@ REGISTRY = [
     ('美股币全天禁已摘', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": ""'),
     ('美股币夏令窗21:20-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "21:20-07:00"'),
     ('美股币冬令窗22:20-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "22:20-07:00"'),
-    ('美股币周末窗23:00-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "23:00-07:00"'),
+    ('美股币周末全禁', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "00:00-24:00"'),
     ('灾难闸70%', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.7'),
     ('晚间闸23:00统一', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "23:00-06:00"'),
     ('冬令晚间闸22:20', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "23:00-06:00"'),
@@ -426,7 +426,7 @@ FLEX_GATES_EXPECTED = {
     'us_open_stock_block': '',  # [2026-10-11 美股放开] 全天禁已摘, 改三窗自动
     'us_open_stock_block_summer': '21:20-07:00',   # 夏令窗(07:00-21:20可开), DST自动
     'us_open_stock_block_winter': '22:20-07:00',   # 冬令窗(07:00-22:20可开)
-    'us_open_stock_block_weekend': '23:00-07:00',  # 周末窗(美股休市, 21:20-23:00放)
+    'us_open_stock_block_weekend': '00:00-24:00',  # [10-11 判决] 周末美股停开(薄盘口尾部风险>机器薄利)
     'stock_panic_breadth_pct': 0.7,                # [灾难闸] 板块24h上涨占比>70%禁空
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl

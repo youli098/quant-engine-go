@@ -19,10 +19,10 @@ func sig(sym string, side contract.Side) *contract.Signal {
 }
 
 // TestStockBlockGate_夏冬令周末自动 [2026-10-11 美股放开] 美股币时段闸:
-// 夏令07:00-21:20可开 / 冬令07:00-22:20 / 周末07:00-23:00 — 只管美股币, 加密零影响。
+// 夏令07:00-21:20可开 / 冬令07:00-22:20 / 周末全禁 [10-11 判决] — 只管美股币, 加密零影响。
 func TestStockBlockGate_夏冬令周末自动(t *testing.T) {
 	g := stockTokenBlockGate{
-		summer: "21:20-07:00", winter: "22:20-07:00", weekend: "23:00-07:00",
+		summer: "21:20-07:00", winter: "22:20-07:00", weekend: "00:00-24:00",
 	}
 	cases := []struct {
 		name string
@@ -37,8 +37,10 @@ func TestStockBlockGate_夏冬令周末自动(t *testing.T) {
 		{"夏工作日 06:59 禁", msBJ(2026, 7, 15, 6, 59), "UNH-USDT-SWAP", false},
 		{"冬工作日 21:30 开(冬令窗22:20才收)", msBJ(2026, 12, 10, 21, 30), "TSLA-USDT-SWAP", true},
 		{"冬工作日 22:30 禁", msBJ(2026, 12, 10, 22, 30), "TSLA-USDT-SWAP", false},
-		{"周六 22:30 开(周末窗23:00才收)", msBJ(2026, 7, 18, 22, 30), "UNH-USDT-SWAP", true},
+		{"周六 22:30 禁(周末全禁 [10-11 判决])", msBJ(2026, 7, 18, 22, 30), "UNH-USDT-SWAP", false},
+		{"周六 12:00 禁(周末全禁)", msBJ(2026, 7, 18, 12, 0), "UNH-USDT-SWAP", false},
 		{"周六 23:30 禁", msBJ(2026, 7, 18, 23, 30), "UNH-USDT-SWAP", false},
+		{"周日午 禁(周末全禁)", msBJ(2026, 7, 19, 12, 0), "UNH-USDT-SWAP", false},
 		{"周一凌晨01:00 禁(会话日=周日→周末窗)", msBJ(2026, 7, 20, 1, 0), "UNH-USDT-SWAP", false},
 		{"周五夜23:30 禁(工作日规则)", msBJ(2026, 7, 17, 23, 30), "UNH-USDT-SWAP", false},
 		{"加密币 22:00 放行(分家证据)", msBJ(2026, 7, 15, 22, 0), "BTC-USDT-SWAP", true},
