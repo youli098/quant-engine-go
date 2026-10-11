@@ -2208,6 +2208,14 @@ func pickExitFromFills(fills []okx.Fill, pos *Position, nowMs int64) (float64, i
 	return 0, 0, false
 }
 
+// importFallbackStopsPct [2026-10-11 P0-2尾] 恢复仓双源(保护单反查/pos_stops)都拿不到
+// 真实触发价时的兜底几何: 策略上限 SL=8%/TP=24%(3:1, 与验证口径同族: SL=min(12×ATR,8%)的
+// 上限值 + TP/SL≈3)。禁用 config 默认 2%/3% —— 那是 TIA 假止损(-3.82U) 与 MAGIC 假止盈
+// (大鱼收成小鱼) 两起事故的共同出生地。SL 再由强平钳(0.85×保守强平距)收窄后挂出。
+func importFallbackStopsPct() (slPct, tpPct float64) {
+	return 8.0, 24.0
+}
+
 // recordGhostClose 幽灵仓记账: 平仓请求失败但 OKX 端已被 OCO/强平平掉时，
 // 查 fills 补记真实盈亏到 trades.db 并计入连亏冷却。
 // ★ [2026-09-22 修复] 之前该路径只删本地记录 -> trades.db 漏记 + 连亏冷却漏计
@@ -4279,6 +4287,14 @@ func (e *Executor) syncFromOKXOnce() error {
 				prep.fromAlgo = true
 				break
 			}
+		}
+		// [2026-10-11 P0-2尾] 保护单反查不到(手动开仓/老仓位/pos_stops缺失)时,
+		//   禁用 config 默认 2%/3% 假几何 —— TIA 假止损-3.82U / MAGIC 假止盈把大鱼收成
+		//   小鱼(0.09%)两起事故的共同出生地。换策略上限几何 SL=8%/TP=24%(3:1),
+		//   再由下方强平钳收窄(与开仓路径同族), 永不制造贴身假止损。
+		//   优先级: 保护单反查 > pos_stops(导入块覆盖) > 本兜底。
+		if !prep.fromAlgo {
+			prep.slPct, prep.tpPct = importFallbackStopsPct()
 		}
 		// 恢复仓 SL 夹进强平线内 —— 与 clampSLToLiquidation 同款纯计算(liqDist=(1/L−mmr)×100),
 		// 不在锁内调它(它会打"[止损自适应]"日志且 GetMMR 冷缓存走网络), 应用时在锁内打日志。

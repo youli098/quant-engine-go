@@ -72,3 +72,15 @@ func TestPickExitFromFills_偏离过滤(t *testing.T) {
 		t.Fatal("偏离>20% 的成交价必须拒收")
 	}
 }
+
+// TestImportFallbackStopsPct [2026-10-11 P0-2尾] 双源全失时兜底几何必须是策略上限族
+// (SL=8%/TP=24%), 严禁退回默认 2%/3% 假几何(TIA假止损/MAGIC假止盈事故)。
+func TestImportFallbackStopsPct(t *testing.T) {
+	sl, tp := importFallbackStopsPct()
+	if sl != 8.0 || tp != 24.0 {
+		t.Fatalf("兜底几何被改: SL=%v TP=%v (应为8/24)", sl, tp)
+	}
+	if sl <= 3.0 || tp <= 5.0 {
+		t.Fatalf("兜底几何疑似退回假默认(2/3): SL=%v TP=%v", sl, tp)
+	}
+}
