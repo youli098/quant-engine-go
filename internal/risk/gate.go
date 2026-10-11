@@ -57,6 +57,10 @@ type Config struct {
 	NightMom24Hours    string  `json:"night_mom24_hours"`     // [night_mom24] 夜段拉盘币禁空时段 "23:00-06:00"
 	NightMom24Pct      float64 `json:"night_mom24_pct"`       // 24h涨幅>该值禁空; 0=off
 	UsOpenStockBlock   string  `json:"us_open_stock_block"`   // [10-07] 美股代币时段禁开(多空全禁) "21:20-23:00"
+	UsOpenStockBlockSummer string  `json:"us_open_stock_block_summer"` // [2026-10-11 美股放开] 美股币夏令禁开窗(优先于 UsOpenStockBlock), DST自动
+	UsOpenStockBlockWinter string  `json:"us_open_stock_block_winter"` // 美股币冬令禁开窗(美股22:30开→22:20收工)
+	UsOpenStockBlockWeekend string `json:"us_open_stock_block_weekend"` // 美股币周末窗(美股休市, 21:20-23:00可放)
+	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"` // [灾难闸 2026-10-11] 美股币板块24h上涨占比>该值禁空; 0=off
 	UsOpenBlockSummer  string  `json:"us_open_block_summer"`  // [10-08] 夏令晚间闸 "21:20-06:00"
 	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸 "22:20-06:00"(美股22:30开)
 	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // [10-09] 周末窗 "23:00-06:00"(美股休市)
@@ -91,7 +95,8 @@ func NewPipeline(cfg Config) *Pipeline {
 		lossCooldownGate{on: cfg.LossCooldown}, // [P1-D3] n/bars 死字段已删; 生效值=executor env LOSS_STREAK_N/CD_H
 		usOpenBlockGate{spec: cfg.UsOpenBlock},                                                                       // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
 		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct},                                           // [10-07] 夜段拉盘币禁空
-		stockTokenBlockGate{hours: cfg.UsOpenStockBlock},                                                             // [10-07] 美股代币时段禁开
+		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
+		stockPanicGate{pct: cfg.StockPanicBreadthPct},                                                                                            // [灾难闸 2026-10-11] 美股币板块普涨禁空
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸
 		// vol/chase 默认配置控制, 实现见 gate_optional.go
 		volGateKGate{k: cfg.VolGateK},

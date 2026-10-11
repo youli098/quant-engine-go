@@ -351,7 +351,16 @@ func (g nightMom24Gate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 //
 //	证据(真账21-23: 32笔, 80%出血在美股类-19.3U; 机器两时代留非美股单+5.4%/+7.1%)。
 //	机制: 美股开盘买盘灌入山寨拉盘打损(SPCX/APP 21:37 死法)。清单含未上市股票代币(SPCX等)。
-type stockTokenBlockGate struct{ hours string }
+// stockTokenBlockGate [10-07→2026-10-11 美股放开] 美股币时段闸(只管美股币, 加密不受影响)。
+//	三窗自动: 夏令/冬令按 usDST 切换(美股21:30开→夏21:20收工 / 22:30开→冬22:20收工),
+//	周末=美股休市窗(21:20-23:00可放)。会话日: 0点后属昨晚(周五夜=工作日规则)。
+//	新键(summer/winter/weekend) 优先; 未配时回退旧键 hours(全年单窗, 兼容旧行为)。
+//	坏串一律 fail-closed。
+type stockTokenBlockGate struct {
+	hours          string // 旧键: 全年单窗
+	summer, winter string // 夏/冬令禁开窗 (DST 自动)
+	weekend        string // 周末窗 (美股休市)
+}
 
 var stockTokenSet = map[string]bool{
 	"ARM": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
@@ -413,27 +422,71 @@ var stockTokenSet = map[string]bool{
 }
 
 func (g stockTokenBlockGate) Name() string  { return "us_open_stock_block" }
-func (g stockTokenBlockGate) Enabled() bool { return g.hours != "" }
+func (g stockTokenBlockGate) Enabled() bool { return g.hours != "" || g.summer != "" || g.winter != "" || g.weekend != "" }
 func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
-	if g.hours == "" {
+	base := strings.TrimSuffix(sig.Symbol, "-USDT-SWAP")
+	if !stockTokenSet[base] {
+		return true, "" // 加密币不进本闸
+	}
+	nowMs := gateNowMs(ctx) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
+	t := time.UnixMilli(nowMs).In(AsiaShanghai)
+	m := t.Hour()*60 + t.Minute()
+	spec, tag := g.hours, "全年"
+	if g.summer != "" || g.winter != "" || g.weekend != "" {
+		sd := t
+		if t.Hour() < 7 { // 美股币 07:00 开门 → 会话日 0 点后属昨晚(周五夜=工作日规则)
+			sd = t.AddDate(0, 0, -1)
+		}
+		spec, tag = g.winter, "冬令"
+		if sd.Weekday() == time.Saturday || sd.Weekday() == time.Sunday {
+			spec, tag = g.weekend, "周末"
+		} else if usDST(nowMs) {
+			spec, tag = g.summer, "夏令"
+		}
+	}
+	if spec == "" {
+		return true, ""
+	}
+	for _, seg := range strings.Split(spec, ",") {
+		a, b, ok := parseHHMMRange(seg)
+		if !ok {
+			return false, "us_open_stock_block " + tag + " 窗口串解析失败(禁开): " + seg // [P1-D2] 坏串 fail-closed
+		}
+		if inWindow(a, b, m) {
+			return false, "us_open_stock_block " + tag + " 美股代币" + base + " 落在" + seg + "禁开窗"
+		}
+	}
+	return true, ""
+}
+
+// stockPanicGate [灾难闸 2026-10-11] 美股币板块普涨禁空: 板块24h上涨占比 > pct → 拒空。
+// 回测(15个月1547笔, disaster_gate_bt.py): 最差日-34.2%→-22.1%, 总收益-11%, 每笔+20%。
+// 只管美股币空单 — 加密/多单零影响。广度未知 fail-open(空头侧惯例, 同 BTC30d 未知)。
+type stockPanicGate struct{ pct float64 }
+
+func (g stockPanicGate) Name() string  { return "stock_panic_breadth" }
+func (g stockPanicGate) Enabled() bool { return g.pct > 0 }
+func (g stockPanicGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if g.pct <= 0 || sig.Side != contract.SideSell {
 		return true, ""
 	}
 	base := strings.TrimSuffix(sig.Symbol, "-USDT-SWAP")
 	if !stockTokenSet[base] {
 		return true, ""
 	}
-	t := time.UnixMilli(gateNowMs(ctx)).In(AsiaShanghai) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
-	m := t.Hour()*60 + t.Minute()
-	for _, seg := range strings.Split(g.hours, ",") {
-		a, b, ok := parseHHMMRange(seg)
-		if !ok {
-			return false, "us_open_stock_block 窗口串解析失败(禁开): " + seg // [P1-D2] 坏串 fail-closed
-		}
-		if inWindow(a, b, m) {
-			return false, "us_open_stock_block 美股代币" + base + " 落在" + seg + "禁开窗"
-		}
+	if !ctx.StockBreadthOK {
+		return true, "" // 空头侧未知 fail-open
+	}
+	if ctx.StockBreadth24h > g.pct {
+		return false, fmt.Sprintf("灾难闸 美股板块24h上涨占比%.0f%%>%.0f%% 禁空",
+			ctx.StockBreadth24h*100, g.pct*100)
 	}
 	return true, ""
+}
+
+// IsStockToken 合约(裸名或-USDT-SWAP全名)是否美股代币 — 与闸同源集合, 供引擎侧广度统计用。
+func IsStockToken(sym string) bool {
+	return stockTokenSet[strings.TrimSuffix(sym, "-USDT-SWAP")]
 }
 
 // usOpenDstGate [10-08] 冬夏令自动切换的晚间闸: 按交易时刻自动判断美国是否夏令时,

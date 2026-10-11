@@ -1,0 +1,95 @@
+package risk
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"quant-engine/internal/contract"
+)
+
+// msBJ 北京时间 → 毫秒时间戳 (y=年, mo=月, d=日, h=北京时, mi=分)
+func msBJ(y, mo, d, h, mi int) int64 {
+	return time.Date(y, time.Month(mo), d, h, mi, 0, 0, time.UTC).
+		Add(-8 * time.Hour).UnixMilli()
+}
+
+func sig(sym string, side contract.Side) *contract.Signal {
+	return &contract.Signal{Symbol: sym, Side: side}
+}
+
+// TestStockBlockGate_夏冬令周末自动 [2026-10-11 美股放开] 美股币时段闸:
+// 夏令07:00-21:20可开 / 冬令07:00-22:20 / 周末07:00-23:00 — 只管美股币, 加密零影响。
+func TestStockBlockGate_夏冬令周末自动(t *testing.T) {
+	g := stockTokenBlockGate{
+		summer: "21:20-07:00", winter: "22:20-07:00", weekend: "23:00-07:00",
+	}
+	cases := []struct {
+		name string
+		ms   int64
+		sym  string
+		want bool // true=放行
+	}{
+		{"夏工作日 21:00 开", msBJ(2026, 7, 15, 21, 0), "UNH-USDT-SWAP", true},
+		{"夏工作日 21:30 禁", msBJ(2026, 7, 15, 21, 30), "UNH-USDT-SWAP", false},
+		{"夏工作日 12:00 开", msBJ(2026, 7, 15, 12, 0), "UNH-USDT-SWAP", true},
+		{"夏工作日 07:00 开(整点开门)", msBJ(2026, 7, 15, 7, 0), "UNH-USDT-SWAP", true},
+		{"夏工作日 06:59 禁", msBJ(2026, 7, 15, 6, 59), "UNH-USDT-SWAP", false},
+		{"冬工作日 21:30 开(冬令窗22:20才收)", msBJ(2026, 12, 10, 21, 30), "TSLA-USDT-SWAP", true},
+		{"冬工作日 22:30 禁", msBJ(2026, 12, 10, 22, 30), "TSLA-USDT-SWAP", false},
+		{"周六 22:30 开(周末窗23:00才收)", msBJ(2026, 7, 18, 22, 30), "UNH-USDT-SWAP", true},
+		{"周六 23:30 禁", msBJ(2026, 7, 18, 23, 30), "UNH-USDT-SWAP", false},
+		{"周一凌晨01:00 禁(会话日=周日→周末窗)", msBJ(2026, 7, 20, 1, 0), "UNH-USDT-SWAP", false},
+		{"周五夜23:30 禁(工作日规则)", msBJ(2026, 7, 17, 23, 30), "UNH-USDT-SWAP", false},
+		{"加密币 22:00 放行(分家证据)", msBJ(2026, 7, 15, 22, 0), "BTC-USDT-SWAP", true},
+	}
+	for _, c := range cases {
+		ctx := contract.MarketCtx{Backtest: true, NowMs: c.ms}
+		got, why := g.Allow(sig(c.sym, contract.SideSell), nil, ctx)
+		if got != c.want {
+			t.Errorf("%s: got=%v want=%v why=%q", c.name, got, c.want, why)
+		}
+		if !got && !strings.Contains(why, "us_open_stock_block") {
+			t.Errorf("%s: 拦截理由应含闸名, got=%q", c.name, why)
+		}
+	}
+	// 旧键回退(全年单窗)
+	g2 := stockTokenBlockGate{hours: "00:00-24:00"}
+	if got, _ := g2.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, contract.MarketCtx{Backtest: true, NowMs: msBJ(2026, 7, 15, 12, 0)}); got {
+		t.Error("旧键全天禁应拦")
+	}
+	if got, _ := g2.Allow(sig("BTC-USDT-SWAP", contract.SideSell), nil, contract.MarketCtx{Backtest: true, NowMs: msBJ(2026, 7, 15, 12, 0)}); !got {
+		t.Error("旧键不应拦加密币")
+	}
+}
+
+// TestStockPanicGate_灾难闸 [2026-10-11] 板块普涨禁空: 只管美股币空单, 阈值严格大于才拦。
+func TestStockPanicGate_灾难闸(t *testing.T) {
+	g := stockPanicGate{pct: 0.70}
+	mk := func(br float64, ok bool) contract.MarketCtx {
+		return contract.MarketCtx{Backtest: true, NowMs: msBJ(2026, 7, 15, 12, 0),
+			StockBreadth24h: br, StockBreadthOK: ok}
+	}
+	if got, _ := g.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, mk(0.71, true)); got {
+		t.Error("广度71%>70% 应拦空")
+	}
+	if got, _ := g.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, mk(0.69, true)); !got {
+		t.Error("广度69% 应放行")
+	}
+	if got, _ := g.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, mk(0.70, true)); !got {
+		t.Error("恰好70% 应放行(严格>)")
+	}
+	if got, _ := g.Allow(sig("UNH-USDT-SWAP", contract.SideBuy), nil, mk(0.99, true)); !got {
+		t.Error("多单不受灾难闸影响")
+	}
+	if got, _ := g.Allow(sig("BTC-USDT-SWAP", contract.SideSell), nil, mk(0.99, true)); !got {
+		t.Error("加密币不受灾难闸影响(分家证据)")
+	}
+	if got, _ := g.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, mk(0.99, false)); !got {
+		t.Error("广度未知应 fail-open")
+	}
+	gOff := stockPanicGate{pct: 0}
+	if got, _ := gOff.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, mk(0.99, true)); !got {
+		t.Error("pct=0 闸应关闭")
+	}
+}

@@ -100,6 +100,11 @@ type MarketCtx struct {
 	// Btc30dOK=false = 未知(预热/API失败): 多头 fail-closed, 空头 fail-open。
 	Btc30dChg float64
 	Btc30dOK  bool
+	// StockBreadth24h 美股币板块24h上涨占比 [灾难闸 2026-10-11] (engine/stock_breadth.go 灌入,
+	//   口径=有效对中 close[t]>close[t-288] 的美股币占比)。>阈值=板块集体拉爆,美股币空单禁开。
+	// StockBreadthOK=false=未知(预热): 空头侧 fail-open(与 Btc30dOK 同惯例)。
+	StockBreadth24h float64
+	StockBreadthOK  bool
 	// Coin30dChg 本币30天趋势 (同口径)。[S3] 空单裁判=BTC涨 且 本币涨 才收紧 (双涨)。
 	// Coin30dOK=false → fail-open (按非涨处理, 不收紧)。
 	Coin30dChg float64

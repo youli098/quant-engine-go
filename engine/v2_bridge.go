@@ -51,6 +51,8 @@ type V2Bridge struct {
 
 	// [S3 2026-10-01] 每币30d趋势供给器 (engine.coinTrendBook 注入)。
 	coinTrendFn func(sym string) (float64, bool)
+	// [灾难闸 2026-10-11] 美股币板块广度供给器 (engine/stock_breadth.go 注入)。
+	stockBreadthFn func(int64) (float64, bool)
 }
 
 // SetCoinTrendProvider 注入每币趋势供给 (engine/coin_trend.go)。
@@ -59,6 +61,14 @@ func (b *V2Bridge) SetCoinTrendProvider(fn func(string) (float64, bool)) {
 		return
 	}
 	b.coinTrendFn = fn
+}
+
+// SetStockBreadthProvider [灾难闸 2026-10-11] 注入美股币板块广度供给 (engine/stock_breadth.go)。
+func (b *V2Bridge) SetStockBreadthProvider(fn func(int64) (float64, bool)) {
+	if b == nil {
+		return
+	}
+	b.stockBreadthFn = fn
 }
 
 // SetBtcTrend 引擎侧趋势簿灌入 (refreshBtcTrend 成功后调用)。
@@ -271,6 +281,7 @@ func (e *Engine) SetV2Bridge(b *V2Bridge) {
 	//   → b.coinTrendFn 恒 nil → ctx.Coin30dOK 恒 false → upBoth 恒 false
 	//   → pickThr 双涨收紧 (thrUp) 永不触发 (S3 裁判整体失效)。在此接线, 同包直取趋势簿。
 	b.SetCoinTrendProvider(e.coinTrend.get)
+	b.SetStockBreadthProvider(e.StockBreadth24h) // [灾难闸 2026-10-11] 美股币板块广度
 	if b.Active() {
 		e.addLog("[v2桥] internal/strategies + risk.Pipeline 已接入生产扫描")
 		e.addLog("[v2桥] 本币30d趋势已接线 (S3 双涨裁判: BTC30d涨 且 本币30d涨 → thrUp 收紧)")
@@ -459,6 +470,10 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 	if b.coinTrendFn != nil {
 		coinChg, coinOK = b.coinTrendFn(symbol)
 	}
+	sbVal, sbOK := 0.0, false // [灾难闸 2026-10-11] 美股币板块广度
+	if b.stockBreadthFn != nil {
+		sbVal, sbOK = b.stockBreadthFn(nowMs)
+	}
 	return contract.MarketCtx{
 		Symbol:     symbol,
 		NowMs:      nowMs,
@@ -469,6 +484,8 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 		PoolRet24h: b.poolRegime(),
 		Btc30dChg:  btcChg,
 		Btc30dOK:   btcOK,
+		StockBreadth24h: sbVal,
+		StockBreadthOK:  sbOK,
 		Coin30dChg: coinChg,
 		Coin30dOK:  coinOK,
 		Price:      currentPrice,

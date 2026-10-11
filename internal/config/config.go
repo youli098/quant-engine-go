@@ -64,8 +64,12 @@ type Gates struct {
 	UsOpenBlock        string  `json:"us_open_block"`         // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
 	NightMom24Hours    string  `json:"night_mom24_hours"`     // [night_mom24] 夜段拉盘币禁空时段
 	NightMom24Pct      float64 `json:"night_mom24_pct"`       // 24h涨幅>该值夜段禁空; 0=off
-	UsOpenStockBlock   string  `json:"us_open_stock_block"`   // [10-07] 美股代币时段禁开
-	UsOpenBlockSummer  string  `json:"us_open_block_summer"`  // [10-08] 夏令晚间闸
+	UsOpenStockBlock   string  `json:"us_open_stock_block"`
+	UsOpenStockBlockSummer string  `json:"us_open_stock_block_summer"`
+	UsOpenStockBlockWinter string  `json:"us_open_stock_block_winter"`
+	UsOpenStockBlockWeekend string `json:"us_open_stock_block_weekend"`
+	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"`
+	UsOpenBlockSummer  string  `json:"us_open_block_summer"`
 	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸
 	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // 周末窗
 }
@@ -122,6 +126,10 @@ func (f *Flex) Risk() risk.Config {
 		NightMom24Hours:    f.Gates.NightMom24Hours,
 		NightMom24Pct:      f.Gates.NightMom24Pct,
 		UsOpenStockBlock:   f.Gates.UsOpenStockBlock,
+		UsOpenStockBlockSummer: f.Gates.UsOpenStockBlockSummer,
+		UsOpenStockBlockWinter: f.Gates.UsOpenStockBlockWinter,
+		UsOpenStockBlockWeekend: f.Gates.UsOpenStockBlockWeekend,
+		StockPanicBreadthPct: f.Gates.StockPanicBreadthPct,
 		UsOpenBlockSummer:  f.Gates.UsOpenBlockSummer,
 		UsOpenBlockWinter:  f.Gates.UsOpenBlockWinter,
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,
