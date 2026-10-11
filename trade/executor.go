@@ -2140,11 +2140,48 @@ func (e *Executor) reconcileByFillsTS(pos *Position) (float64, time.Time, bool) 
 	if err != nil || len(fills) == 0 {
 		return 0, time.Time{}, false
 	}
-	now := time.Now().UnixMilli()
-	// [P2-12] 时间下界=入场后(排除上一轮平仓的旧成交), 合格成交中取最早(本笔的平仓成交)
+	px, ts, ok := pickExitFromFills(fills, pos, time.Now().UnixMilli())
+	if !ok {
+		return 0, time.Time{}, false
+	}
+	return px, time.UnixMilli(ts), true
+}
+
+// pickExitFromFills [2026-10-11 P0] 从成交记录挑本单平仓成交(纯函数, 可单测)。
+// 成交自我锚定, 不再依赖 pos.EntryTime(同步路径常缺→下界失效):
+//   旧bug: tmp.Position 不带 EntryTime → entryMs=0 → "取最早反向成交"命中上一单的
+//   平仓成交(MAGIC 10-11 12:13 出=0.09839 被两次补记复用) → 大亏记成盈利(+0.97%/+2.06%)
+//   → 连亏计数清零 → 6h冷却失效 → 42分钟连开4单(-20U)。
+// 锚定法: 入场成交=最后同向且价≈入价(±3%)的成交, 平仓成交=其后第一笔反向成交。
+// 锚不到(成交窗口滚出/查不到) 且无 EntryTime → fail-safe 不猜(调用方走 PENDING_RECONCILE)。
+func pickExitFromFills(fills []okx.Fill, pos *Position, nowMs int64) (float64, int64, bool) {
+	if pos == nil {
+		return 0, 0, false
+	}
+	now := nowMs
 	entryMs := int64(0)
 	if !pos.EntryTime.IsZero() {
-		entryMs = pos.EntryTime.UnixMilli()
+		entryMs = pos.EntryTime.UnixMilli() // 兜底下界(入价锚定失败时用)
+	}
+	anchTs := int64(0)
+	for _, f := range fills {
+		if f.Symbol != pos.Symbol || f.Side != pos.Side || f.Price <= 0 || now-f.Timestamp >= 86400000 {
+			continue
+		}
+		if pos.EntryPrice > 0 {
+			dev := (f.Price - pos.EntryPrice) / pos.EntryPrice * 100
+			if dev > 3 || dev < -3 { // 入场成交价≈入价(±3%滑点内)
+				continue
+			}
+		}
+		if f.Timestamp > anchTs {
+			anchTs = f.Timestamp
+		}
+	}
+	if anchTs > 0 {
+		entryMs = anchTs // 锚定成功: 严格取本单入场成交之后
+	} else if entryMs == 0 {
+		return 0, 0, false // 无锚又无入场时刻 → 不猜
 	}
 	bestPx, bestTs := 0.0, int64(0)
 	for _, f := range fills {
@@ -2166,9 +2203,9 @@ func (e *Executor) reconcileByFillsTS(pos *Position) (float64, time.Time, bool) 
 		}
 	}
 	if bestTs > 0 {
-		return bestPx, time.UnixMilli(bestTs), true
+		return bestPx, bestTs, true
 	}
-	return 0, time.Time{}, false
+	return 0, 0, false
 }
 
 // recordGhostClose 幽灵仓记账: 平仓请求失败但 OKX 端已被 OCO/强平平掉时，
