@@ -790,8 +790,10 @@ func (c *Client) GetMMR(instID string, targetSz ...float64) float64 {
 	tiers, ok := c.getMMRTiers(instID)
 	if !ok {
 		// [审计#13] 失败不写缓存，返回保守默认但不污染 1 小时
-		logError("client", "[okx][审计#13] GetMMR %s(目标%.4g张) 拉tier失败，返回保守 0.02 且不缓存", instID, sz)
-		return 0.02
+		// [2026-10-11 P0] 保守默认 0.02→0.06: 0.02 低于真实维持率(实测 2-6%) 是激进方向,
+		//   会让强平距高估、止损钳松、贴强平被抢跑。保守 = 取实测上限。
+		logError("client", "[okx][审计#13] GetMMR %s(目标%.4g张) 拉tier失败，返回保守 0.06 且不缓存", instID, sz)
+		return 0.06
 	}
 	mmr := selectMMR(tiers, sz)
 	c.mmrMu.Lock()
@@ -850,10 +852,13 @@ func (c *Client) getMMRTiers(instID string) ([]mmrTier, bool) {
 // 上档 mmr 更高 = 强平距离算更紧, 宁紧勿松。
 func selectMMR(tiers []mmrTier, sz float64) float64 {
 	if len(tiers) == 0 {
-		return 0.02
+		return 0.06 // [2026-10-11 P0] 保守方向: 真实维持率 2-6%(实测 MAGIC 强平隐含~6%), 0.02 会高估强平距
 	}
 	if sz <= 0 {
-		return tiers[0].MMR
+		// [2026-10-11 P0] 未知张数取最高档(最大 mmr=最短强平距=最保守), 不再取 tiers[0]
+		//   (旧bug: 5个调用点全不传张数 → 永远第1档2% → 强平距高估40% → 止损贴强平被抢跑,
+		//    MAGIC 10-11 12:59 逐仓9x 估算强平距9.11% 实际~5.1% 就爆的真凶)
+		return tiers[len(tiers)-1].MMR
 	}
 	for _, t := range tiers {
 		if sz >= t.MinSz && (t.MaxSz == 0 || sz < t.MaxSz) {

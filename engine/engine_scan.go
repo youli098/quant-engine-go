@@ -511,7 +511,7 @@ func (e *Engine) scanCycle() {
 			//   最坏亏损 3.1%/9.0%/7.1% 乱跳。现口径: 最坏亏损(含 RISK_SLIP_K 穿仓)恒 ≤
 			//   MAX_RISK_PCT×权益; 尺寸恒等 min(预算配仓, 风险配仓) —— 本块只砍不加,
 			//   预算配仓(dynamicMargin→size)是结构上的硬顶, 除法放大在结构上不存在。
-			effLev, finalSL := e.executor.PreviewFinalSL(c.symbol, lever, c.sig.SLPct)
+			effLev, finalSL := e.executor.PreviewFinalSL(c.symbol, lever, c.sig.SLPct, size)
 			sizeAtFill := size
 			if effLev > 0 && effLev != lever {
 				sizeAtFill = size * float64(effLev) / float64(lever) // 与 OpenPosition 杠杆封顶等比换算同款(保证金不变)

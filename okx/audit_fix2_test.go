@@ -511,8 +511,8 @@ func TestGetMMR_按目标sz选tier(t *testing.T) {
 	if v := c.GetMMR("T-USDT-SWAP", 100); v != 0.005 {
 		t.Fatalf("边界 100 张归上一档(保守取更高 mmr=0.005), got %v", v)
 	}
-	if v := c.GetMMR("T-USDT-SWAP"); v != 0.004 {
-		t.Fatalf("不传 sz 保持旧行为取 tier1(0.004), got %v", v)
+	if v := c.GetMMR("T-USDT-SWAP"); v != 0.01 {
+		t.Fatalf("不传 sz 必须取最高档保守值(0.01) [2026-10-11 P0修正], got %v", v)
 	}
 	mu.Lock()
 	defer mu.Unlock()

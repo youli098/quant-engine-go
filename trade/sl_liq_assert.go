@@ -63,11 +63,11 @@ func slSafetyCap(liqDistPct, mmr float64) (liqDistConsPct, maxSLPct float64) {
 // SL 距离(%)必须 ≤ 0.85×保守强平距, 超出即收紧到该上限并 logWarn("[SL收紧]")。
 // 位置要求: 必须在 clampSLToLiquidation 之后调用(在其结果上继续收, 不会放宽)。
 // liqDist<=0 时不动(估算已崩, 由 clampSLToLiquidation 的 0.5% 兜底分支负责)。
-func (e *Executor) clampSLConservative(symbol string, leverage int, slPct float64) float64 {
+func (e *Executor) clampSLConservative(symbol string, leverage int, slPct float64, sz float64) float64 {
 	if leverage <= 0 || slPct <= 0 {
 		return slPct
 	}
-	mmr := e.client.GetMMR(symbol)
+	mmr := e.client.GetMMR(symbol, sz)
 	liqDist := (1.0/float64(leverage) - mmr) * 100
 	if liqDist <= 0 {
 		return slPct
@@ -118,10 +118,11 @@ func previewFinalSLFrom(mmr float64, leverage int, slPct float64) (int, float64)
 }
 
 // PreviewFinalSL previewFinalSLFrom 的取 mmr 包装(与实仓同源 GetMMR), 静默不打日志。
-func (e *Executor) PreviewFinalSL(symbol string, leverage int, slPct float64) (int, float64) {
+// [2026-10-11] 加 sz: 按真实张数取分层 mmr(旧: 不传→最小档2%→强平距高估40%)。
+func (e *Executor) PreviewFinalSL(symbol string, leverage int, slPct float64, sz float64) (int, float64) {
 	mmr := 0.0
 	if e != nil && e.client != nil {
-		mmr = e.client.GetMMR(symbol)
+		mmr = e.client.GetMMR(symbol, sz)
 	}
 	return previewFinalSLFrom(mmr, leverage, slPct)
 }

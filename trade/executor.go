@@ -281,11 +281,11 @@ func (e *Executor) endRetighten(sym string) {
 // safetyRatio=0.8 只作用于越界后的目标值，留 20% 边际是因为强平价会漂移
 // （资金费扣减、标记价与最新价偏离都会把它推近）。
 // 实测过更保守的 0.95 触发阈值（SL >= 强平距×0.95 就收窄），汇总 -523%，更差，已否决。
-func (e *Executor) clampSLToLiquidation(symbol string, leverage int, slPct float64) float64 {
+func (e *Executor) clampSLToLiquidation(symbol string, leverage int, slPct float64, sz float64) float64 {
 	if leverage <= 0 || slPct <= 0 {
 		return slPct
 	}
-	mmr := e.client.GetMMR(symbol)
+	mmr := e.client.GetMMR(symbol, sz)
 	liqDist := (1.0/float64(leverage) - mmr) * 100
 	if liqDist <= 0 {
 		log.Printf("[止损收窄] %s %dx mmr=%.2f%% 强平距%.2f%%<=0，止损压到0.5%%",
@@ -677,7 +677,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	//   ON: 10x→7x, 强平距6.5%→10.8%, 开仓不再被拒且强平更远。基准杠杆不动, 仅高mmr币自动降。
 	//   [铁律] 只收紧不放宽, 尺寸按 59102 降档同款口径等比换算。
 	if e.client != nil {
-		if mmr := e.client.GetMMR(sig.Symbol); mmr > 0 {
+		if mmr := e.client.GetMMR(sig.Symbol, size); mmr > 0 { // [2026-10-11] 按张数取分层mmr
 			if levMax := int(100.0 / (slFloorPct/0.85 + 300.0*mmr)); levMax >= 1 && leverage > levMax {
 				logWarn("executor", "[杠杆封顶] %s mmr=%.2f%% %dx→%dx (SL地板%.1f%%放得下, 保守强平距≥%.2f%%)",
 					sig.Symbol, mmr*100, leverage, levMax, slFloorPct, slFloorPct/0.85)
@@ -817,13 +817,13 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	// 位置要求：必须在上面的降档之后。强平距离依赖 leverage，若用降档前的旧杠杆
 	// 计算（14x→上限6%），降到 5x 后实际可容纳 16%，止损会被白白收紧。
 	slPctBeforeClamp := slPct
-	slPct = e.clampSLToLiquidation(sig.Symbol, leverage, slPct)
+	slPct = e.clampSLToLiquidation(sig.Symbol, leverage, slPct, size)
 
 	// [P0-2 SL强平距断言·防线①] 估算侧保守强平距: liqDist−buffer(buffer=max(2×mmr, 15%×liqDist)),
 	// SL 距离必须 ≤ 0.85×保守强平距, 越界收紧并 logWarn("[SL收紧]")。
 	// 动机(ONE 强平事故): 估算强平距 6.11% vs 实际 5.52%, 旧 0.95×liqDist 把 SL 挂在
 	// 5.81% = 实际强平线外侧 → 先强平+罚款 1.73U。在 clampSLToLiquidation 之上只收紧不放宽。
-	slPct = e.clampSLConservative(sig.Symbol, leverage, slPct)
+	slPct = e.clampSLConservative(sig.Symbol, leverage, slPct, size)
 
 	// [P1-1 SL地板拒单] 收窄完成后 SL < 2.0% 地板 → 拒单, 不开 0.2% 止损仓。
 	// 收窄链(clampSLToLiquidation/clampSLConservative→slSafetyCap)的兜底下限只有 0.2%
@@ -4299,7 +4299,7 @@ func (e *Executor) syncFromOKXOnce() error {
 		// 恢复仓 SL 夹进强平线内 —— 与 clampSLToLiquidation 同款纯计算(liqDist=(1/L−mmr)×100),
 		// 不在锁内调它(它会打"[止损自适应]"日志且 GetMMR 冷缓存走网络), 应用时在锁内打日志。
 		if lev := int(p.Leverage); lev > 0 {
-			mmr := e.client.GetMMR(p.Symbol)
+			mmr := e.client.GetMMR(p.Symbol, p.Size) // [2026-10-11] 按真实张数取分层mmr
 			liqDist := (1.0/float64(lev) - mmr) * 100
 			clampedSL := 0.5
 			if liqDist > 0 {
