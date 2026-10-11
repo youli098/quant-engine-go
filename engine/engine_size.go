@@ -196,6 +196,21 @@ func alignOrderSizeUp(size, lotSz float64) float64 {
 	return math.Ceil(size/lotSz-1e-9) * lotSz
 }
 
+// riskCutSize 单笔最坏亏损口径缩仓 (2026-10-11 风险口径修正):
+//   perUnitRisk = price×ctVal×finalSL%/100×slipK (每张最坏美元亏损, 含穿仓系数)
+//   worst = size×perUnitRisk ≤ maxDollarRisk 时原样返回(本函数只砍不加, 除法爆仓在结构上不存在);
+//   超阈值按比例缩并对齐 lotSz(向下), 对齐后最坏亏损必 ≤ 阈值。
+func riskCutSize(size, perUnitRisk, maxDollarRisk, lotSz float64) float64 {
+	if size <= 0 || perUnitRisk <= 0 || maxDollarRisk <= 0 {
+		return size
+	}
+	worst := size * perUnitRisk
+	if worst <= maxDollarRisk {
+		return size
+	}
+	return alignOrderSize(size*(maxDollarRisk/worst), lotSz)
+}
+
 // calcPositionSizeFixed 用预计算的固定保证金计算仓位大小（Phase 2均分保证金用）
 func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage int, strength float64, fixedMargin float64) float64 {
 	// 获取合约面值(缓存，加锁防并发竞争)——和calcPositionSize同样的填充逻辑

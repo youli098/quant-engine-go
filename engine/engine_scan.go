@@ -505,7 +505,23 @@ func (e *Engine) scanCycle() {
 		// 正确: 美元风险=保证金×SL%($15.58×5.4%=$0.84), 杠杆已扣, 不触发缩减。
 		ctVal := e.ctValOf(c.symbol)
 		if ctVal > 0 && c.sig.SLPct > 0 {
-			notionalRiskReal := size * c.price * ctVal * c.sig.SLPct / 100 // 止损真实美元亏损(名义xSL%)
+			// [2026-10-11 风险口径修正] 最坏亏损按【收窄后最终止损×穿仓系数】计:
+			//   旧口径拿收窄前 SLPct(=8%) 砍仓, 而真止损在 OpenPosition 才被强平钳收到
+			//   2.6%~6.9% → 风险预算只用掉 31%(MAGIC 10-11 实证 $4.2/$13.4), 同日三仓
+			//   最坏亏损 3.1%/9.0%/7.1% 乱跳。现口径: 最坏亏损(含 RISK_SLIP_K 穿仓)恒 ≤
+			//   MAX_RISK_PCT×权益; 尺寸恒等 min(预算配仓, 风险配仓) —— 本块只砍不加,
+			//   预算配仓(dynamicMargin→size)是结构上的硬顶, 除法放大在结构上不存在。
+			effLev, finalSL := e.executor.PreviewFinalSL(c.symbol, lever, c.sig.SLPct)
+			sizeAtFill := size
+			if effLev > 0 && effLev != lever {
+				sizeAtFill = size * float64(effLev) / float64(lever) // 与 OpenPosition 杠杆封顶等比换算同款(保证金不变)
+			}
+			slipK := envFloat("RISK_SLIP_K", 1.5)
+			if slipK < 1 {
+				slipK = 1.5
+			}
+			perUnitRisk := c.price * ctVal * finalSL / 100 * slipK // 每张最坏美元亏损(含穿仓)
+			notionalRiskReal := sizeAtFill * perUnitRisk
 			// notionalRisk 已由 notionalRiskReal 取代(2026-09-11)
 			// [2026-09-14] 从硬编码 0.05 提升为可配置项 MAX_RISK_PCT(config.json risk 段)。
 			// 理由: 实测这是"每仓真实大小"的唯一约束 —— 上游三条都不生效:
@@ -521,11 +537,11 @@ func (e *Engine) scanCycle() {
 			}
 			maxDollarRisk := totalEquity * maxRiskPct
 			if notionalRiskReal > maxDollarRisk && maxDollarRisk > 0 {
-				// 缩减size使风险降到阈值内(基于保证金风险)
+				// 缩减size使最坏亏损降到阈值内(风险对 size 线性, 杠杆封顶等比换算不改变比例)
 				riskScale := maxDollarRisk / notionalRiskReal
 				lotSz := e.lotSzOf(c.symbol)
 				origSize := size
-				size = alignOrderSize(size*riskScale, lotSz)
+				size = riskCutSize(size, perUnitRisk, maxDollarRisk, lotSz)
 				// [P0-1] 禁止抬到 lotSz 硬开：低于 minSz 直接跳过
 				if minSz := e.minSzOf(c.symbol); size < minSz {
 					e.addLog(fmt.Sprintf("[跳过] %s 风险缩仓后 %g < minSz %g", c.symbol, size, minSz))
@@ -538,11 +554,11 @@ func (e *Engine) scanCycle() {
 						c.symbol, notionalAfter, minNotional))
 					continue
 				}
-				e.addLog(fmt.Sprintf("[风险限额] %s 名义风险$%.2f>阈值$%.2f(%.0f%%账户), 缩减%.0f%% %g→%g张",
-					c.symbol, notionalRiskReal, maxDollarRisk, maxRiskPct*100, riskScale*100, origSize, size))
+				e.addLog(fmt.Sprintf("[风险限额] %s 最坏风险$%.2f(止损%.2f%%×穿仓%.1f)>阈值$%.2f(%.0f%%账户), 缩减%.0f%% %g→%g张",
+					c.symbol, notionalRiskReal, finalSL, slipK, maxDollarRisk, maxRiskPct*100, riskScale*100, origSize, size))
 			} else {
-				e.addLog(fmt.Sprintf("[风险限额] %s 通过 名义风险$%.2f ≤ 阈值$%.2f (保证金$%.2f)",
-					c.symbol, notionalRiskReal, maxDollarRisk, dynamicMargin))
+				e.addLog(fmt.Sprintf("[风险限额] %s 通过 最坏风险$%.2f ≤ 阈值$%.2f (止损%.2f%%×穿仓%.1f, 保证金$%.2f)",
+					c.symbol, notionalRiskReal, maxDollarRisk, finalSL, slipK, dynamicMargin))
 			}
 		}
 

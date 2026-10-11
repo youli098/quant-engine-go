@@ -82,6 +82,50 @@ func (e *Executor) clampSLConservative(symbol string, leverage int, slPct float6
 	return maxSL
 }
 
+// previewFinalSLFrom 纯计算: 复算 OpenPosition 的止损收窄链终值(杠杆封顶 → clampSLTarget
+// → slSafetyCap 防线①), 返回 (生效杠杆, 最终SL%)。供开仓前风险配仓用——必须与
+// OpenPosition 实际落单口径逐位一致(单测对拍 clampSLTarget/slSafetyCap 组合)。
+//
+// 与实仓链的对应关系:
+//   - 杠杆封顶: levMax = int(100/(slFloorPct/0.85 + 300×mmr)), 只收紧 (executor.OpenPosition)
+//   - 第一段:   min(slPct, 0.95×liqDist)            (= clampSLTarget, 其 minSL 抬升分支恒不触发)
+//   - 第二段:   min(·, max(0.2, 0.85×保守强平距))     (= clampSLConservative → slSafetyCap)
+//   - liqDist<=0: 实仓返回 0.5 (clampSLToLiquidation 兜底), 这里同值
+// mmr<=0(查不到): 实仓跳过杠杆封顶并按 mmr=0 走钳制, 这里逐位同款。
+func previewFinalSLFrom(mmr float64, leverage int, slPct float64) (int, float64) {
+	if leverage <= 0 || slPct <= 0 {
+		return leverage, slPct
+	}
+	effLev := leverage
+	if mmr > 0 {
+		if levMax := int(100.0 / (slFloorPct/0.85 + 300.0*mmr)); levMax >= 1 && effLev > levMax {
+			effLev = levMax
+		}
+	}
+	liqDist := (1.0/float64(effLev) - mmr) * 100
+	if liqDist <= 0 {
+		return effLev, 0.5
+	}
+	out := slPct
+	if t := liqDist * 0.95; t < out { // clampSLTarget 等价: min(slPct, 0.95×liqDist)
+		out = t
+	}
+	_, maxSL := slSafetyCap(liqDist, mmr)
+	if out > maxSL {
+		out = maxSL
+	}
+	return effLev, out
+}
+
+// PreviewFinalSL previewFinalSLFrom 的取 mmr 包装(与实仓同源 GetMMR), 静默不打日志。
+func (e *Executor) PreviewFinalSL(symbol string, leverage int, slPct float64) (int, float64) {
+	mmr := 0.0
+	if e != nil && e.client != nil {
+		mmr = e.client.GetMMR(symbol)
+	}
+	return previewFinalSLFrom(mmr, leverage, slPct)
+}
+
 // tightenSLToActualLiqPx 防线②纯计算: 用交易所实际强平价复核 SL。
 //
 // 输入: direction buy/sell; ref=入场价(锚); liqPx=OKX 实际强平价(liqPx); sl=现 SL 价。
