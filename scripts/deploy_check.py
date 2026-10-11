@@ -344,8 +344,8 @@ REGISTRY = [
     ('美股币冬令窗22:20-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "22:20-07:00"'),
     ('美股币周末全禁', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "00:00-24:00"'),
     ('灾难闸70%', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.7'),
-    ('晚间闸23:00统一', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "23:00-06:00"'),
-    ('冬令晚间闸22:20', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "23:00-06:00"'),
+    ('晚间闸21:20收工(10-11回撤23:00统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "21:20-06:00"'),
+    ('冬令晚间闸22:20收工', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "22:20-06:00"'),
     ('周末窗23:00-06:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "23:00-06:00"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
@@ -420,8 +420,8 @@ FLEX_GATES_EXPECTED = {
     'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
     'us_open_block': '',
-    'us_open_block_summer': '23:00-06:00',
-    'us_open_block_winter': '23:00-06:00',
+    'us_open_block_summer': '21:20-06:00',  # [10-11 回撤] 撤67fb9b4"23:00统一": 该窗开放首晚实亏-25.2U
+    'us_open_block_winter': '22:20-06:00',  # 恢复盈利日(10/5-8白天+45U时期)的收工时刻
     'us_open_block_weekend': '23:00-06:00',
     'us_open_stock_block': '',  # [2026-10-11 美股放开] 全天禁已摘, 改三窗自动
     'us_open_stock_block_summer': '21:20-07:00',   # 夏令窗(07:00-21:20可开), DST自动
