@@ -370,6 +370,8 @@ REGISTRY = [
     ('flex lr_short sl_cap_pct', '8', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=8'),
     ('flex lr_short tp_atr(真源)', '36', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=36'),
     ('flex lr_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=360'),
+    ('flex 贴顶禁空阈值(short_top_prox_pct, 值+存在性)', '0.01', 'json', 'configs/config.flex.json', 'gates.short_top_prox_pct=0.01'),
+    ('flex 日亏熔断阈值(daily_loss_halt_pct, 值+存在性)', '10.0', 'json', 'configs/config.flex.json', 'gates.daily_loss_halt_pct=10.0'),
 ]
 
 
@@ -432,6 +434,8 @@ FLEX_GATES_EXPECTED = {
     'stock_panic_breadth_pct': 0.7,                # [灾难闸] 板块24h上涨占比>70%禁空
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
+    'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
+    'daily_loss_halt_pct': 10.0,  # [日亏熔断 2026-10-12] 当日已实现亏损<=-10%×权益 → 多空禁开新仓至次日0点(CST)
 }
 
 

@@ -160,7 +160,13 @@ type Engine struct {
 	sigHourHist  []float64  // 滑动窗口: 最近24个整小时的信号数(自适应均值基准, 不硬编码)
 	sigSeen      map[string]time.Time // [2026-09-30] 信号去重: (币|方向)→上次放行时刻(同信号30秒重发曾灌水频率告警54/h)
 	sigZeroRun   int        // 连续0信号的完整小时数
-	alertLossChk time.Time  // 日亏损检查节流(60s一次 DB 查询)
+	// [日亏熔断 2026-10-12] 当日(CST)已实现盈亏快照(60s 缓存): [告警]与[熔断]共用一次 DB 查询。
+	//   原 alertLossChk 节流字段并入本缓存(查询节流即缓存 TTL), 死字段删除。
+	dayPnlMu  sync.Mutex
+	dayPnlAt  time.Time
+	dayPnlDay string
+	dayPnlVal float64
+	dayPnlN   int
 }
 
 const (

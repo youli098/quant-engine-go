@@ -69,6 +69,8 @@ type Gates struct {
 	UsOpenStockBlockWinter string  `json:"us_open_stock_block_winter"`
 	UsOpenStockBlockWeekend string `json:"us_open_stock_block_weekend"`
 	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"`
+	ShortTopProxPct      float64 `json:"short_top_prox_pct"`  // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
+	DailyLossHaltPct     float64 `json:"daily_loss_halt_pct"` // [日亏熔断 2026-10-12] 当日亏损<=-该%×权益熔断开新仓至次日0点; 0=off
 	UsOpenBlockSummer  string  `json:"us_open_block_summer"`
 	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸
 	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // 周末窗
@@ -101,6 +103,17 @@ func Load(path string) (*Flex, error) {
 			log.Printf("\x1b[1;31m[红字告警][风控窗口串] %s = %q 无法解析 — 对应闸已 fail-closed(禁开), 请修复 config.flex.json\x1b[0m", k, bad[k])
 		}
 	}
+	// [贴顶禁空/日亏熔断 2026-10-12] 数值型闸配置校验: 负值=笔误红字(闸按 0=off 关闭), 0=off 合法不报。
+	if bad := risk.ValidateGateNums(f.Risk()); len(bad) > 0 {
+		keys := make([]string, 0, len(bad))
+		for k := range bad {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			log.Printf("\x1b[1;31m[红字告警][风控数值配置] %s = %q 为负值(语义未定义), 对应闸按 0=off 关闭 — 请修复 config.flex.json\x1b[0m", k, bad[k])
+		}
+	}
 	return &f, nil
 }
 
@@ -130,6 +143,8 @@ func (f *Flex) Risk() risk.Config {
 		UsOpenStockBlockWinter: f.Gates.UsOpenStockBlockWinter,
 		UsOpenStockBlockWeekend: f.Gates.UsOpenStockBlockWeekend,
 		StockPanicBreadthPct: f.Gates.StockPanicBreadthPct,
+		ShortTopProxPct:     f.Gates.ShortTopProxPct,
+		DailyLossHaltPct:    f.Gates.DailyLossHaltPct,
 		UsOpenBlockSummer:  f.Gates.UsOpenBlockSummer,
 		UsOpenBlockWinter:  f.Gates.UsOpenBlockWinter,
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,

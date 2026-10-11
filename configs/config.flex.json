@@ -83,6 +83,8 @@
     "us_open_stock_block_weekend": "00:00-24:00",
     "stock_panic_breadth_pct": 0.7,
     "night_mom24_hours": "23:00-06:00",
-    "night_mom24_pct": 3.0
+    "night_mom24_pct": 3.0,
+    "short_top_prox_pct": 0.01,
+    "daily_loss_halt_pct": 10.0
   }
 }

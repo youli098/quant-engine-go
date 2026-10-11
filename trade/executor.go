@@ -51,6 +51,7 @@ type Executor struct {
 	cooldowns       map[string]time.Time // 冷却计时
 	lossStreak      map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
 	blacklist       map[string]time.Time // 黑名单
+	dailyHaltDay    string               // [日亏熔断 2026-10-12] 熔断触发日 "2006-01-02"(CST, ""=未熔断), 随 risk_state.json 落盘
 	_cooldownSnap   atomic.Value         // [2026-08-18 Fix] 冷却/黑名单快照（atomic无锁读取，消除data race）
 	maxPos          int
 	fee             float64
@@ -3307,6 +3308,7 @@ type riskStateJSON struct {
 	Blacklist  map[string]int64 `json:"blacklist"`
 	LossStreak map[string]int   `json:"lossStreak"`
 	Recorded   map[string]int64 `json:"recordedKeys"` // 指纹 → 首记时间(UnixNano), 24h 外自动丢
+	HaltDay    string           `json:"haltDay"`      // [日亏熔断 2026-10-12] 熔断触发日(CST); ""=未熔断, 重启后同日仍熔断
 	SavedAt    int64            `json:"savedAt"`
 }
 
@@ -3355,6 +3357,7 @@ func (e *Executor) saveRiskStateLocked() {
 	for k, n := range e.lossStreak {
 		out.LossStreak[k] = n
 	}
+	out.HaltDay = e.dailyHaltDay // [日亏熔断 2026-10-12] 调用方已持 e.mu
 	// recordedKeys 在其独立锁下复制: markRecorded 只持 recordedKeysMu 不持 e.mu,
 	// 锁序恒为 e.mu → recordedKeysMu, 无反序死锁。
 	e.recordedKeysMu.Lock()
@@ -3394,6 +3397,23 @@ func (e *Executor) saveRiskState() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.saveRiskStateLocked()
+}
+
+// SetDailyLossHalt [日亏熔断 2026-10-12] 记录熔断触发日("2006-01-02", CST 自然日)并落盘 risk_state.json
+// (现有 .bak→.tmp→rename 原子写基础设施)。重启后同日仍熔断(LoadRiskState 恢复), 次日自动失效。
+// 调用方(engine.checkDailyLossHalt)只在触发瞬间调一次; 拦截本身在 risk.Pipeline.dailyLossHaltGate。
+func (e *Executor) SetDailyLossHalt(day string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.dailyHaltDay = day
+	e.saveRiskStateLocked()
+}
+
+// DailyLossHaltDay 当前熔断触发日; ""=未熔断。
+func (e *Executor) DailyLossHaltDay() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.dailyHaltDay
 }
 
 // persistRiskState 记账后的风险状态落盘。muHeld: 调用方是否已持有 e.mu ——
@@ -3462,6 +3482,8 @@ func (e *Executor) LoadRiskState() {
 			e.lossStreak[k] = n
 		}
 	}
+	// [日亏熔断 2026-10-12] 熔断触发日原样恢复: 重启后同日仍熔断, 次日自动失效(gate 按 CST 自然日比较)。
+	e.dailyHaltDay = in.HaltDay
 	e.recordedKeysMu.Lock()
 	if e.recordedKeys == nil {
 		e.recordedKeys = make(map[string]int64)

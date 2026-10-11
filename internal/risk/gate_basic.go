@@ -304,6 +304,26 @@ func ValidateWindowSpecs(c Config) map[string]string {
 	return bad
 }
 
+// ValidateGateNums [贴顶禁空/日亏熔断 2026-10-12] 数值型闸配置校验(与 ValidateWindowSpecs 同族, 启动期红字)。
+//
+//	负值 = 配置笔误(负阈值语义未定义, 闸按 pct<=0 关闭处理): 返回 map[键名]坏值, 调用方红字告警。
+//	0=off 是合法配置, 不报。
+func ValidateGateNums(c Config) map[string]string {
+	bad := map[string]string{}
+	for _, kv := range []struct {
+		name string
+		val  float64
+	}{
+		{"gates.short_top_prox_pct", c.ShortTopProxPct},
+		{"gates.daily_loss_halt_pct", c.DailyLossHaltPct},
+	} {
+		if kv.val < 0 {
+			bad[kv.name] = fmt.Sprintf("%g", kv.val)
+		}
+	}
+	return bad
+}
+
 // nightMom24Gate [10-07] 夜段拉盘币禁空: 北京 23:00-06:00 内, 本币 24h 涨幅 > pct → 禁开空。
 //
 //	证据(981笔夜单两时代): 拦mom24>5%后 夜段 2-9月 -128.5%→+44.6%, 最近 +24.2%; 昨晚4笔大亏拦3笔。
@@ -345,6 +365,69 @@ func (g nightMom24Gate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 		return false, fmt.Sprintf("night_mom24 夜段24h涨%.2f%%>%.1f%%禁空", chg, g.pct)
 	}
 	return true, ""
+}
+
+// shortTopProxGate [贴顶禁空 2026-10-12] 距 24h 最高价 < pct 的币禁开空(只拦空, 做多零影响)。
+//
+//	语义: dist=(high24-px)/px(小数); dist < pct → 禁开空(该候选跳过); dist >= pct 放行(恰等于放行)。
+//	px 贴着 24h 高点开空 = 在最强阻力位左侧挨轧(SAND 类追空屠杀的贴顶变种), 让 1% 缓冲再开。
+//	fail-open: SymTopDist24h nil / 缺币 = 无数据放行(与 night_mom24 的 SymChg24h 同语义),
+//	数据由 v2_bridge topDist24hSnapshot 在 SymChg24h 同一供给路径灌入(cache5m 滚动24h最高价 vs 现价)。
+//	[10-01 S3 铁律] 本闸是该拦截语义的唯一裁判层, v2_bridge/策略层禁止再加第二道拦截。
+type shortTopProxGate struct{ pct float64 }
+
+func (g shortTopProxGate) Name() string  { return "short_top_prox" }
+func (g shortTopProxGate) Enabled() bool { return g.pct > 0 }
+func (g shortTopProxGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if sig.Side != contract.SideSell || g.pct <= 0 {
+		return true, ""
+	}
+	if st == nil || st.SymTopDist24h == nil {
+		return true, "" // 缺数据 fail-open
+	}
+	dist, ok := st.SymTopDist24h[sig.Symbol]
+	if !ok {
+		return true, "" // 该币无24h高点数据 fail-open
+	}
+	if dist < g.pct { // 含 dist<0(现价破24h新高, 贴顶极限态) → 禁
+		return false, fmt.Sprintf("[贴顶禁空] %s dist=%.2f%% < %.2f%% — 贴24h高点不开空", sig.Symbol, dist*100, g.pct*100)
+	}
+	return true, ""
+}
+
+// dailyLossHaltGate [日亏熔断 2026-10-12] 当日(CST自然日)已实现亏损 <= -pct%×当前权益 → 熔断:
+// 多空全禁开新仓至次日0点(CST)。与 daily_loss_alert_u 的"仅告警"不同, 本闸可执行(真的拒单)。
+//
+//	状态双保险: ①HaltDay==今日(engine 触发时写入并落盘 risk_state.json, 重启后同日仍熔断)
+//	            ②活体越线(DayPnl <= -pct%×Equity, 含等于) — 任一成立即拦。
+//	次日自动失效: 换日后 HaltDay≠今日, 且 DayPnl 按新自然日重新累计 → 恢复开仓。
+//	触发瞬间的醒目 log 与状态转移在 engine.checkDailyLossHalt(纯函数门不做 IO); 拦截点只此一处。
+type dailyLossHaltGate struct{ pct float64 }
+
+func (g dailyLossHaltGate) Name() string  { return "daily_loss_halt" }
+func (g dailyLossHaltGate) Enabled() bool { return g.pct > 0 }
+func (g dailyLossHaltGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if g.pct <= 0 {
+		return true, ""
+	}
+	if st == nil {
+		return true, ""
+	}
+	today := time.UnixMilli(gateNowMs(ctx)).In(AsiaShanghai).Format("2006-01-02") // CST 自然日
+	if st.HaltDay != "" && st.HaltDay == today {
+		return false, fmt.Sprintf("[日亏熔断] 当日已实现%.2fU(权益%.2f的%.1f%%) — 停止开新仓至次日0点", st.DayPnl, st.Equity, g.pct)
+	}
+	if DailyLossHaltBreached(st.DayPnl, st.Equity, g.pct) {
+		return false, fmt.Sprintf("[日亏熔断] 当日已实现%.2fU(权益%.2f的%.1f%%) — 停止开新仓至次日0点", st.DayPnl, st.Equity, g.pct)
+	}
+	return true, ""
+}
+
+// DailyLossHaltBreached 当日已实现亏损是否触及熔断线: dayPnl <= -pct%×equity (含等于, -10.0% 即熔)。
+// 纯函数 —— 闸(dailyLossHaltGate)与 engine 触发判定(checkDailyLossHalt)共用同一口径, 防两处算式漂移。
+// equity<=0(未同步权益)或 pct<=0(闸关)一律 false(不触发)。
+func DailyLossHaltBreached(dayPnl, equity, pct float64) bool {
+	return pct > 0 && equity > 0 && dayPnl <= -pct/100.0*equity
 }
 
 // stockTokenBlockGate [10-07] 美股代币时段闸: 指定时段内禁开美股代币(多空全禁)。

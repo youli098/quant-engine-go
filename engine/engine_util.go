@@ -2,8 +2,10 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"quant-engine/internal/risk"
 	"quant-engine/okx"
 	"strconv"
 	"strings"
@@ -373,27 +375,24 @@ func (e *Engine) checkDataFreshnessAlerts() {
 	}
 }
 
-// checkDailyLossAlert [P2-10③] 单日已实现亏损超阈值告警(只打日志, 绝不触发任何交易动作)。
-// 阈值读 config(env/config.json, 键 daily_loss_alert_u 或别名 max_daily_loss), 默认 -5U(USDT)。
-// 数据源: trades.db 最近平仓记录按今天(本地日)汇总 pnl。60s 节流一次 DB 查询。
-func (e *Engine) checkDailyLossAlert() {
+// dayRealizedPnl 当日(CST自然日)已实现盈亏(U)统计: trades.db 最近300条平仓按今日 exit_time 前缀汇总。
+// [日亏熔断 2026-10-12] 接手 checkDailyLossAlert 的数据源 —— 告警与熔断共用同一次 DB 查询(60s 缓存),
+// 两条阈值看到的是同一个数字, 不各查各的。日界=AsiaShanghai(与 risk 闸的 gateNowMs 同口径, 机器 CST 下与原本地日一致)。
+// 并发: 全程单锁(本地 SQLite 查询, 无网络调用 —— 网络零锁铁律), 主循环与扫描并发调用安全。
+func (e *Engine) dayRealizedPnl() (pnl float64, n int, day string) {
+	day = time.Now().In(asiaShanghai).Format("2006-01-02")
+	e.dayPnlMu.Lock()
+	defer e.dayPnlMu.Unlock()
 	if e.executor == nil {
-		return
+		return 0, 0, day
 	}
-	now := time.Now()
-	if now.Sub(e.alertLossChk) < time.Minute {
-		return
+	if !e.dayPnlAt.IsZero() && e.dayPnlDay == day && time.Since(e.dayPnlAt) < time.Minute {
+		return e.dayPnlVal, e.dayPnlN, day
 	}
-	e.alertLossChk = now
-	trades := e.executor.GetRecentTrades(300)
-	if len(trades) == 0 {
-		return
-	}
-	today := now.Format("2006-01-02")
-	dayPnl, n := 0.0, 0
-	for _, t := range trades {
+	val, cnt := 0.0, 0
+	for _, t := range e.executor.GetRecentTrades(300) {
 		et, _ := t["exit_time"].(string)
-		if !strings.HasPrefix(et, today) {
+		if !strings.HasPrefix(et, day) {
 			continue // 最近300条按id倒序, 越过今天即后面的都更早, 但map无序稳妥起见全量过滤
 		}
 		ps, _ := t["pnl"].(string)
@@ -401,9 +400,21 @@ func (e *Engine) checkDailyLossAlert() {
 		if err != nil {
 			continue
 		}
-		dayPnl += v
-		n++
+		val += v
+		cnt++
 	}
+	e.dayPnlVal, e.dayPnlN, e.dayPnlAt, e.dayPnlDay = val, cnt, time.Now(), day
+	return val, cnt, day
+}
+
+// checkDailyLossAlert [P2-10③] 单日已实现亏损超阈值告警(只打日志, 绝不触发任何交易动作)。
+// 阈值读 config(env/config.json, 键 daily_loss_alert_u 或别名 max_daily_loss), 默认 -5U(USDT)。
+// 数据源: dayRealizedPnl(与 [日亏熔断] 共用, 60s 缓存一次 DB 查询)。
+func (e *Engine) checkDailyLossAlert() {
+	if e.executor == nil {
+		return
+	}
+	dayPnl, n, _ := e.dayRealizedPnl()
 	if n == 0 {
 		return
 	}
@@ -416,4 +427,47 @@ func (e *Engine) checkDailyLossAlert() {
 			"[告警][DAILY_LOSS] 单日已实现亏损 %.2fU 超阈值 %.2fU(今日%d笔平仓) — 仅告警, 不触发任何交易动作",
 			dayPnl, th, n)
 	}
+}
+
+// dailyLossHaltPct [日亏熔断 2026-10-12] 熔断阈值(%, 0=off)。唯一真源 = config.flex.json
+// gates.daily_loss_halt_pct → risk.Config → risk.Pipeline(经 V2Bridge 透传) —— 触发线与拦截线同源,
+// 不给 engine 开第二配置通道(双结构体双源漂移教训)。
+func (e *Engine) dailyLossHaltPct() float64 {
+	if e.v2Bridge == nil {
+		return 0
+	}
+	return e.v2Bridge.DailyLossHaltPct()
+}
+
+// checkDailyLossHalt [日亏熔断 2026-10-12] 当日(CST自然日)已实现亏损 <= -pct%×当前权益 → 熔断:
+// 停止开一切新仓(多空都禁)直到次日0点(CST)。与 daily_loss_alert_u 的"仅告警"不同 —— 本闸可执行。
+//
+//	拦截点唯一 = risk.Pipeline.dailyLossHaltGate(同一裁判层, 10-01 S3 铁律: 不在 engine/v2_bridge
+//	再加第二道拦截)。本函数只负责状态转移: 触发判定(risk.DailyLossHaltBreached, 与闸同口径)
+//	→ 内存标志位+risk_state.json 原子落盘(tmp+rename, 重启后同日仍熔断) → 触发瞬间一条醒目 log
+//	(只打一次; 换日后 DayPnl 重新累计、HaltDay≠今日自动失效, 盈利日永不触发)。
+//	主循环每轮调用; DB 查询走 dayRealizedPnl 60s 缓存, 网络调用零锁。
+func (e *Engine) checkDailyLossHalt() {
+	if e.executor == nil {
+		return
+	}
+	pct := e.dailyLossHaltPct()
+	if pct <= 0 {
+		return // 0=off
+	}
+	dayPnl, n, day := e.dayRealizedPnl()
+	if n == 0 {
+		return
+	}
+	equity := e.getTotalEq()
+	if !risk.DailyLossHaltBreached(dayPnl, equity, pct) {
+		return
+	}
+	if e.executor.DailyLossHaltDay() == day {
+		return // 已熔断(含重启读盘恢复), 醒目 log 只打一次
+	}
+	e.executor.SetDailyLossHalt(day) // 内存标志位 + risk_state.json 落盘
+	msg := fmt.Sprintf("[日亏熔断] 当日已实现%.2fU(权益%.2f的%.1f%%) — 停止开新仓至次日0点", dayPnl, equity, pct)
+	logWarn("engine-alert", "%s", msg)
+	e.addLog(msg) // 前端可见通道(醒目)
 }

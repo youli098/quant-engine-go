@@ -763,6 +763,7 @@ func (e *Engine) mainLoop() {
 		e.checkDataFreshnessAlerts()
 		e.checkSignalRateAlert()
 		e.checkDailyLossAlert()
+		e.checkDailyLossHalt() // [日亏熔断 2026-10-12] 可执行熔断: 触发判定→risk_state落盘→触发log(拦截在risk闸)
 
 		// 插针保护检查（异步，不阻塞主循环，CAS防重入）
 		go func() {

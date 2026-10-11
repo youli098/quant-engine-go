@@ -21,8 +21,17 @@ type PortfolioState struct {
 	NsPerDayBar int64
 	BtcVolRatio float64            // BTC 1h 振幅/ATR%; 0=无数据
 	SymChg24h   map[string]float64 // [night_mom24] 各币24h涨幅%; nil=无数据(fail-open)
-	Conflict    bool               // 本 bar 多空同响 (conflictGate 读取)
-	LongCount   int                // [A方案] 当前多单数 (maxLongPosGate 读取)
+	// [贴顶禁空 2026-10-12] 各币距24h最高价的相对距离 dist=(high24-px)/px (小数, 0.023=距高点2.3%)。
+	// 与 SymChg24h 同一供给路径(engine/v2_bridge.go portfolioStateForGates → topDist24hSnapshot);
+	// nil/缺币 = 无数据 fail-open(放行), 与 SymChg24h 同语义。
+	SymTopDist24h map[string]float64
+	// [日亏熔断 2026-10-12] 当日(CST自然日)已实现盈亏(U), 0=当日无平仓/无数据。
+	DayPnl float64
+	// [日亏熔断 2026-10-12] 熔断触发日 "2006-01-02"(CST), ""=未熔断。
+	//   engine 触发时写入并落盘 risk_state.json(haltDay), 重启后同日仍熔断, 次日自动失效。
+	HaltDay   string
+	Conflict  bool // 本 bar 多空同响 (conflictGate 读取)
+	LongCount int  // [A方案] 当前多单数 (maxLongPosGate 读取)
 }
 
 // Gate 纯函数门: 不做 IO
@@ -61,6 +70,8 @@ type Config struct {
 	UsOpenStockBlockWinter string  `json:"us_open_stock_block_winter"` // 美股币冬令禁开窗(美股22:30开→22:20收工)
 	UsOpenStockBlockWeekend string `json:"us_open_stock_block_weekend"` // 美股币周末窗(美股休市, 21:20-23:00可放)
 	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"` // [灾难闸 2026-10-11] 美股币板块24h上涨占比>该值禁空; 0=off
+	ShortTopProxPct      float64 `json:"short_top_prox_pct"`     // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
+	DailyLossHaltPct     float64 `json:"daily_loss_halt_pct"`    // [日亏熔断 2026-10-12] 当日已实现亏损<=-该%×权益 → 多空禁开新仓至次日0点(CST); 0=off
 	UsOpenBlockSummer  string  `json:"us_open_block_summer"`  // [10-08] 夏令晚间闸 "21:20-06:00"
 	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸 "22:20-06:00"(美股22:30开)
 	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // [10-09] 周末窗 "23:00-06:00"(美股休市)
@@ -86,6 +97,7 @@ type Pipeline struct {
 func NewPipeline(cfg Config) *Pipeline {
 	p := &Pipeline{cfg: cfg}
 	p.gates = []Gate{
+		dailyLossHaltGate{pct: cfg.DailyLossHaltPct}, // [日亏熔断 2026-10-12] 账户级熔断最先拦(多空全禁开新仓)
 		sideLockGate{on: cfg.SideLock},
 		conflictGate{on: cfg.ConflictDrop},
 		sessionGate{on: cfg.Session, buy: cfg.SessionBuy, sell: cfg.SessionSell},
@@ -95,6 +107,7 @@ func NewPipeline(cfg Config) *Pipeline {
 		lossCooldownGate{on: cfg.LossCooldown}, // [P1-D3] n/bars 死字段已删; 生效值=executor env LOSS_STREAK_N/CD_H
 		usOpenBlockGate{spec: cfg.UsOpenBlock},                                                                       // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
 		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct},                                           // [10-07] 夜段拉盘币禁空
+		shortTopProxGate{pct: cfg.ShortTopProxPct},                                                                  // [贴顶禁空 2026-10-12] 贴24h高点<1%禁空(只拦空)
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
 		stockPanicGate{pct: cfg.StockPanicBreadthPct},                                                                                            // [灾难闸 2026-10-11] 美股币板块普涨禁空
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸
@@ -104,6 +117,11 @@ func NewPipeline(cfg Config) *Pipeline {
 	}
 	return p
 }
+
+// DailyLossHaltPct [日亏熔断 2026-10-12] 熔断阈值(%, 0=off)透传。
+// engine 的触发判定(状态转移/落盘/触发瞬间log)必须与闸同源读此值, 禁止再开第二配置通道 ——
+// 双源不一致 = 触发线与拦截线漂移(双结构体教训同款)。
+func (p *Pipeline) DailyLossHaltPct() float64 { return p.cfg.DailyLossHaltPct }
 
 // Check 依次过门; 返回 (allow, first-block-reason)
 // 任一门 Enabled()=false 时跳过该门(放行), 与 side_lock=false 语义一致.

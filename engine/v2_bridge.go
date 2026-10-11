@@ -71,6 +71,15 @@ func (b *V2Bridge) SetStockBreadthProvider(fn func(int64) (float64, bool)) {
 	b.stockBreadthFn = fn
 }
 
+// DailyLossHaltPct [日亏熔断 2026-10-12] 熔断阈值(%, 0=off)透传: engine 触发判定与闸同源(config.flex.json
+// gates.daily_loss_halt_pct → risk.Config → Pipeline), 不给 engine 开第二配置通道。
+func (b *V2Bridge) DailyLossHaltPct() float64 {
+	if b == nil || b.pipe == nil {
+		return 0
+	}
+	return b.pipe.DailyLossHaltPct()
+}
+
 // SetBtcTrend 引擎侧趋势簿灌入 (refreshBtcTrend 成功后调用)。
 func (b *V2Bridge) SetBtcTrend(chg float64, ok bool) {
 	if b == nil {
@@ -317,6 +326,12 @@ func (e *Engine) portfolioStateForGates() risk.PortfolioState {
 		st.BtcVolRatio = r
 	}
 	st.SymChg24h = e.chg24hSnapshot()
+	st.SymTopDist24h = e.topDist24hSnapshot() // [贴顶禁空 2026-10-12] 与 SymChg24h 同一供给路径
+	if e.executor != nil {
+		st.HaltDay = e.executor.DailyLossHaltDay() // [日亏熔断 2026-10-12] 重启后同日仍熔断(risk_state.json 恢复)
+	}
+	dayPnl, _, _ := e.dayRealizedPnl()
+	st.DayPnl = dayPnl // [日亏熔断 2026-10-12] 当日(CST)已实现盈亏, 与告警共用一次DB查询(60s缓存)
 	return st
 }
 
@@ -353,6 +368,60 @@ func (e *Engine) chg24hSnapshot() map[string]float64 {
 		return nil
 	}
 	return _chgMap // 保留旧值/nil(仍在 max-age 内)
+}
+
+// topDist24hSnapshot [贴顶禁空 2026-10-12] 各币距 24h 最高价的相对距离 dist=(high24-px)/px (小数),
+// 与 chg24hSnapshot 同一供给路径(st.SymChg24h 旁灌入 st.SymTopDist24h), 60s 缓存。
+//
+//	high24 = cache5m 滚动 288 根(24h)内最高 High; px = 末根 Close(现价口径, 与 btcDayOpenLast 同源)。
+//	缺数据的币不入表 → shortTopProxGate 按 fail-open 放行(与 SymChg24h nil 同语义)。
+//	[10-01 S3 铁律] 只供数不做拦截 —— 贴顶禁空的裁判唯一在 risk.Pipeline.shortTopProxGate。
+var (
+	_topMu    sync.Mutex
+	_topMap   map[string]float64
+	_topAt    time.Time
+	_topEvery = 60 * time.Second
+)
+
+const topDist24hBars = 288 // 24h = 288 × 5m
+
+func (e *Engine) topDist24hSnapshot() map[string]float64 {
+	_topMu.Lock()
+	defer _topMu.Unlock()
+	if _topMap != nil && time.Since(_topAt) < _topEvery {
+		return _topMap
+	}
+	m := map[string]float64{}
+	e._cache5mMu.RLock()
+	for sym, cs := range e.cache5m {
+		n := len(cs)
+		if n == 0 {
+			continue
+		}
+		px := cs[n-1].Close
+		if px <= 0 {
+			continue
+		}
+		start := n - topDist24hBars
+		if start < 0 {
+			start = 0
+		}
+		hi := 0.0
+		for i := start; i < n; i++ {
+			if cs[i].High > hi {
+				hi = cs[i].High
+			}
+		}
+		if hi <= 0 {
+			continue
+		}
+		m[sym] = (hi - px) / px
+	}
+	e._cache5mMu.RUnlock()
+	if len(m) > 0 {
+		_topMap, _topAt = m, time.Now()
+	}
+	return m
 }
 
 // btcDayOpenLast BTC 当日开盘价与最新价。数据不足返回 (0,0) —— 门会 fail-open。
