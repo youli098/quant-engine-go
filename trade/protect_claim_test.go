@@ -2,6 +2,7 @@ package trade
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -15,19 +16,36 @@ import (
 // 用 httptest 仿真 OKX REST(客户端 SetBaseURL 专为测试留的口), 全程无真实网络。
 
 // mockOKX 最小 OKX 仿真: 持仓行/保护单行可配, 撤单可配成败, 记录撤单/挂单次数。
+// [补保护 2026-10-12] 扩展: 挂单请求体留痕(断言补挂 sz/side/触发价/reduceOnly)、
+// 挂单可配失败(补挂退避重试路径)、挂出的单自动"落进"algoRows(仿真交易所挂单即可见,
+// 幂等验证用)、GetOrderState 状态队列(撤单兜底的成交张数变化检测)、
+// algoRowsOnce(仅首次查询返回, 仿真覆盖校验查询快照与挂单之间的 TOCTOU)。
 type mockOKX struct {
-	mu       sync.Mutex
-	posRows  []map[string]interface{} // /account/positions 返回
-	algoRows []map[string]interface{} // orders-algo-pending(oco) 返回
-	cancelOK bool
-	cancelN  int
-	placeN   int
+	mu           sync.Mutex
+	posRows      []map[string]interface{} // /account/positions 返回
+	algoRows     []map[string]interface{} // orders-algo-pending(oco) 返回
+	algoRowsOnce []map[string]interface{} // 仅首次 orders-algo-pending(oco) 查询返回, 之后用 algoRows
+	cancelOK     bool
+	placeErr     bool              // 挂单接口返回失败
+	cancelN      int
+	placeN       int
+	placed       []map[string]string // 挂单请求体留痕
+	orderStates  []map[string]string // /trade/order 逐次返回(state/accFillSz), 取完重复最后一项
 }
 
 func (m *mockOKX) counts() (cancelN, placeN int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.cancelN, m.placeN
+}
+
+// placedBodies 取挂单请求体快照。
+func (m *mockOKX) placedBodies() []map[string]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]map[string]string, len(m.placed))
+	copy(out, m.placed)
+	return out
 }
 
 // startMockOKX 起仿真服务器并返回指向它的 OKX 客户端。
@@ -47,7 +65,15 @@ func startMockOKX(t *testing.T, m *mockOKX) *okx.Client {
 			write(map[string]interface{}{"code": "0", "data": rows})
 		case "/api/v5/trade/orders-algo-pending":
 			m.mu.Lock()
-			rows := m.algoRows
+			var rows []map[string]interface{}
+			if r.URL.Query().Get("ordType") == "oco" {
+				if m.algoRowsOnce != nil {
+					rows = m.algoRowsOnce
+					m.algoRowsOnce = nil
+				} else {
+					rows = m.algoRows
+				}
+			}
 			m.mu.Unlock()
 			if r.URL.Query().Get("ordType") == "oco" {
 				write(map[string]interface{}{"code": "0", "data": rows})
@@ -66,12 +92,65 @@ func startMockOKX(t *testing.T, m *mockOKX) *okx.Client {
 			write(map[string]interface{}{"code": "0", "data": []map[string]string{
 				{"algoId": "orphan-1", "sCode": "0"},
 			}})
+		case "/api/v5/trade/cancel-order":
+			m.mu.Lock()
+			m.cancelN++
+			ok := m.cancelOK
+			m.mu.Unlock()
+			if !ok {
+				write(map[string]interface{}{"code": "50000", "msg": "cancel failed"})
+				return
+			}
+			write(map[string]interface{}{"code": "0", "data": []map[string]string{
+				{"ordId": "mock-ord", "sCode": "0"},
+			}})
+		case "/api/v5/trade/order":
+			m.mu.Lock()
+			var st map[string]string
+			if len(m.orderStates) > 0 {
+				st = m.orderStates[0]
+				if len(m.orderStates) > 1 {
+					m.orderStates = m.orderStates[1:]
+				}
+			}
+			m.mu.Unlock()
+			if st == nil {
+				write(empty) // 查不到单: GetOrderState 报错, 调用方按"状态未知"处理
+			} else {
+				write(map[string]interface{}{"code": "0", "data": []map[string]string{st}})
+			}
 		case "/api/v5/trade/order-algo":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
 			m.mu.Lock()
 			m.placeN++
+			n := m.placeN
+			fail := m.placeErr
+			m.mu.Unlock()
+			if fail {
+				write(map[string]interface{}{"code": "0", "data": []map[string]string{
+					{"algoId": "", "sCode": "51000", "sMsg": "mock place rejected"},
+				}})
+				return
+			}
+			slPx := body["slTriggerPx"]
+			if slPx == "" {
+				slPx = body["triggerPx"] // trigger 单的 SL 触发价字段
+			}
+			m.mu.Lock()
+			m.placed = append(m.placed, body)
+			// 挂出的单立即"落进"pending 列表(仿真交易所): 幂等验证靠它
+			m.algoRows = append(m.algoRows, map[string]interface{}{
+				"algoId":     fmt.Sprintf("new-%d", n),
+				"instId":     body["instId"],
+				"side":       body["side"],
+				"sz":         body["sz"],
+				"slTriggerPx": slPx,
+				"reduceOnly": "true",
+			})
 			m.mu.Unlock()
 			write(map[string]interface{}{"code": "0", "data": []map[string]string{
-				{"algoId": "new-1", "sCode": "0"},
+				{"algoId": fmt.Sprintf("new-%d", n), "sCode": "0"},
 			}})
 		case "/api/v5/market/ticker":
 			write(map[string]interface{}{"code": "0", "data": []map[string]string{{"last": "0.63"}}})

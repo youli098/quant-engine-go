@@ -79,6 +79,13 @@ type Executor struct {
 
 	retightenMu   sync.Mutex      // [P2 retighten单飞] 保护 retightenBusy
 	retightenBusy map[string]bool // 同 symbol 收紧在飞标记(懒初始化): 同symbol不重叠
+
+	// [补保护 2026-10-12 W裸奔事故] 保护单覆盖校验+缺口补挂的状态(见 protect_coverage.go)。
+	protectCovMu       sync.Mutex               // 保护下方覆盖校验状态
+	protectCovLast     time.Time                // 上次全量覆盖校验时刻(30s 节流)
+	protectRetryAt     map[string]time.Time     // 补挂失败后的重试放行时刻(指数退避≤30s)
+	protectRetryDur    map[string]time.Duration // 当前退避时长(5s 起翻倍, 封顶 30s)
+	cancelRetryBaseDur time.Duration            // 撤单兜底退避基数(0=生产2s; 测试注入小值)
 }
 
 // Position 持仓记录
@@ -1876,7 +1883,12 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		if cancelOK {
 			logWarn("executor", "[部分成交] %s 已撤销剩余限价单(原始%.4g张, 成交%.4g张), 防补成交裸奔", symbol, size, fillSize)
 		} else {
-			logError("executor", "[P0告警] %s 部分成交%.4g/%.4g张, 剩余限价单撤单3次全失败! 补成交将无OCO保护, 需人工核查", symbol, fillSize, size)
+			logError("executor", "[P0告警] %s 部分成交%.4g/%.4g张, 剩余限价单撤单3次全失败! 补成交将无OCO保护, 转后台持续重试+成交即补保护", symbol, fillSize, size)
+			// [2026-10-12 W-USDT-SWAP 裸奔事故] 从"告警了事"升级: 后台继续重试撤单(≤5次/退避),
+			// 且一旦发现被撤方成交张数变化(剩余单在 fills 匹配盲区里又成交)立即触发保护
+			// 覆盖校验(补保护)为缺口补挂同款 OCO。W 事故正是这条路径只告警不动作:
+			// 剩余 1890 张后来成交, 裸奔到 -34.5% 靠 360min 超时兜底才平。
+			go e.retryCancelAndGuard(symbol, ordID, fillSize)
 		}
 		e.mu.Lock()
 		if p, ok := e.positions[symbol]; ok && p == myPos {
@@ -3659,6 +3671,10 @@ func (e *Executor) forceCloseNaked(symbol, reason string) {
 }
 
 func (e *Executor) CheckNakedPositions() {
+	// [补保护 2026-10-12 W裸奔事故] 保护单覆盖校验钩子: 逐仓比对交易所持仓张数 vs
+	// 保护单总张数, 缺口>lotSz 立即补挂同款 OCO(内部 30s 节流+指数退避, 不加负担)。
+	// 裸奔看门狗只管"整仓无保护"; 事故里 W 是 1944/3834 部分覆盖, 不在它视野内。
+	e.CheckProtectCoverage()
 	// [2026-09-12 P0修复] 开仓瞬间止损已被价格穿过的仓位: 立即平, 不走裸奔判定
 	e.closeStopCrossed()
 	// [2026-08-19 Fix] nakedTimeout 15s→60s：placeOCO 最长跑120s（3s轮询×40次），
