@@ -207,7 +207,7 @@ func TestPlaceOCOWithPrice_孤儿单撤旧挂新(t *testing.T) {
 	m := &mockOKX{cancelOK: true}
 	m.algoRows = []map[string]interface{}{{
 		"algoId": "orphan-1", "instId": "CLAIMTEST-USDT-SWAP",
-		"side": "buy", "sz": "70", "slTriggerPx": "0.65", "cTime": "1728600000000",
+		"side": "buy", "sz": "130", "slTriggerPx": "0.65", "cTime": "1728600000000",
 	}} // sz 70 vs 仓位 100 = 偏差30% > 25% → 孤儿
 	cli := startMockOKX(t, m)
 	e := NewExecutor(cli, 5, 0.0005, 2, 3, 120, 120, 1.5)
@@ -231,7 +231,7 @@ func TestPlaceOCOWithPrice_撤孤儿失败failClosed(t *testing.T) {
 	m := &mockOKX{cancelOK: false}
 	m.algoRows = []map[string]interface{}{{
 		"algoId": "orphan-1", "instId": "CLAIMTEST-USDT-SWAP",
-		"side": "buy", "sz": "70", "slTriggerPx": "0.65", "cTime": "1728600000000",
+		"side": "buy", "sz": "130", "slTriggerPx": "0.65", "cTime": "1728600000000",
 	}}
 	cli := startMockOKX(t, m)
 	e := NewExecutor(cli, 5, 0.0005, 2, 3, 120, 120, 1.5)

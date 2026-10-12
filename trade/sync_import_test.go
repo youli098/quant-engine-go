@@ -60,7 +60,7 @@ func TestSyncFromOKX_孤儿保护单不认领(t *testing.T) {
 	m.posRows = []map[string]interface{}{syncImportRow("5")} // 5x: 强平距 14%>8%, 不触发钳
 	m.algoRows = []map[string]interface{}{{
 		"algoId": "orphan-1", "instId": syncTestSym,
-		"side": "sell", "sz": "50", // 仓位 100 → 偏差 50% > 25% = 孤儿
+		"side": "sell", "sz": "150", // 仓位 100 → 超整仓50% = 旧仓大单孤儿(新语义: 部分单合法, 超大单才是孤儿)
 		"slTriggerPx": "0.6231", "cTime": "1728600000000",
 	}}
 	cli := startMockOKX(t, m)

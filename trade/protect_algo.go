@@ -19,7 +19,8 @@ import (
 //
 // 校验项(全部通过才认领):
 //   ①方向: algo 的 side 必须是"平掉本仓"的方向(多单保护单=卖方向, 空单=买方向);
-//   ②张数: |algoSz − posSz| / posSz ≤ 25%, sz 缺失/解析失败=不合法;
+//   ②张数: 0 < algoSz ≤ posSz×1.25(部分保护单合法——覆盖校验器按总覆盖记账;
+//     超整仓25%以上=疑旧仓大单, 拒), sz 缺失/解析失败=不合法;
 //   ③触发价带: slTriggerPx 距 entryPx 在 0.2%~30% 内(解析失败=不合法);
 //   ④年代: algo 行有 cTime/uTime 时必须晚于持仓开仓时刻(孤儿单是旧仓遗留,
 //     创建时间早于新仓开仓)。双方任一时间拿不到 → 前三条通过即通过,
@@ -55,7 +56,8 @@ func ValidProtectAlgo(algo map[string]interface{}, posSide string, posSz, entryP
 	if got := strings.ToLower(algoStr(algo, "side")); got != wantSide {
 		return false
 	}
-	// ②张数: 偏差 ≤25%; sz 缺失/解析失败/非正 = 不合法(不猜)。
+	// ②张数: 0 < algoSz ≤ posSz×1.25 — 部分保护单(覆盖校验缺口补挂)合法;
+	//   超整仓 25% 以上 = 疑旧仓遗留大单, 拒。sz 缺失/解析失败/非正 = 不合法(不猜)。
 	if posSz <= 0 {
 		return false
 	}
@@ -63,7 +65,7 @@ func ValidProtectAlgo(algo map[string]interface{}, posSide string, posSz, entryP
 	if !ok || algoSz <= 0 {
 		return false
 	}
-	if math.Abs(algoSz-posSz)/posSz > protectAlgoSzTol {
+	if algoSz > posSz*(1.0+protectAlgoSzTol) {
 		return false
 	}
 	// ③触发价带: slTriggerPx 距 entryPx 在 0.2%~30%; 解析失败/非正 = 不合法。

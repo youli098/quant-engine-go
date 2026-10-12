@@ -53,9 +53,15 @@ func TestValidProtectAlgo_反例_方向不符(t *testing.T) {
 func TestValidProtectAlgo_反例_张数不符(t *testing.T) {
 	openT := time.UnixMilli(1728590000000)
 	a := validAlgoRow()
-	a["sz"] = "70" // 仓位 100, 偏差 30%
+	a["sz"] = "130" // 仓位 100, 超整仓30% = 疑旧仓大单
 	if ValidProtectAlgo(a, "sell", 100, 0.6300, openT) {
-		t.Fatal("张数偏差>25% 的保护单不得认领")
+		t.Fatal("超整仓25%以上的保护单不得认领")
+	}
+	// [2026-10-12 新语义] 部分保护单(覆盖校验缺口补挂)合法: 70/100 应认领
+	partial := validAlgoRow()
+	partial["sz"] = "70"
+	if !ValidProtectAlgo(partial, "sell", 100, 0.6300, openT) {
+		t.Fatal("部分保护单(70<100)在新语义下必须认领——覆盖校验按总覆盖记账")
 	}
 	// sz 缺失/解析失败 = 不合法
 	b := validAlgoRow()
@@ -113,8 +119,8 @@ func TestValidProtectAlgo_时间不可验降级放行(t *testing.T) {
 
 func TestFirstValidProtectAlgo_跳过孤儿认领合法行(t *testing.T) {
 	openT := time.UnixMilli(1728590000000)
-	orphan := validAlgoRow() // 张数对不上的孤儿
-	orphan["sz"] = "1"
+	orphan := validAlgoRow() // 超整仓的孤儿(旧仓大单)
+	orphan["sz"] = "999"
 	orphan["algoId"] = "orphan"
 	good := validAlgoRow()
 	good["algoId"] = "good"
