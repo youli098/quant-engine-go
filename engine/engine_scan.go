@@ -669,7 +669,7 @@ func (e *Engine) scanCycle() {
 					err = fmt.Errorf("下单前复检槽位已满(%d/%d), 放弃下单", nPos, e.getDynamicMaxPos())
 					return
 				}
-				outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price)
+				outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price, dynamicMargin)
 			}()
 			select {
 			case <-done:

@@ -690,11 +690,27 @@ func openLeverageCap(slPct, mmr float64) int {
 	return 0
 }
 
-// applyOpenLeverageCap 把 openLeverageCap 施加到 (leverage, size): 封顶咬合时尺寸按
-// 59102 降档同款口径等比换算(保证金占用不变), 否则原样返回。
-func applyOpenLeverageCap(leverage int, size, slPct, mmr float64) (int, float64, bool) {
+// applyOpenLeverageCap 把 openLeverageCap 施加到 (leverage, size): 封顶咬合时换算尺寸。
+//
+//	[2026-10-13 ONE 事故修正] 旧口径 size×levMax/leverage(保证金占用不变)=双重保守:
+//	风险闸已把最坏亏损钉死在预算内(风险=名义×SL%×穿仓, 与杠杆无关), 降杠杆再等比
+//	缩量只是白扔火力(ONE 风险预算仅用 40%: 名义$32/最坏亏$3.8 vs 允许$9.6)。
+//	新口径: 尺寸 = min(风险闸尺寸, 保证金预算×levMax/(px·ctVal)):
+//	  - 预算放得下 → 名义不变(保证金随降档上升, 强平更远更安全), 风险不超闸;
+//	  - 预算放不下 → 砍到预算 = 与旧口径同值, 59102(保证金不足)防护保留;
+//	  - 预算未知(marginBudget<=0)→ 旧口径保证金恒定兜底(只收紧不放宽)。
+//	不变量: 返回尺寸恒 ≤ 传入尺寸(最坏亏损永不超过风险闸允许值)。
+func applyOpenLeverageCap(leverage int, size, slPct, mmr, marginBudget, px, ctVal float64) (int, float64, bool) {
 	if levMax := openLeverageCap(slPct, mmr); levMax >= 1 && leverage > levMax {
-		return levMax, size * float64(levMax) / float64(leverage), true
+		newSize := size * float64(levMax) / float64(leverage) // 兜底: 旧口径保证金恒定
+		if marginBudget > 0 && px > 0 && ctVal > 0 {
+			if byBudget := marginBudget * float64(levMax) / (px * ctVal); byBudget < size {
+				newSize = byBudget // 预算封顶
+			} else {
+				newSize = size // 预算放得下: 名义不变
+			}
+		}
+		return levMax, newSize, true
 	}
 	return leverage, size, false
 }
@@ -704,7 +720,7 @@ func applyOpenLeverageCap(leverage int, size, slPct, mmr float64) (int, float64,
 //   SetLeverage(5s×3)+GetBestBidAsk(2s)+PlaceOrder(15s)+51004重试(无超时45s)
 //   = 最坏 80s 持锁, SyncFromOKX/GetPositions/ClosePosition/看门狗/前端全部阻塞。
 //   改为: 锁只包内存读写(状态检查+记录持仓), 网络调用一律锁外执行。
-func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice float64) (OpenOutcome, error) {
+func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice, marginBudget float64) (OpenOutcome, error) {
 	out := OpenOutcome{Size: size, Leverage: leverage, SLPct: slPct}
 
 	// [2026-10-04 高mmr币杠杆自适应封顶] ON事故: mmr3.5% @10x → 强平距6.5% < 安全垫2mmr=7% →
@@ -717,9 +733,9 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	//   [唯一裁判] 这是开仓时的风险预算不是拦截层, 不碰 gate/bridge; mmr≤0/slPct≤0 算不出→不封。
 	if e.client != nil {
 		if mmr := e.client.GetMMR(sig.Symbol, size); mmr > 0 { // [2026-10-11] 按张数取分层mmr
-			if newLev, newSize, capped := applyOpenLeverageCap(leverage, size, slPct, mmr); capped {
-				logWarn("executor", "[杠杆封顶] %s mmr=%.2f%% %dx→%dx (实际SL%.1f%%放得下, 保守强平距≥%.2f%%)",
-					sig.Symbol, mmr*100, leverage, newLev, slPct, slPct/0.85)
+			if newLev, newSize, capped := applyOpenLeverageCap(leverage, size, slPct, mmr, marginBudget, currentPrice, e.ctValOf(sig.Symbol)); capped {
+				logWarn("executor", "[杠杆封顶] %s mmr=%.2f%% %dx→%dx (实际SL%.1f%%放得下, 保守强平距≥%.2f%%) 尺寸%.4g→%.4g张",
+					sig.Symbol, mmr*100, leverage, newLev, slPct, slPct/0.85, size, newSize)
 				size, leverage = newSize, newLev
 				out.Leverage = leverage
 				out.Size = size

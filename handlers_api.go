@@ -559,7 +559,9 @@ func handleTradeContract(w http.ResponseWriter, r *http.Request) {
 		Reason:    "手动下单",
 		Strategy:  "MANUAL",
 	}
-	out, err := eng.GetExecutor().OpenPosition(sig, leverage, body.Size, slPct, tpPct, px)
+	// [2026-10-13] marginBudget=0: 手动单无开仓预算概念, 杠杆封顶时回落旧口径
+	// (保证金恒定换算, 见 applyOpenLeverageCap), 行为与历史一致。
+	out, err := eng.GetExecutor().OpenPosition(sig, leverage, body.Size, slPct, tpPct, px, 0)
 	if err != nil {
 		writeJSON(w, map[string]interface{}{"error": err.Error()})
 		return
