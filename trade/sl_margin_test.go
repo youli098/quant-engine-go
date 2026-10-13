@@ -48,6 +48,8 @@ func TestMarginTopUp_算术(t *testing.T) {
 // mockEnsurer 记录调用的假客户端。
 type mockEnsurer struct {
 	mmr        float64
+	mmrBySz    func(sz float64) float64 // 可选: 按张数返回档位 mmr(测"带张数查档"用)
+	lastSz     float64                  // GetMMR 收到的张数(断言透传)
 	addFail    bool
 	leverFail  bool
 	addCalls   int
@@ -56,7 +58,17 @@ type mockEnsurer struct {
 	lastLevSet string
 }
 
-func (m *mockEnsurer) GetMMR(instID string, targetSz ...float64) float64 { return m.mmr }
+func (m *mockEnsurer) GetMMR(instID string, targetSz ...float64) float64 {
+	sz := 0.0
+	if len(targetSz) > 0 {
+		sz = targetSz[0]
+	}
+	m.lastSz = sz
+	if m.mmrBySz != nil {
+		return m.mmrBySz(sz)
+	}
+	return m.mmr
+}
 func (m *mockEnsurer) AddPositionMargin(instID string, amt float64) error {
 	m.addCalls++
 	m.lastAddAmt = amt
@@ -86,7 +98,7 @@ var errTest = errTestT{}
 func TestEnsureStopMargin_单发链条(t *testing.T) {
 	// 场景1: 15x 放不下 8% 止损 → 一次降杠杆成功 → ok, 零加保证金
 	m1 := &mockEnsurer{mmr: 0.02}
-	eff, ok := EnsureStopMargin(m1, "T-USDT-SWAP", 1000, 15, 8.0)
+	eff, ok := EnsureStopMargin(m1, "T-USDT-SWAP", 1000, 100, 15, 8.0)
 	if !ok {
 		t.Fatal("降杠杆成功应 ok")
 	}
@@ -98,7 +110,7 @@ func TestEnsureStopMargin_单发链条(t *testing.T) {
 	}
 	// 场景2: 降杠杆失败 → 一次加保证金 → ok
 	m2 := &mockEnsurer{mmr: 0.02, leverFail: true}
-	eff2, ok2 := EnsureStopMargin(m2, "T-USDT-SWAP", 1000, 15, 8.0)
+	eff2, ok2 := EnsureStopMargin(m2, "T-USDT-SWAP", 1000, 100, 15, 8.0)
 	if !ok2 || m2.addCalls != 1 {
 		t.Fatalf("应加保证金一次并 ok: ok=%v addCalls=%d", ok2, m2.addCalls)
 	}
@@ -107,7 +119,7 @@ func TestEnsureStopMargin_单发链条(t *testing.T) {
 	}
 	// 场景3: 两招都失败 → ok=false(调用方挂目标止损+告警), 且不平仓/不改窄(函数内无此动作)
 	m3 := &mockEnsurer{mmr: 0.02, addFail: true, leverFail: true}
-	_, ok3 := EnsureStopMargin(m3, "T-USDT-SWAP", 1000, 15, 8.0)
+	_, ok3 := EnsureStopMargin(m3, "T-USDT-SWAP", 1000, 100, 15, 8.0)
 	if ok3 {
 		t.Fatal("两招都失败必须 ok=false")
 	}
@@ -116,8 +128,43 @@ func TestEnsureStopMargin_单发链条(t *testing.T) {
 	}
 	// 场景4: 本来就放得下 → 零操作
 	m4 := &mockEnsurer{mmr: 0.02}
-	eff4, ok4 := EnsureStopMargin(m4, "T-USDT-SWAP", 1000, 2, 8.0)
+	eff4, ok4 := EnsureStopMargin(m4, "T-USDT-SWAP", 1000, 100, 2, 8.0)
 	if !ok4 || m4.addCalls != 0 || m4.leverCalls != 0 || eff4 != 2 {
 		t.Fatalf("放得下应零操作: ok=%v add=%d lever=%d eff=%d", ok4, m4.addCalls, m4.leverCalls, eff4)
+	}
+}
+
+// TestEnsureStopMargin_TTMI事故回归 [2026-10-13] mmr 必须带实际张数查档。
+//   TTMI 实测: 1.7 张实际档 mmr=3.5%, 7x 下 SL2.4% 放得下(StopFitsAt=True) → 必须零操作;
+//   旧码不带张数取顶档 46% → 全判"放不下" → 50%兜底降 2x → 保证金 $93(真实需求 $26.6),
+//   可用余额被抽干导致后续开不了仓。
+func TestEnsureStopMargin_TTMI事故回归(t *testing.T) {
+	mmrBySz := func(sz float64) float64 {
+		if sz > 0 {
+			return 0.035 // 带张数: 命中实际档(OKX selectMMR 按 [MinSz,MaxSz) 匹配)
+		}
+		return 0.46 // 不带张数: 取最高档(小仓场景=垃圾档, TTMI 事故形态)
+	}
+	// 修复后: 带张数 → 实际档 3.5% → 7x 放得下 → 零操作零降杠杆
+	m1 := &mockEnsurer{mmrBySz: mmrBySz}
+	eff, ok := EnsureStopMargin(m1, "TTMI-USDT-SWAP", 184, 1.7, 7, 2.4)
+	if !ok || eff != 7 || m1.leverCalls != 0 || m1.addCalls != 0 {
+		t.Fatalf("实际档mmr=3.5%%时7x放得下SL2.4%%, 必须零操作: ok=%v eff=%d add=%d lever=%d",
+			ok, eff, m1.addCalls, m1.leverCalls)
+	}
+	if m1.lastSz != 1.7 {
+		t.Fatalf("GetMMR 必须收到实际张数 1.7, got %v", m1.lastSz)
+	}
+	// net 空单张数为负也必须归一(取绝对值, 防再触发顶档垃圾档)
+	m1b := &mockEnsurer{mmrBySz: mmrBySz}
+	EnsureStopMargin(m1b, "TTMI-USDT-SWAP", 184, -1.7, 7, 2.4)
+	if m1b.lastSz != 1.7 {
+		t.Fatalf("负张数必须取绝对值: got %v", m1b.lastSz)
+	}
+	// 语义保留: 张数真未知(sz=0)仍走最高档保守 → 50%兜底降 2x(旧保守行为不回退)
+	m2 := &mockEnsurer{mmrBySz: mmrBySz}
+	eff2, ok2 := EnsureStopMargin(m2, "TTMI-USDT-SWAP", 184, 0, 7, 2.4)
+	if !ok2 || eff2 != 2 || m2.leverCalls != 1 {
+		t.Fatalf("sz=0 未知张数应保持最高档保守(降2x): ok=%v eff=%d lever=%d", ok2, eff2, m2.leverCalls)
 	}
 }

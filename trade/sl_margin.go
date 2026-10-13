@@ -98,12 +98,18 @@ type MarginEnsurer interface {
 	SetLeverage(instID, lever, mgnMode string) error
 }
 
-func EnsureStopMargin(cli MarginEnsurer, symbol string, notional float64, lever int, slWantPct float64) (effLever int, ok bool) {
+func EnsureStopMargin(cli MarginEnsurer, symbol string, notional, sz float64, lever int, slWantPct float64) (effLever int, ok bool) {
 	effLever = lever
 	if cli == nil || notional <= 0 || slWantPct <= 0 {
 		return lever, true
 	}
-	mmr := cli.GetMMR(symbol)
+	// [2026-10-13 TTMI 事故] mmr 必须带实际张数查档: 不带张数=selectMMR 取最高档,
+	//   顶档 mmr 对小仓是垃圾值(TTMI 顶档 46% vs 实际 1.7 张档 3.5%) → StopFitsAt
+	//   全判"放不下" → RequiredMarginRate 搜到底 50% 兜底 → 有效杠杆 2x → 保证金
+	//   多锁 3 倍($26.6 需求锁 $93, 可用余额被抽干, 后续开不了仓)。
+	//   sz<=0(张数真未知)时 GetMMR 维持"取最高档"保守语义不变; 张数取绝对值
+	//   (net 空单 Size 为负, 防再触发顶档垃圾档)。
+	mmr := cli.GetMMR(symbol, math.Abs(sz))
 	if StopFitsAt(lever, slWantPct, mmr) {
 		return lever, true // 本来就放得下: 零操作
 	}

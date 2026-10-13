@@ -1928,7 +1928,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		if levI <= 0 {
 			levI = 10
 		}
-		if effLev, okM := EnsureStopMargin(e.client, symbol, notional, levI, slPct); !okM {
+		if effLev, okM := EnsureStopMargin(e.client, symbol, notional, fillSize, levI, slPct); !okM {
 			logError("executor", "[保证金保障] %s 加保证金/降杠杆均失败(余额不足?), 止损%.2f%%照挂目标值+告警(强平线可能贴近止损, 最坏≈穿仓1.5x预算内)", symbol, slPct)
 		} else if effLev != levI {
 			logInfo("executor", "[保证金保障] %s 有效杠杆 %dx→%dx, 止损%.2f%%完整表达(强平线已推远)", symbol, levI, effLev, slPct)
@@ -2347,7 +2347,7 @@ func (e *Executor) ensureImportStopMargin(pos *Position, slPct float64) {
 	if lev <= 0 {
 		lev = 10
 	}
-	if effLev, ok := EnsureStopMargin(e.client, pos.Symbol, notional, lev, slPct); !ok {
+	if effLev, ok := EnsureStopMargin(e.client, pos.Symbol, notional, pos.Size, lev, slPct); !ok {
 		logError("executor", "[保证金保障] %s 加保证金/降杠杆均失败(余额不足?), 恢复仓止损%.2f%%照挂目标值+告警(绝不平仓/绝不改窄)",
 			pos.Symbol, slPct)
 	} else if effLev != lev {
