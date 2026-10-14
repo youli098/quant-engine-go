@@ -111,4 +111,4 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 1. 任何参数改动 = 同步改 ①对应配置/代码 ②本表 ③`scripts/backtest/bt_filters2.py` 常量 ④跑 `scripts/deploy_check.py` 直到 D 组全 PASS。
 2. root 与 models/ 下同名 model pack 的 execution 必须逐字段一致 (deploy_check B3), 不一致即 FAIL。
 3. 新参数入表必须写清 file:line 与口径含义, 禁止只写数值。
-4. deploy_check D 组同时钉住 `configs/config.flex.json` gates 整段、`risk.SL_ABS_CAP=6`、`risk.MAX_RISK_PCT=0.07`、`max_positions=5`、`mr_fee=0.0004` 及 mr_fee↔cost_bp 一致性; B2 对 `models/model_hash.txt` 只读复核, 不回写。
+4. deploy_check D 组同时钉住 `configs/config.flex.json` gates 整段、`risk.SL_ABS_CAP=6`、`risk.MAX_RISK_PCT=0.12`([10-13] 0.07→0.12 恢复满仓分配)、`max_positions=4`、`mr_fee=0.0004` 及 mr_fee↔cost_bp 一致性; B2 对 `models/model_hash.txt` 只读复核, 不回写。
