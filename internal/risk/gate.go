@@ -32,6 +32,11 @@ type PortfolioState struct {
 	HaltDay   string
 	Conflict  bool // 本 bar 多空同响 (conflictGate 读取)
 	LongCount int  // [A方案] 当前多单数 (maxLongPosGate 读取)
+	// [动态空闸 2026-10-15] 当前空单数 (shortDynCapGate 读取)
+	ShortCount int
+	// [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16笔, executor 平仓喂入),
+	//   闸按窗口取均值; nil/短于窗口 = 样本不足 fail-open。
+	RecentPnls []float64
 }
 
 // Gate 纯函数门: 不做 IO
@@ -47,35 +52,38 @@ type Gate interface {
 //	错配(btc_up_pause_short/loss_cooldown/chase_short)曾使同一 json 直接反序列化到本结构体时三门全灭。
 //	双端解码一致性由 internal/config TestRiskConfigGatesDualDecode 钉死。
 type Config struct {
-	SideLock           bool    `json:"side_lock"` // false=跳过侧锁(不全拒); 默认 true
-	ConflictDrop       bool    `json:"conflict_drop"`
-	Session            bool    `json:"session"`
-	SessionBuy         string  `json:"session_buy"`  // "6-23"
-	SessionSell        string  `json:"session_sell"` // "0-24"
-	BtcUpPauseShort    bool    `json:"btc_up_pause_short_on"`
-	BtcUpPausePct      float64 `json:"btc_up_pause_pct"`
-	LossCooldown       bool    `json:"loss_cooldown_on"`
-	LossN              int     `json:"loss_n"`   // [P1-D3 仅文档] 死键, 闸不读; 生效值=executor env LOSS_STREAK_N(默认2)
-	LossBars           int     `json:"loss_bars"` // [P1-D3 仅文档] 死键, 闸不读; 生效值=executor env CD_H(默认24h≈288根5m)
-	VolGateK           float64 `json:"vol_gate_k"` // 0=off
-	ChaseShort         bool    `json:"chase_short_on"`
-	ChaseShortPct      float64 `json:"chase_short_pct"`
-	BtcDayLongOn       bool    `json:"btc_day_long_on"`       // [A方案] 只在 BTC 当日涨时开多
-	MaxLongPos         int     `json:"max_long_pos"`          // [A方案] 多单床位上限; 0=不限
-	UsOpenBlock        string  `json:"us_open_block"`         // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
-	NightMom24Hours    string  `json:"night_mom24_hours"`     // [night_mom24] 夜段拉盘币禁空时段 "23:00-06:00"
-	NightMom24Pct      float64 `json:"night_mom24_pct"`       // 24h涨幅>该值禁空; 0=off
-	UsOpenStockBlock   string  `json:"us_open_stock_block"`   // [10-07] 美股代币时段禁开(多空全禁) "21:20-23:00"
-	UsOpenStockBlockSummer string  `json:"us_open_stock_block_summer"` // [2026-10-11 美股放开] 美股币夏令禁开窗(优先于 UsOpenStockBlock), DST自动
-	UsOpenStockBlockWinter string  `json:"us_open_stock_block_winter"` // 美股币冬令禁开窗(美股22:30开→22:20收工)
-	UsOpenStockBlockWeekend string `json:"us_open_stock_block_weekend"` // 美股币周末窗(美股休市, 21:20-23:00可放)
-	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"` // [灾难闸 2026-10-11] 美股币板块24h上涨占比>该值禁空; 0=off
-	ShortTopProxPct      float64 `json:"short_top_prox_pct"`     // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
-	DailyLossHaltPct     float64 `json:"daily_loss_halt_pct"`    // [日亏熔断 2026-10-12] 当日已实现亏损<=-该%×权益 → 多空禁开新仓至次日0点(CST); 0=off
-	LongStockBlock       bool    `json:"long_stock_block"`       // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
-	UsOpenBlockSummer  string  `json:"us_open_block_summer"`  // [10-08] 夏令晚间闸 "21:20-06:00"
-	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸 "22:20-06:00"(美股22:30开)
-	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // [10-09] 周末窗 "23:00-06:00"(美股休市)
+	SideLock                bool    `json:"side_lock"` // false=跳过侧锁(不全拒); 默认 true
+	ConflictDrop            bool    `json:"conflict_drop"`
+	Session                 bool    `json:"session"`
+	SessionBuy              string  `json:"session_buy"`  // "6-23"
+	SessionSell             string  `json:"session_sell"` // "0-24"
+	BtcUpPauseShort         bool    `json:"btc_up_pause_short_on"`
+	BtcUpPausePct           float64 `json:"btc_up_pause_pct"`
+	LossCooldown            bool    `json:"loss_cooldown_on"`
+	LossN                   int     `json:"loss_n"`     // [P1-D3 仅文档] 死键, 闸不读; 生效值=executor env LOSS_STREAK_N(默认2)
+	LossBars                int     `json:"loss_bars"`  // [P1-D3 仅文档] 死键, 闸不读; 生效值=executor env CD_H(默认24h≈288根5m)
+	VolGateK                float64 `json:"vol_gate_k"` // 0=off
+	ChaseShort              bool    `json:"chase_short_on"`
+	ChaseShortPct           float64 `json:"chase_short_pct"`
+	BtcDayLongOn            bool    `json:"btc_day_long_on"`             // [A方案] 只在 BTC 当日涨时开多
+	MaxLongPos              int     `json:"max_long_pos"`                // [A方案] 多单床位上限; 0=不限
+	UsOpenBlock             string  `json:"us_open_block"`               // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
+	NightMom24Hours         string  `json:"night_mom24_hours"`           // [night_mom24] 夜段拉盘币禁空时段 "23:00-06:00"
+	NightMom24Pct           float64 `json:"night_mom24_pct"`             // 24h涨幅>该值禁空; 0=off
+	UsOpenStockBlock        string  `json:"us_open_stock_block"`         // [10-07] 美股代币时段禁开(多空全禁) "21:20-23:00"
+	UsOpenStockBlockSummer  string  `json:"us_open_stock_block_summer"`  // [2026-10-11 美股放开] 美股币夏令禁开窗(优先于 UsOpenStockBlock), DST自动
+	UsOpenStockBlockWinter  string  `json:"us_open_stock_block_winter"`  // 美股币冬令禁开窗(美股22:30开→22:20收工)
+	UsOpenStockBlockWeekend string  `json:"us_open_stock_block_weekend"` // 美股币周末窗(美股休市, 21:20-23:00可放)
+	StockPanicBreadthPct    float64 `json:"stock_panic_breadth_pct"`     // [灾难闸 2026-10-11] 美股币板块24h上涨占比>该值禁空; 0=off
+	ShortTopProxPct         float64 `json:"short_top_prox_pct"`          // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
+	DailyLossHaltPct        float64 `json:"daily_loss_halt_pct"`         // [日亏熔断 2026-10-12] 当日已实现亏损<=-该%×权益 → 多空禁开新仓至次日0点(CST); 0=off
+	ShortDynOn              bool    `json:"short_dyn_on"`                // [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至 ShortDynCap; false=off
+	ShortDynCap             int     `json:"short_dyn_cap"`               // 收紧时空单并发上限; 0=off
+	ShortDynWindow          int     `json:"short_dyn_window"`            // 滚动窗笔数(最近N笔已实现盈亏均值<0触发); 0=off
+	LongStockBlock          bool    `json:"long_stock_block"`            // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
+	UsOpenBlockSummer       string  `json:"us_open_block_summer"`        // [10-08] 夏令晚间闸 "21:20-06:00"
+	UsOpenBlockWinter       string  `json:"us_open_block_winter"`        // 冬令晚间闸 "22:20-06:00"(美股22:30开)
+	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"`       // [10-09] 周末窗 "23:00-06:00"(美股休市)
 }
 
 // Default 现役对齐默认: G4/G5 ON, G3/G6/G7 OFF (回测证据见 spec)
@@ -99,20 +107,21 @@ type Pipeline struct {
 func NewPipeline(cfg Config) *Pipeline {
 	p := &Pipeline{cfg: cfg}
 	p.gates = []Gate{
-		dailyLossHaltGate{pct: cfg.DailyLossHaltPct}, // [日亏熔断 2026-10-12] 账户级熔断最先拦(多空全禁开新仓)
+		dailyLossHaltGate{pct: cfg.DailyLossHaltPct},                                          // [日亏熔断 2026-10-12] 账户级熔断最先拦(多空全禁开新仓)
+		shortDynCapGate{on: cfg.ShortDynOn, cap: cfg.ShortDynCap, window: cfg.ShortDynWindow}, // [动态空闸 2026-10-15] 坏时段扎堆限流(2年回测+599→+940)
 		sideLockGate{on: cfg.SideLock},
 		conflictGate{on: cfg.ConflictDrop},
 		sessionGate{on: cfg.Session, buy: cfg.SessionBuy, sell: cfg.SessionSell},
 		btcUpPauseShortGate{on: cfg.BtcUpPauseShort, pct: cfg.BtcUpPausePct},
-		btcDayLongGate{on: cfg.BtcDayLongOn}, // [A方案] 多单只在BTC涨日(回测判赢格)
-		maxLongPosGate{max: cfg.MaxLongPos},  // [A方案] 多单床位(保空单床位)
-		lossCooldownGate{on: cfg.LossCooldown}, // [P1-D3] n/bars 死字段已删; 生效值=executor env LOSS_STREAK_N/CD_H
-		usOpenBlockGate{spec: cfg.UsOpenBlock},                                                                       // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
-		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct},                                           // [10-07] 夜段拉盘币禁空
-		shortTopProxGate{pct: cfg.ShortTopProxPct},                                                                  // [贴顶禁空 2026-10-12] 贴24h高点<1%禁空(只拦空)
-		longStockBlockGate{on: cfg.LongStockBlock},                                                                  // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
+		btcDayLongGate{on: cfg.BtcDayLongOn},                               // [A方案] 多单只在BTC涨日(回测判赢格)
+		maxLongPosGate{max: cfg.MaxLongPos},                                // [A方案] 多单床位(保空单床位)
+		lossCooldownGate{on: cfg.LossCooldown},                             // [P1-D3] n/bars 死字段已删; 生效值=executor env LOSS_STREAK_N/CD_H
+		usOpenBlockGate{spec: cfg.UsOpenBlock},                             // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
+		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct}, // [10-07] 夜段拉盘币禁空
+		shortTopProxGate{pct: cfg.ShortTopProxPct},                         // [贴顶禁空 2026-10-12] 贴24h高点<1%禁空(只拦空)
+		longStockBlockGate{on: cfg.LongStockBlock},                         // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
-		stockPanicGate{pct: cfg.StockPanicBreadthPct},                                                                                            // [灾难闸 2026-10-11] 美股币板块普涨禁空
+		stockPanicGate{pct: cfg.StockPanicBreadthPct},                                                                // [灾难闸 2026-10-11] 美股币板块普涨禁空
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸
 		// vol/chase 默认配置控制, 实现见 gate_optional.go
 		volGateKGate{k: cfg.VolGateK},

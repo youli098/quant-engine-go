@@ -1,6 +1,7 @@
 package trade
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -14,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"encoding/json"
 )
 
 // 日志辅助函数 (与 engine/logger.go 同格式)
@@ -50,29 +50,30 @@ type Executor struct {
 	positions       map[string]*Position // 当前持仓
 	cooldowns       map[string]time.Time // 冷却计时
 	lossStreak      map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
+	recentPnl       []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
 	blacklist       map[string]time.Time // 黑名单
 	dailyHaltDay    string               // [日亏熔断 2026-10-12] 熔断触发日 "2006-01-02"(CST, ""=未熔断), 随 risk_state.json 落盘
 	_cooldownSnap   atomic.Value         // [2026-08-18 Fix] 冷却/黑名单快照（atomic无锁读取，消除data race）
 	maxPos          int
 	fee             float64
-	db              *TradeDB         // 交易记录数据库
-	onCloseSync     func()           // 平仓成功后回调
-	onCloseLog      func(string)     // 平仓日志回调（推送到前端）
-	defaultSLPct    float64          // 默认止损%（从config读）
-	defaultTPPct    float64          // 默认止盈%（从config读）
-	maxHoldMinLong  int              // 做多最大持仓分钟(从config读)
-	maxHoldMinShort int              // 做空最大持仓分钟(从config读)
-	pendingCount    int32            // 本地pending限价单计数（避免每5秒调API，atomic操作）
-	maxSpreadPct    float64          // 盘口差价上限%（从config读，不写死）
-	Version         string           // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
-	CfgHash         string           // [2026-09-14 配置指纹] sha256(模型+阈值+risk段)[:12]; version只反映代码,
+	db              *TradeDB     // 交易记录数据库
+	onCloseSync     func()       // 平仓成功后回调
+	onCloseLog      func(string) // 平仓日志回调（推送到前端）
+	defaultSLPct    float64      // 默认止损%（从config读）
+	defaultTPPct    float64      // 默认止盈%（从config读）
+	maxHoldMinLong  int          // 做多最大持仓分钟(从config读)
+	maxHoldMinShort int          // 做空最大持仓分钟(从config读)
+	pendingCount    int32        // 本地pending限价单计数（避免每5秒调API，atomic操作）
+	maxSpreadPct    float64      // 盘口差价上限%（从config读，不写死）
+	Version         string       // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
+	CfgHash         string       // [2026-09-14 配置指纹] sha256(模型+阈值+risk段)[:12]; version只反映代码,
 	//                                  换模型/改阈值/改risk都不改version, 故必须另记指纹才可分组看PF
-	recentCloses    map[string]int64 // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
-	recentClosesMu  sync.Mutex       // 保护recentCloses
-	recordedKeys    map[string]int64 // [2026-09-04] 已记账指纹(symbol|side|入场分钟|pnl)→首记时间, 防双路径重复写DB
-	recordedKeysMu  sync.Mutex       // 保护recordedKeys
-	makerFailUntil  map[string]time.Time // [2026-09-25 maker冷却] 同币maker超时撤单后的冷却到期时间
-	makerFailMu     sync.Mutex           // 保护makerFailUntil
+	recentCloses   map[string]int64     // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
+	recentClosesMu sync.Mutex           // 保护recentCloses
+	recordedKeys   map[string]int64     // [2026-09-04] 已记账指纹(symbol|side|入场分钟|pnl)→首记时间, 防双路径重复写DB
+	recordedKeysMu sync.Mutex           // 保护recordedKeys
+	makerFailUntil map[string]time.Time // [2026-09-25 maker冷却] 同币maker超时撤单后的冷却到期时间
+	makerFailMu    sync.Mutex           // 保护makerFailUntil
 
 	ocoOpMu   sync.Mutex             // [P2 OCO查重TOCTOU] 保护 ocoOpLock 池本身
 	ocoOpLock map[string]*sync.Mutex // symbol 级"查重+挂单"互斥锁池(懒初始化, 不经 NewExecutor 的实例也安全)
@@ -90,24 +91,24 @@ type Executor struct {
 
 // Position 持仓记录
 type Position struct {
-	Symbol                 string
-	Side                   string // buy/sell
-	EntryPrice             float64
-	Size                   float64
-	StopLoss               float64
-	TakeProfit             float64
-	AlgoID                 string // OCO单ID
-	EntryTime              time.Time
-	HoldMaxMin             int       // 最大持仓分钟
-	EntryATR               float64   // 入场时ATR%（动态持仓用）
-	HighestPnl             float64   // 最高盈利%
-	PinProtectedCount      int       // 插针保护暂停计数（>0时暂停止损）
-	PinProtectedTotal      int       // 插针保护累计使用次数（防止连续急变造成永久豁免）
-	Closing                bool      // 正在平仓中，防重入
-	LastPPLog              time.Time // 强平/L1止盈日志节流时间（30秒冷却, 原盈利保护沿用）
-	LotSz                  float64   // 合约最小下单单位，OCO张数格式化用（lotSz<1时不能截成整数）
-	TimeoutLogged          bool      // 超时兜底日志已打（防刷屏）
-	StopCrossedAtOpen      bool      // [2026-09-12 P0] 开仓时止损已被最新价穿过->看门狗立即平仓(原只break, 5s+60s+90s零保护)
+	Symbol            string
+	Side              string // buy/sell
+	EntryPrice        float64
+	Size              float64
+	StopLoss          float64
+	TakeProfit        float64
+	AlgoID            string // OCO单ID
+	EntryTime         time.Time
+	HoldMaxMin        int       // 最大持仓分钟
+	EntryATR          float64   // 入场时ATR%（动态持仓用）
+	HighestPnl        float64   // 最高盈利%
+	PinProtectedCount int       // 插针保护暂停计数（>0时暂停止损）
+	PinProtectedTotal int       // 插针保护累计使用次数（防止连续急变造成永久豁免）
+	Closing           bool      // 正在平仓中，防重入
+	LastPPLog         time.Time // 强平/L1止盈日志节流时间（30秒冷却, 原盈利保护沿用）
+	LotSz             float64   // 合约最小下单单位，OCO张数格式化用（lotSz<1时不能截成整数）
+	TimeoutLogged     bool      // 超时兜底日志已打（防刷屏）
+	StopCrossedAtOpen bool      // [2026-09-12 P0] 开仓时止损已被最新价穿过->看门狗立即平仓(原只break, 5s+60s+90s零保护)
 
 	// Filled 限价单是否已在交易所成交。
 	//
@@ -162,7 +163,6 @@ type Position struct {
 	// Leverage 开仓时实际用的杠杆。之前 InsertTrade 一律写死 10，
 	// 而动态杠杆实际在 [2,25] 之间，DB 里的杠杆字段全是假的。
 	Leverage int
-
 }
 
 // NewExecutor 创建执行器
@@ -173,6 +173,7 @@ func NewExecutor(client *okx.Client, maxPos int, fee float64, defaultSLPct, defa
 		noPosRounds:     make(map[string]int),
 		cooldowns:       make(map[string]time.Time),
 		lossStreak:      make(map[string]int),
+		recentPnl:       make([]float64, 0, 16),
 		blacklist:       make(map[string]time.Time),
 		maxPos:          maxPos,
 		fee:             fee,
@@ -1214,10 +1215,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				// 已被其他方式撤掉，清理持仓记录后退出
 				// ⚠️ 不减 pendingCount：由 placeOCO goroutine 统一递减，
 				// 避免两个 goroutine 各减一次导致 pendingCount 变负→持仓上限失效
-			e.mu.Lock()
-			// [2026-09-13 P2-3 审计修复] 浮点相等改指针比对(与 663/676/685 行统一):
-			//   EntryPrice 可能被 fills 纠偏更新, 浮点等值判断不可靠。
-			if p, ok := e.positions[sym]; ok && p == pos {
+				e.mu.Lock()
+				// [2026-09-13 P2-3 审计修复] 浮点相等改指针比对(与 663/676/685 行统一):
+				//   EntryPrice 可能被 fills 纠偏更新, 浮点等值判断不可靠。
+				if p, ok := e.positions[sym]; ok && p == pos {
 					if p.AlgoID != "" {
 						// 部分成交后 placeOCO 已挂保护单(algoId已填), 此时订单可能因剩余量被撤而报 canceled,
 						// 但仓位真实存在且有OCO保护, 删记录会导致仓位裸奔(止盈/止损/超时全部失效)。
@@ -1294,44 +1295,44 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				e.mu.Unlock()
 				// 不减pendingCount，由placeOCO统一处理
 				return
+			} else {
+				// state==canceled/live/其他：订单确实未成交，撤单放弃，清理本地记录
+				logError("executor", "[maker超时] %s 撤单失败但订单未成交(state=%s)，放弃信号不再回退市价", sym, state)
+				e.markMakerFail(sym) // [2026-09-25] 同币进入maker冷却
+				e.mu.Lock()
+				// [P2] 删记录前看 p.AlgoID(与上方 canceled 分支同一守卫): 部分成交后 placeOCO
+				// 已挂保护单时, 剩余量被撤也会走到这里, 但仓位真实存在且有OCO保护,
+				// 删记录=止盈/止损/超时全部失效 → 裸奔。
+				if p, ok := e.positions[sym]; ok && p == pos {
+					if p.AlgoID != "" {
+						algoID := p.AlgoID
+						e.mu.Unlock()
+						logWarn("executor", "[maker超时] %s 订单未成交但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
+						return
+					}
+					delete(e.positions, sym)
+				}
+				e.mu.Unlock()
+			}
 		} else {
-			// state==canceled/live/其他：订单确实未成交，撤单放弃，清理本地记录
-			logError("executor", "[maker超时] %s 撤单失败但订单未成交(state=%s)，放弃信号不再回退市价", sym, state)
+			logWarn("executor", "[maker超时] %s 超时未成交，撤单成功，放弃信号(不再市价追单)", sym)
+			// 撤单成功=订单被取消，确认未成交，清理本地记录
 			e.markMakerFail(sym) // [2026-09-25] 同币进入maker冷却
 			e.mu.Lock()
-			// [P2] 删记录前看 p.AlgoID(与上方 canceled 分支同一守卫): 部分成交后 placeOCO
-			// 已挂保护单时, 剩余量被撤也会走到这里, 但仓位真实存在且有OCO保护,
-			// 删记录=止盈/止损/超时全部失效 → 裸奔。
+			// [P2] 撤单成功删记录前同样看 p.AlgoID: 部分成交后 placeOCO 已挂保护单(algoId已填)时,
+			// 剩余未成交量被撤、订单收尾为 canceled, 但仓位真实存在且有OCO保护,
+			// 删记录会导致仓位裸奔(止盈/止损/超时全部失效)。保留本地记录, 由 placeOCO / SyncFromOKX 继续管理。
 			if p, ok := e.positions[sym]; ok && p == pos {
 				if p.AlgoID != "" {
 					algoID := p.AlgoID
 					e.mu.Unlock()
-					logWarn("executor", "[maker超时] %s 订单未成交但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
+					logWarn("executor", "[maker超时] %s 撤单成功但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
 					return
 				}
 				delete(e.positions, sym)
 			}
 			e.mu.Unlock()
 		}
-	} else {
-		logWarn("executor", "[maker超时] %s 超时未成交，撤单成功，放弃信号(不再市价追单)", sym)
-		// 撤单成功=订单被取消，确认未成交，清理本地记录
-		e.markMakerFail(sym) // [2026-09-25] 同币进入maker冷却
-		e.mu.Lock()
-		// [P2] 撤单成功删记录前同样看 p.AlgoID: 部分成交后 placeOCO 已挂保护单(algoId已填)时,
-		// 剩余未成交量被撤、订单收尾为 canceled, 但仓位真实存在且有OCO保护,
-		// 删记录会导致仓位裸奔(止盈/止损/超时全部失效)。保留本地记录, 由 placeOCO / SyncFromOKX 继续管理。
-		if p, ok := e.positions[sym]; ok && p == pos {
-			if p.AlgoID != "" {
-				algoID := p.AlgoID
-				e.mu.Unlock()
-				logWarn("executor", "[maker超时] %s 撤单成功但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
-				return
-			}
-			delete(e.positions, sym)
-		}
-		e.mu.Unlock()
-	}
 	}()
 
 	// 异步挂OCO止损止盈
@@ -3090,19 +3091,19 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 		// 改为写 PENDING_RECONCILE 占位行(笔数不丢, 统计仍按 exit_price>0 排除)。
 		logInfo("executor", "[平仓-限价] %s %s 已成交但成交价未知(fills无60秒内记录), 删记录并写PENDING占位行", symbol, pos.Side)
 		e.recordPending(pos, reason+"(限价已成交,成交价未知)")
-			e.mu.Lock()
-			delete(e.positions, symbol)
-			e.mu.Unlock()
-			// [P1-⑦] 限价平仓不走 ClosePosition, 原来没有任何残留单清理: 无 reduceOnly 的
-			// 保护单(OCO/条件单)平仓后再触发 = net 模式反向开仓。尾部补 cancelOrdersForClose
-			// + 60s×12 延迟撤单(参照 ClosePosition 现成模式)。
-			e.cancelOrdersForClose(symbol, pos)
-			go e.delayedCancelLeftoverProtect(symbol)
-			if e.onCloseSync != nil {
-				go e.onCloseSync()
-			}
-			return nil
+		e.mu.Lock()
+		delete(e.positions, symbol)
+		e.mu.Unlock()
+		// [P1-⑦] 限价平仓不走 ClosePosition, 原来没有任何残留单清理: 无 reduceOnly 的
+		// 保护单(OCO/条件单)平仓后再触发 = net 模式反向开仓。尾部补 cancelOrdersForClose
+		// + 60s×12 延迟撤单(参照 ClosePosition 现成模式)。
+		e.cancelOrdersForClose(symbol, pos)
+		go e.delayedCancelLeftoverProtect(symbol)
+		if e.onCloseSync != nil {
+			go e.onCloseSync()
 		}
+		return nil
+	}
 	var pnl float64
 	if pos.Side == "buy" {
 		pnl = (exitPrice/pos.EntryPrice - 1) - e.fee*2
@@ -3170,10 +3171,12 @@ func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64) {
 			logWarn("executor", "[连亏冷却] %s 连亏 %d 笔 -> 该币冷却 %.1f 小时", symbol, n, cdH)
 		}
 	} else {
-		e.lossStreak[symbol] = 0   // 盈利: 连亏计数清零
-		}
-		e.setCooldownLocked(symbol, cooldown)
+		e.lossStreak[symbol] = 0 // 盈利: 连亏计数清零
+	}
+	e.setCooldownLocked(symbol, cooldown)
 
+	// [动态空闸 2026-10-15] 滚动战绩入环(纯内存, 无IO): 失败模式=刹车失灵退回现状, 不影响平仓主流程。
+	e.noteRecentPnlLocked(pnl)
 	// 记录平仓时间（防幽灵仓重新导入）
 	e.recentClosesMu.Lock()
 	e.recentCloses[symbol] = time.Now().Unix()
@@ -3364,6 +3367,7 @@ type riskStateJSON struct {
 	LossStreak map[string]int   `json:"lossStreak"`
 	Recorded   map[string]int64 `json:"recordedKeys"` // 指纹 → 首记时间(UnixNano), 24h 外自动丢
 	HaltDay    string           `json:"haltDay"`      // [日亏熔断 2026-10-12] 熔断触发日(CST); ""=未熔断, 重启后同日仍熔断
+	RecentPnl  []float64        `json:"recentPnl"`    // [动态空闸 2026-10-15] 滚动战绩缓冲(旧→新), 重启不清零
 	SavedAt    int64            `json:"savedAt"`
 }
 
@@ -3412,7 +3416,8 @@ func (e *Executor) saveRiskStateLocked() {
 	for k, n := range e.lossStreak {
 		out.LossStreak[k] = n
 	}
-	out.HaltDay = e.dailyHaltDay // [日亏熔断 2026-10-12] 调用方已持 e.mu
+	out.HaltDay = e.dailyHaltDay                           // [日亏熔断 2026-10-12] 调用方已持 e.mu
+	out.RecentPnl = append([]float64(nil), e.recentPnl...) // [动态空闸 2026-10-15]
 	// recordedKeys 在其独立锁下复制: markRecorded 只持 recordedKeysMu 不持 e.mu,
 	// 锁序恒为 e.mu → recordedKeysMu, 无反序死锁。
 	e.recordedKeysMu.Lock()
@@ -3539,6 +3544,11 @@ func (e *Executor) LoadRiskState() {
 	}
 	// [日亏熔断 2026-10-12] 熔断触发日原样恢复: 重启后同日仍熔断, 次日自动失效(gate 按 CST 自然日比较)。
 	e.dailyHaltDay = in.HaltDay
+	// [动态空闸 2026-10-15] 滚动战绩缓冲原样恢复(≤16, 旧→新)。
+	e.recentPnl = append([]float64(nil), in.RecentPnl...)
+	if len(e.recentPnl) > 16 {
+		e.recentPnl = e.recentPnl[len(e.recentPnl)-16:]
+	}
 	e.recordedKeysMu.Lock()
 	if e.recordedKeys == nil {
 		e.recordedKeys = make(map[string]int64)
@@ -3554,6 +3564,23 @@ func (e *Executor) LoadRiskState() {
 	nCD, nBL, nLS := len(e.cooldowns), len(e.blacklist), len(e.lossStreak)
 	e.mu.Unlock()
 	logInfo("executor", "[风险状态恢复] %s 冷却%d个/黑名单%d个/连亏%d个币/记账指纹%d个", path, nCD, nBL, nLS, nRec)
+}
+
+// noteRecentPnlLocked 滚动战绩入环(≤16笔, 旧→新)。[动态空闸 2026-10-15]
+// 纯内存累加无 IO, 裸实例(不经 NewExecutor)安全; 调用方持 e.mu。
+func (e *Executor) noteRecentPnlLocked(pnl float64) {
+	e.recentPnl = append(e.recentPnl, pnl)
+	if len(e.recentPnl) > 16 {
+		e.recentPnl = e.recentPnl[len(e.recentPnl)-16:]
+	}
+}
+
+// RecentPnls 返回滚动战绩快照(最近已实现盈亏 U, 旧→新, ≤16 笔)。[动态空闸 2026-10-15]
+// 供 engine 组 risk.PortfolioState; 拷贝返回, 无锁外引用。
+func (e *Executor) RecentPnls() []float64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]float64(nil), e.recentPnl...)
 }
 
 // nakedSuspect 一个疑似裸奔（无 OCO 保护）的持仓
@@ -4370,8 +4397,8 @@ func (e *Executor) syncFromOKXOnce() error {
 		entryPrice float64
 		exitPx     float64   // 尽力而为的平仓价: fills成交价 > ticker现价 > 入价兜底
 		exitTs     time.Time // fills 真实平仓时刻(fillOk 时有效) — 落库 exit_time 用
-		fillOk     bool     // exitPx 来自真实成交记录
-		tickerOk   bool     // exitPx 来自 ticker 兜底(现价≈平仓价, Sync 30s一轮)
+		fillOk     bool      // exitPx 来自真实成交记录
+		tickerOk   bool      // exitPx 来自 ticker 兜底(现价≈平仓价, Sync 30s一轮)
 	}
 	// [2026-09-28 记账漏洞修复] 预取范围扩大, 覆盖三条此前零记账的删除路径:
 	//   ① 原幽灵仓(OKX无仓位+本地有记录);
@@ -4899,19 +4926,19 @@ func (e *Executor) syncFromOKXOnce() error {
 			logInfo("executor", "[同步] %s 止损止盈恢复原值 SL=%.6g TP=%.6g (pos_stops)", p.Symbol, sl, tp)
 		}
 		newPos := &Position{
-			Symbol:      p.Symbol,
-			Side:        side,
-			EntryPrice:  entry,
-			StopLoss:    sl,
-			TakeProfit:  tp,
-			Size:        effSize,
-			EntryTime:   entryTime,
-			HoldMaxMin:  holdMin,
-			Filled:      true,
-			FilledAt:    entryTime,
-			CtVal:       ctVal,
-			Leverage:    int(p.Leverage),
-			OCOManaging: true,
+			Symbol:          p.Symbol,
+			Side:            side,
+			EntryPrice:      entry,
+			StopLoss:        sl,
+			TakeProfit:      tp,
+			Size:            effSize,
+			EntryTime:       entryTime,
+			HoldMaxMin:      holdMin,
+			Filled:          true,
+			FilledAt:        entryTime,
+			CtVal:           ctVal,
+			Leverage:        int(p.Leverage),
+			OCOManaging:     true,
 			EntryTimeApprox: entryApprox,
 		}
 		e.positions[p.Symbol] = newPos

@@ -63,6 +63,9 @@ func TestRiskConfigGatesDualDecode(t *testing.T) {
 		"us_open_block_weekend": "23:00-06:00",
 		"short_top_prox_pct": 0.013,
 		"daily_loss_halt_pct": 10.5,
+		"short_dyn_on": true,
+		"short_dyn_cap": 2,
+		"short_dyn_window": 10,
 		"long_stock_block": true
 	}`
 	var rc risk.Config

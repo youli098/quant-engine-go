@@ -2,7 +2,8 @@
 // 出口仍是 signal.Signal，executor/仓位/日志零改动。[架构接线]
 package engine
 
-import ("fmt"
+import (
+	"fmt"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -11,9 +12,9 @@ import ("fmt"
 	"quant-engine/internal/config"
 	"quant-engine/internal/contract"
 	"quant-engine/internal/risk"
+	"quant-engine/internal/strategies/funding_short"
 	"quant-engine/internal/strategies/lgb_long"
 	"quant-engine/internal/strategies/lgb_long_r12"
-	"quant-engine/internal/strategies/funding_short"
 	"quant-engine/internal/strategies/lr_short"
 	"quant-engine/okx"
 	"quant-engine/signal"
@@ -23,10 +24,10 @@ import ("fmt"
 // V2Bridge 生产侧 v2 策略桥: 可插拔策略 → risk.Pipeline → signal.Signal
 type V2Bridge struct {
 	funding *funding_short.Strategy // [10-10 新信息源] 费率极端做空 (独立第二枪, 与LR重叠0%)
-	lgb  *lgb_long.Strategy
-	r12  *lgb_long_r12.Strategy
-	lr   *lr_short.Strategy
-	pipe *risk.Pipeline
+	lgb     *lgb_long.Strategy
+	r12     *lgb_long_r12.Strategy
+	lr      *lr_short.Strategy
+	pipe    *risk.Pipeline
 
 	// [2026-09-25 3-16] 风控门输入。此前 Pipeline.Check 拿到的是写死快照，
 	//   loss_cooldown / btc_up_pause_short 两道 config 里开着的门形同虚设。
@@ -228,13 +229,15 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 		}
 	}
 	if b.lr == nil && b.lgb == nil && b.r12 == nil && b.funding == nil {
-			return nil, fmt.Errorf("v2桥: 无可用策略")
-		}
+		return nil, fmt.Errorf("v2桥: 无可用策略")
+	}
 	return b, nil
 }
 
 // Active 是否已接通
-func (b *V2Bridge) Active() bool { return b != nil && (b.lr != nil || b.lgb != nil || b.r12 != nil || b.funding != nil) }
+func (b *V2Bridge) Active() bool {
+	return b != nil && (b.lr != nil || b.lgb != nil || b.r12 != nil || b.funding != nil)
+}
 
 // Thresholds 返回两侧实际决策阈值, 供扫描摘要统计注入(保持"统计口径 = 决策口径")。
 //   long = 多头模型 p/score 空间; short = **conf 空间 1-thr** (RecordScanProb 的 sp=1-p), 见函数内注。
@@ -315,6 +318,13 @@ func (e *Engine) portfolioStateForGates() risk.PortfolioState {
 				st.LongCount++
 			}
 		}
+		// [动态空闸 2026-10-15] 空单床位 + 滚动战绩: 供 shortDynCapGate(与多单床位同一供给路径)
+		for _, p := range e.executor.GetPositions() {
+			if p.Side == "sell" {
+				st.ShortCount++
+			}
+		}
+		st.RecentPnls = e.executor.RecentPnls()
 	}
 	st.MaxPos = e.getDynamicMaxPos()
 	st.Equity = e.getTotalEq()
@@ -544,20 +554,20 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 		sbVal, sbOK = b.stockBreadthFn(nowMs)
 	}
 	return contract.MarketCtx{
-		Symbol:     symbol,
-		NowMs:      nowMs,
-		C5m:        candlesToOHLC(eval),
-		C1H:        candlesToOHLC(c1H),
-		C4H:        candlesToOHLC(c4H),
-		PoolMom:    poolMom,
-		PoolRet24h: b.poolRegime(),
-		Btc30dChg:  btcChg,
-		Btc30dOK:   btcOK,
+		Symbol:          symbol,
+		NowMs:           nowMs,
+		C5m:             candlesToOHLC(eval),
+		C1H:             candlesToOHLC(c1H),
+		C4H:             candlesToOHLC(c4H),
+		PoolMom:         poolMom,
+		PoolRet24h:      b.poolRegime(),
+		Btc30dChg:       btcChg,
+		Btc30dOK:        btcOK,
 		StockBreadth24h: sbVal,
 		StockBreadthOK:  sbOK,
-		Coin30dChg: coinChg,
-		Coin30dOK:  coinOK,
-		Price:      currentPrice,
+		Coin30dChg:      coinChg,
+		Coin30dOK:       coinOK,
+		Price:           currentPrice,
 	}
 }
 

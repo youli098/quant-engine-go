@@ -46,35 +46,38 @@ type Account struct {
 // Gates [P1-D4] json tag 与 risk.Config 严格同键 (config.flex.json gates 真键 = _on 族);
 //	双端解码一致性测试要求: 同一 json 解到两结构体, 逐字段必须相等。
 type Gates struct {
-	SideLock           bool    `json:"side_lock"`
-	ConflictDrop       bool    `json:"conflict_drop"`
-	Session            bool    `json:"session"`
-	SessionBuy         string  `json:"session_buy"`  // [P1-D4] 与 risk.Config 同键; 缺省 Risk() 落回 "6-23"
-	SessionSell        string  `json:"session_sell"` // 同上, 缺省落回 "0-24"
-	BtcUpPauseOn       bool    `json:"btc_up_pause_short_on"`
-	BtcUpPausePct      float64 `json:"btc_up_pause_pct"`
-	LossCooldownOn     bool    `json:"loss_cooldown_on"`
-	LossN              int     `json:"loss_n"`   // [P1-D3 仅文档] 死键: 闸不读; 生效值=executor env LOSS_STREAK_N(默认2)
-	LossBars           int     `json:"loss_bars"` // [P1-D3 仅文档] 死键: 闸不读; 生效值=executor env CD_H(默认24h)
-	VolGateK           float64 `json:"vol_gate_k"`
-	ChaseShortOn       bool    `json:"chase_short_on"`
-	ChaseShortPct      float64 `json:"chase_short_pct"`
-	BtcDayLongOn       bool    `json:"btc_day_long_on"`       // [A方案] 多单只在BTC当日涨时开
-	MaxLongPos         int     `json:"max_long_pos"`          // [A方案] 多单床位上限; 0=不限
-	UsOpenBlock        string  `json:"us_open_block"`         // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
-	NightMom24Hours    string  `json:"night_mom24_hours"`     // [night_mom24] 夜段拉盘币禁空时段
-	NightMom24Pct      float64 `json:"night_mom24_pct"`       // 24h涨幅>该值夜段禁空; 0=off
-	UsOpenStockBlock   string  `json:"us_open_stock_block"`
-	UsOpenStockBlockSummer string  `json:"us_open_stock_block_summer"`
-	UsOpenStockBlockWinter string  `json:"us_open_stock_block_winter"`
-	UsOpenStockBlockWeekend string `json:"us_open_stock_block_weekend"`
-	StockPanicBreadthPct float64 `json:"stock_panic_breadth_pct"`
-	ShortTopProxPct      float64 `json:"short_top_prox_pct"`  // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
-	DailyLossHaltPct     float64 `json:"daily_loss_halt_pct"` // [日亏熔断 2026-10-12] 当日亏损<=-该%×权益熔断开新仓至次日0点; 0=off
-	LongStockBlock       bool    `json:"long_stock_block"`    // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
-	UsOpenBlockSummer  string  `json:"us_open_block_summer"`
-	UsOpenBlockWinter  string  `json:"us_open_block_winter"`  // 冬令晚间闸
-	UsOpenBlockWeekend string  `json:"us_open_block_weekend"` // 周末窗
+	SideLock                bool    `json:"side_lock"`
+	ConflictDrop            bool    `json:"conflict_drop"`
+	Session                 bool    `json:"session"`
+	SessionBuy              string  `json:"session_buy"`  // [P1-D4] 与 risk.Config 同键; 缺省 Risk() 落回 "6-23"
+	SessionSell             string  `json:"session_sell"` // 同上, 缺省落回 "0-24"
+	BtcUpPauseOn            bool    `json:"btc_up_pause_short_on"`
+	BtcUpPausePct           float64 `json:"btc_up_pause_pct"`
+	LossCooldownOn          bool    `json:"loss_cooldown_on"`
+	LossN                   int     `json:"loss_n"`    // [P1-D3 仅文档] 死键: 闸不读; 生效值=executor env LOSS_STREAK_N(默认2)
+	LossBars                int     `json:"loss_bars"` // [P1-D3 仅文档] 死键: 闸不读; 生效值=executor env CD_H(默认24h)
+	VolGateK                float64 `json:"vol_gate_k"`
+	ChaseShortOn            bool    `json:"chase_short_on"`
+	ChaseShortPct           float64 `json:"chase_short_pct"`
+	BtcDayLongOn            bool    `json:"btc_day_long_on"`   // [A方案] 多单只在BTC当日涨时开
+	MaxLongPos              int     `json:"max_long_pos"`      // [A方案] 多单床位上限; 0=不限
+	UsOpenBlock             string  `json:"us_open_block"`     // [美盘开盘闸] "21:20-23:00" 北京多空全禁, ""=off
+	NightMom24Hours         string  `json:"night_mom24_hours"` // [night_mom24] 夜段拉盘币禁空时段
+	NightMom24Pct           float64 `json:"night_mom24_pct"`   // 24h涨幅>该值夜段禁空; 0=off
+	UsOpenStockBlock        string  `json:"us_open_stock_block"`
+	UsOpenStockBlockSummer  string  `json:"us_open_stock_block_summer"`
+	UsOpenStockBlockWinter  string  `json:"us_open_stock_block_winter"`
+	UsOpenStockBlockWeekend string  `json:"us_open_stock_block_weekend"`
+	StockPanicBreadthPct    float64 `json:"stock_panic_breadth_pct"`
+	ShortTopProxPct         float64 `json:"short_top_prox_pct"`  // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
+	DailyLossHaltPct        float64 `json:"daily_loss_halt_pct"` // [日亏熔断 2026-10-12] 当日亏损<=-该%×权益熔断开新仓至次日0点; 0=off
+	ShortDynOn              bool    `json:"short_dyn_on"`        // [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至 ShortDynCap
+	ShortDynCap             int     `json:"short_dyn_cap"`       // 收紧时空单并发上限; 0=off
+	ShortDynWindow          int     `json:"short_dyn_window"`    // 滚动窗笔数; 0=off
+	LongStockBlock          bool    `json:"long_stock_block"`    // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
+	UsOpenBlockSummer       string  `json:"us_open_block_summer"`
+	UsOpenBlockWinter       string  `json:"us_open_block_winter"`  // 冬令晚间闸
+	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"` // 周末窗
 }
 
 type Flex struct {
@@ -136,17 +139,18 @@ func (f *Flex) Risk() risk.Config {
 		VolGateK:   f.Gates.VolGateK,
 		ChaseShort: f.Gates.ChaseShortOn, ChaseShortPct: f.Gates.ChaseShortPct,
 		BtcDayLongOn: f.Gates.BtcDayLongOn, MaxLongPos: f.Gates.MaxLongPos,
-		UsOpenBlock:        f.Gates.UsOpenBlock,
-		NightMom24Hours:    f.Gates.NightMom24Hours,
-		NightMom24Pct:      f.Gates.NightMom24Pct,
-		UsOpenStockBlock:   f.Gates.UsOpenStockBlock,
-		UsOpenStockBlockSummer: f.Gates.UsOpenStockBlockSummer,
-		UsOpenStockBlockWinter: f.Gates.UsOpenStockBlockWinter,
+		UsOpenBlock:             f.Gates.UsOpenBlock,
+		NightMom24Hours:         f.Gates.NightMom24Hours,
+		NightMom24Pct:           f.Gates.NightMom24Pct,
+		UsOpenStockBlock:        f.Gates.UsOpenStockBlock,
+		UsOpenStockBlockSummer:  f.Gates.UsOpenStockBlockSummer,
+		UsOpenStockBlockWinter:  f.Gates.UsOpenStockBlockWinter,
 		UsOpenStockBlockWeekend: f.Gates.UsOpenStockBlockWeekend,
-		StockPanicBreadthPct: f.Gates.StockPanicBreadthPct,
-		ShortTopProxPct:     f.Gates.ShortTopProxPct,
-		DailyLossHaltPct:    f.Gates.DailyLossHaltPct,
-		LongStockBlock:      f.Gates.LongStockBlock,
+		StockPanicBreadthPct:    f.Gates.StockPanicBreadthPct,
+		ShortTopProxPct:         f.Gates.ShortTopProxPct,
+		DailyLossHaltPct:        f.Gates.DailyLossHaltPct,
+		ShortDynOn:              f.Gates.ShortDynOn, ShortDynCap: f.Gates.ShortDynCap, ShortDynWindow: f.Gates.ShortDynWindow,
+		LongStockBlock:     f.Gates.LongStockBlock,
 		UsOpenBlockSummer:  f.Gates.UsOpenBlockSummer,
 		UsOpenBlockWinter:  f.Gates.UsOpenBlockWinter,
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,

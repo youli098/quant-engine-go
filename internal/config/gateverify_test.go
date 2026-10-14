@@ -26,7 +26,12 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	if rc.UsOpenBlockWeekend != "23:00-06:00" { t.Fatalf("周末窗未生效: %q", rc.UsOpenBlockWeekend) }
 	if rc.NightMom24Pct != 3.0 || rc.NightMom24Hours != "23:00-06:00" { t.Fatalf("night_mom24未生效: %q %.1f", rc.NightMom24Hours, rc.NightMom24Pct) }
 	if rc.ShortTopProxPct != 0.01 { t.Fatalf("贴顶禁空未生效: %.3f", rc.ShortTopProxPct) }
-	if rc.DailyLossHaltPct != 10.0 { t.Fatalf("日亏熔断未生效: %.1f", rc.DailyLossHaltPct) }
+	// [2026-10-15 日亏熔断上线] 用户批准"全上": 30%(2年回测扫描30%误伤0/净+32U), 钉子随批准态更新
+	if rc.DailyLossHaltPct != 30.0 { t.Fatalf("日亏熔断未生效(应30%%): %.1f", rc.DailyLossHaltPct) }
+	// [2026-10-15 动态空闸] 滚动战绩转负→空单并发收至2(2年回测 26sumF +599→+940%)
+	if !rc.ShortDynOn || rc.ShortDynCap != 2 || rc.ShortDynWindow != 10 {
+		t.Fatalf("动态空闸未生效: on=%v cap=%d window=%d", rc.ShortDynOn, rc.ShortDynCap, rc.ShortDynWindow)
+	}
 	if !rc.LongStockBlock { t.Fatal("多单禁美股闸未生效(gates.long_stock_block 应为 true)") }
 	if !rc.BtcUpPauseShort { t.Fatal("btc_up_pause门未生效") }
 	if !rc.LossCooldown { t.Fatal("loss_cooldown门未生效") }
