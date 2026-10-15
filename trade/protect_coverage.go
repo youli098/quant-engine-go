@@ -136,6 +136,86 @@ func HasSameSidePriceOrder(rows []map[string]interface{}, posSide string, slPx, 
 	return false
 }
 
+// ProtectMergePlan [2026-10-15 合并式保护] 纯函数: 保护单收敛决策 ——
+// 「一个仓位永远一副全仓 OCO」(用户 10-11 W 事故夜定规: 当晚两张 1509+1015 手动
+// 合并成一张 2524 全额; 10-12 自动化防线误实现成补挂第二张, 本函数根治)。
+// 三态幂等(任何状态跑一轮后 = 恰好一副全仓):
+//
+//	① 已有一副 sz≈posSz 且无多余 → 都不动(needPlace=false, drops 空);
+//	② 已有全仓副 + 多余副(补挂残留/合并撤单失败) → 只撤多余(keep=全仓副);
+//	③ 无全仓副(几张凑或单张偏小, 如 17400+340 vs 17738) → 挂一副全仓 + 撤全部旧副。
+//
+// 计入口径与 ProtectCoverageSz 完全一致(方向平本仓/sz>0/非显式 reduceOnly=false/
+// SL 触发价在入场 0.2%~30% 带宽内): 带宽外的孤儿单不算保护也不动它(认领/撤孤儿链管),
+// 避免"孤儿占着 keep 名额 → 覆盖却算 0 → 每轮空转"的死循环。
+func ProtectMergePlan(rows []map[string]interface{}, posSide string, entryPx, posSz, lotSz float64) (needPlace bool, keepAlgoID string, dropAlgoIDs []string) {
+	wantSide := "sell"
+	if posSide == "sell" {
+		wantSide = "buy"
+	}
+	posSz = math.Abs(posSz)
+	szTol := math.Max(lotSz, posSz*1e-6)
+	type protEnt struct {
+		id string
+		sz float64
+	}
+	var prots []protEnt
+	for _, a := range rows {
+		sz, ok := validProtectRow(a, wantSide, entryPx)
+		if !ok {
+			continue
+		}
+		prots = append(prots, protEnt{algoStr(a, "algoId"), sz})
+	}
+	// ①②: 有全仓副 → 保留它, 撤其余。判据: 下限=仓-一手零头(成交/取整零头不算缺口),
+	// 上限=1.25×仓(对齐 ValidProtectAlgo ±25% 哲学; 再大=陈旧大单, 换成精确全仓)。
+	// 超覆盖单(reduceOnly)触发不超平, 留着安全, 不为零头换单。
+	for _, p := range prots {
+		if p.sz >= posSz-szTol && p.sz <= posSz*1.25 {
+			for _, q := range prots {
+				if q.id != p.id {
+					dropAlgoIDs = append(dropAlgoIDs, q.id)
+				}
+			}
+			return false, p.id, dropAlgoIDs
+		}
+	}
+	// ③: 无全仓副 → 挂新全仓 + 撤全部旧副
+	for _, q := range prots {
+		dropAlgoIDs = append(dropAlgoIDs, q.id)
+	}
+	return true, "", dropAlgoIDs
+}
+
+// validProtectRow 保护单口径的公共判定(ProtectCoverageSz/ProtectMergePlan 同源):
+// 返回 (sz, true) = 这张算本仓保护。criteria ①~④ 见 ProtectCoverageSz 文档。
+func validProtectRow(a map[string]interface{}, wantSide string, entryPx float64) (float64, bool) {
+	if strings.ToLower(algoStr(a, "side")) != wantSide {
+		return 0, false
+	}
+	sz, ok := algoFloat(a, "sz")
+	if !ok || sz <= 0 {
+		return 0, false
+	}
+	if ro := algoStr(a, "reduceOnly"); ro != "" && strings.ToLower(ro) != "true" {
+		return 0, false
+	}
+	if entryPx > 0 {
+		px, okPx := algoFloat(a, "slTriggerPx")
+		if !okPx {
+			px, okPx = algoFloat(a, "triggerPx")
+		}
+		if !okPx || px <= 0 {
+			return 0, false
+		}
+		dist := math.Abs(px-entryPx) / entryPx * 100
+		if dist < protectAlgoSLMinPct || dist > protectAlgoSLMaxPct {
+			return 0, false
+		}
+	}
+	return sz, true
+}
+
 // CheckProtectCoverage 覆盖校验节流入口(30s 一轮), 由 CheckNakedPositions 每轮带调。
 // 主循环 2s 一轮, 全量校验每轮跑太费私有令牌; 30s 与持仓同步周期同频。
 func (e *Executor) CheckProtectCoverage() {
@@ -233,14 +313,22 @@ func (e *Executor) CheckProtectCoverageNow(symbols []string) {
 			logWarn("executor", "[补保护] %s 查保护单失败/半份列表, 本轮跳过(下轮重试)", c.sym)
 			continue
 		}
-		protectSz := ProtectCoverageSz(rows, side, c.entry)
 		lotSz := e.lotSzOf(c.sym)
-		gap := ProtectCoverageGap(posSz, protectSz, lotSz)
-		if !NeedProtectReplenish(gap, lotSz) {
+		// [2026-10-15 合并式] 一个仓位永远一副全仓 OCO(用户 10-11 定规)。
+		// 三态: 不动 / 只撤多余副 / 挂一副全仓+撤全部旧副; 先挂新后撤旧 = 零裸奔窗口。
+		needPlace, keepID, dropIDs := ProtectMergePlan(rows, side, c.entry, posSz, lotSz)
+		if !needPlace && len(dropIDs) == 0 {
 			e.clearProtectRetry(c.sym)
-			continue // 覆盖完整(或零头噪声)
+			continue // 已是一副全仓, 幂等
 		}
-		// 补挂几何: pos_stops 真实触发价优先 → 本地恢复几何 → 兄弟保护单触发价。
+		if !needPlace {
+			// ②已有全仓副, 只撤多余(补挂残留/上次合并撤单失败)
+			logWarn("executor", "[补保护] %s 保护%d副非一副(全仓副%s在), 撤多余%d副", c.sym, len(dropIDs)+1, keepID[:min(8, len(keepID))], len(dropIDs))
+			e.dropProtectOrders(c.sym, dropIDs)
+			e.clearProtectRetry(c.sym)
+			continue
+		}
+		// ③挂一副全仓 + 撤全部旧副。几何: pos_stops 真实触发价优先 → 本地恢复几何 → 兄弟保护单触发价。
 		// 全程只"取", 不重算不动铁律。
 		sl, tp := c.sl, c.tp
 		if s, t, ok := e.LoadPosStopsAt(c.sym, c.filledAt); ok {
@@ -256,12 +344,12 @@ func (e *Executor) CheckProtectCoverageNow(symbols []string) {
 			}
 		}
 		if sl <= 0 {
-			logError("executor", "[补保护] %s 缺口%.4g张但无可用SL几何(pos_stops/本地/挂单均缺), 跳过交看门狗", c.sym, gap)
+			logError("executor", "[补保护] %s 需合并全仓保护但无可用SL几何(pos_stops/本地/挂单均缺), 跳过交看门狗", c.sym)
 			continue
 		}
-		logWarn("executor", "[补保护] %s 仓%.4g张 保护%.4g张 缺口%.4g张, 补挂同款OCO(SL=%.6g TP=%.6g)",
-			c.sym, posSz, protectSz, gap, sl, tp)
-		if _, ok := e.placeGapProtect(c.sym, side, gap, sl, tp); ok {
+		logWarn("executor", "[补保护] %s 合并式: 仓%.4g张 保护%d副非全仓, 挂一副全仓OCO(SL=%.6g TP=%.6g)后撤旧",
+			c.sym, posSz, len(dropIDs), sl, tp)
+		if _, ok := e.mergeProtectFull(c.sym, side, posSz, sl, tp); ok {
 			e.clearProtectRetry(c.sym)
 		} else {
 			d := e.bumpProtectRetry(c.sym)
@@ -270,17 +358,34 @@ func (e *Executor) CheckProtectCoverageNow(symbols []string) {
 	}
 }
 
-// placeGapProtect 为缺口张数补挂同款 OCO/SL 单(同 SL/TP 触发价, reduceOnly)。
+// dropProtectOrders 撤指定保护单(合并式的撤旧腿)。逐张撤, 单张失败只告警不回滚:
+// 已挂上的全仓副在, 多余副下一轮收敛会再撤 —— 收敛性靠幂等三态, 不靠单次全成。
+func (e *Executor) dropProtectOrders(symbol string, algoIDs []string) {
+	for _, id := range algoIDs {
+		if id == "" {
+			continue
+		}
+		if err := e.client.CancelAlgos(id, symbol); err != nil {
+			logWarn("executor", "[补保护] %s 撤多余保护单%s失败(下轮收敛重试): %v", symbol, id[:min(8, len(id))], err)
+		} else {
+			logInfo("executor", "[补保护] %s 已撤多余保护单%s", symbol, id[:min(8, len(id))])
+		}
+	}
+}
+
+// mergeProtectFull [2026-10-15 合并式] 挂一副全仓 OCO → 成功后撤掉全部旧副 ——
+// 「一个仓位永远一副全仓」(用户 10-11 W 事故夜定规)。零裸奔: 先挂新后撤旧,
+// 重叠期保护合计>仓但全部 reduceOnly(触发不超平, OKX 自动收缩多余); 挂失败旧单
+// 原地不动 = 任何失败路径都绝不比现状更糟。返回 (algoId, ok): ok=true 且 algoId=""
+// = 幂等跳过(并发链已收敛成一副全仓)。
 //
 // 与 placeOCOWithPrice 的差别: 不走"认领旧单/撤孤儿"查重链 —— 那条链按「整仓保护」
-// 口径会把已有 1944 张旧单认领成"缺口 1890 张已有保护"直接复用(reused), 缺口永远
-// 补不上。这里只做补挂幂等: 挂单前重查, 已有「同向+同触发价+张数≈缺口」的不重挂。
-//
+// 口径会把旧单认领复用, 合并语义在这里就是"认领=一副全仓, 旧副全撤"。
 // 触发价不动(铁律): 直接用调用方给的 pos_stops/恢复几何原值; 仅 TP 已越过市价时按
 // 主路径同款降级(贴回市价内侧 0.1%, 仍不合法/取不到现价则只挂 SL)——SL 保护 >>
-// 整单 51277 失败裸奔。返回 (algoId, ok): ok=true 且 algoId="" = 幂等跳过(已有人挂)。
-func (e *Executor) placeGapProtect(symbol, direction string, gap, sl, tp float64) (string, bool) {
-	if gap <= 0 || sl <= 0 {
+// 整单 51277 失败裸奔。
+func (e *Executor) mergeProtectFull(symbol, direction string, posSz, sl, tp float64) (string, bool) {
+	if posSz <= 0 || sl <= 0 {
 		return "", false
 	}
 	unlock := e.lockOCOPlace(symbol)
@@ -292,16 +397,23 @@ func (e *Executor) placeGapProtect(symbol, direction string, gap, sl, tp float64
 	if direction == "sell" {
 		side = "buy"
 	}
-	// 幂等查重(挂单前重查): 覆盖校验的查询快照与挂单之间隔着网络往返,
-	// 并发链(撤单兜底/看门狗/上一轮补挂)可能已把缺口单挂上。
+	// 幂等重查(挂单前): 覆盖校验快照与挂单之间隔着网络往返,
+	// 并发链(撤单兜底/看门狗/上一轮合并)可能已收敛成一副全仓。
 	rows, ok := e.pendingProtectAlgoRows(symbol)
 	if !ok {
-		logWarn("executor", "[补保护] %s 挂前查重失败/半份列表, 本轮不挂防双挂(下轮重试)", symbol)
+		logWarn("executor", "[补保护] %s 挂前重查失败/半份列表, 本轮不动防双挂(下轮重试)", symbol)
 		return "", false
 	}
-	pxTol := math.Max(tickSz, sl*1e-8)
-	if HasSameSidePriceOrder(rows, direction, sl, gap, pxTol, math.Max(lotSz, gap*1e-9)) {
-		logInfo("executor", "[补保护] %s 已有同价同向补挂单(缺口%.4g张), 不重挂", symbol, gap)
+	entryPx := 0.0
+	e.mu.RLock()
+	if p, okp := e.positions[symbol]; okp && p != nil {
+		entryPx = p.EntryPrice
+	}
+	e.mu.RUnlock()
+	needPlace, keepID, dropIDs := ProtectMergePlan(rows, direction, entryPx, posSz, lotSz)
+	if !needPlace {
+		logInfo("executor", "[补保护] %s 并发链已收敛为一副全仓(%s), 只撤多余%d副", symbol, keepID[:min(8, len(keepID))], len(dropIDs))
+		e.dropProtectOrders(symbol, dropIDs)
 		return "", true
 	}
 
@@ -326,7 +438,7 @@ func (e *Executor) placeGapProtect(symbol, direction string, gap, sl, tp float64
 			}
 		}
 	}
-	szStr := formatSize(gap, lotSz)
+	szStr := formatSize(posSz, lotSz) // 全仓张数(合并式: 一副罩全仓)
 	slStr := formatPriceTickSz(sl, tickSz)
 	var result *okx.AlgoOrderResult
 	var err error
@@ -337,11 +449,13 @@ func (e *Executor) placeGapProtect(symbol, direction string, gap, sl, tp float64
 		result, err = e.client.PlaceTriggerOrder(symbol, side, "", szStr, slStr, slOrdPxMarket)
 	}
 	if err != nil {
-		logError("executor", "[补保护] %s 补挂失败: %v", symbol, err)
+		logError("executor", "[补保护] %s 全仓保护挂单失败(旧副原地保留, 保护不失): %v", symbol, err)
 		return "", false
 	}
-	logWarn("executor", "[补保护] %s 缺口%.4g张 → 补挂OCO(algoId=%s) SL=%s TP=%s",
-		symbol, gap, result.AlgoID, formatPrice(sl), formatPrice(tpAdj))
+	logWarn("executor", "[补保护] %s 全仓%.4g张 → 一副全仓OCO(algoId=%s) SL=%s TP=%s, 撤旧副%d张",
+		symbol, posSz, result.AlgoID, formatPrice(sl), formatPrice(tpAdj), len(dropIDs))
+	// 零裸奔: 新单挂成后再撤旧副; 撤失败不回滚(下一轮三态收敛再撤)
+	e.dropProtectOrders(symbol, dropIDs)
 	return result.AlgoID, true
 }
 

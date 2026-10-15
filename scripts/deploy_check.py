@@ -377,6 +377,7 @@ REGISTRY = [
     ('flex 动态空闸滚动窗(short_dyn_window)', '10', 'json', 'configs/config.flex.json', 'gates.short_dyn_window=10'),
     ('动态空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortDynCapGate\{on: cfg\.ShortDynOn'),
     ('动态空闸喂点(executor滚动战绩入环)', 'trade/executor.go', 'grep', 'trade/executor.go', r'noteRecentPnlLocked\(pnl\)'),
+    ('合并式保护接线(一副全仓,10-15)', 'trade/protect_coverage.go', 'grep', 'trade/protect_coverage.go', r'ProtectMergePlan\('),
     ('flex 多单禁美股闸(long_stock_block, 值+存在性)', 'true', 'json', 'configs/config.flex.json', 'gates.long_stock_block=true'),
     ('多单禁美股闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'longStockBlockGate\{on: cfg\.LongStockBlock\}'),
     ('多单禁美股闸复用stockTokenSet(禁复制清单)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'stockTokenSet\[sym\]'),

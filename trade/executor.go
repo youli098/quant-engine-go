@@ -1903,7 +1903,8 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 			logError("executor", "[P0告警] %s 部分成交%.4g/%.4g张, 剩余限价单撤单3次全失败! 补成交将无OCO保护, 转后台持续重试+成交即补保护", symbol, fillSize, size)
 			// [2026-10-12 W-USDT-SWAP 裸奔事故] 从"告警了事"升级: 后台继续重试撤单(≤5次/退避),
 			// 且一旦发现被撤方成交张数变化(剩余单在 fills 匹配盲区里又成交)立即触发保护
-			// 覆盖校验(补保护)为缺口补挂同款 OCO。W 事故正是这条路径只告警不动作:
+			// 覆盖校验(补保护)按合并式收敛为一副全仓 OCO(2026-10-15, 用户 10-11 定规)。
+			// W 事故正是这条路径只告警不动作:
 			// 剩余 1890 张后来成交, 裸奔到 -34.5% 靠 360min 超时兜底才平。
 			go e.retryCancelAndGuard(symbol, ordID, fillSize)
 		}

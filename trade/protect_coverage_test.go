@@ -80,11 +80,11 @@ func TestProtectCoverageSz_保护张数统计(t *testing.T) {
 	rows := []map[string]interface{}{
 		covAlgoRow("ok-1", "1944"),
 		covAlgoRow("ok-2", "1890"),
-		{"algoId": "wrong-side", "side": "sell", "sz": "9999", "slTriggerPx": "0.65", "reduceOnly": "true"},  // 反向
-		{"algoId": "no-sz", "side": "buy", "slTriggerPx": "0.65", "reduceOnly": "true"},                        // 缺sz
-		{"algoId": "orphan-px", "side": "buy", "sz": "500", "slTriggerPx": "0.01", "reduceOnly": "true"},       // 触发价距入场>30% = 孤儿
-		{"algoId": "not-reduce", "side": "buy", "sz": "700", "slTriggerPx": "0.65", "reduceOnly": "false"},     // 显式非reduceOnly
-		{"algoId": "trigger-px", "side": "buy", "sz": "300", "triggerPx": "0.65", "reduceOnly": "true"},        // trigger单字段口径
+		{"algoId": "wrong-side", "side": "sell", "sz": "9999", "slTriggerPx": "0.65", "reduceOnly": "true"}, // 反向
+		{"algoId": "no-sz", "side": "buy", "slTriggerPx": "0.65", "reduceOnly": "true"},                     // 缺sz
+		{"algoId": "orphan-px", "side": "buy", "sz": "500", "slTriggerPx": "0.01", "reduceOnly": "true"},    // 触发价距入场>30% = 孤儿
+		{"algoId": "not-reduce", "side": "buy", "sz": "700", "slTriggerPx": "0.65", "reduceOnly": "false"},  // 显式非reduceOnly
+		{"algoId": "trigger-px", "side": "buy", "sz": "300", "triggerPx": "0.65", "reduceOnly": "true"},     // trigger单字段口径
 	}
 	got := ProtectCoverageSz(rows, "sell", 0.63)
 	want := 1944.0 + 1890.0 + 300.0
@@ -123,9 +123,10 @@ func TestHasSameSidePriceOrder_同价同向同量去重(t *testing.T) {
 	}
 }
 
-// TestCheckProtectCoverage_部分覆盖补挂1890 [①] 仓3834(交易所)/OCO1944 → 补挂1890张:
+// TestCheckProtectCoverage_部分覆盖合并全仓 [① 合并式 2026-10-15] 仓3834(交易所)/OCO1944
+// → 挂一副全仓3834张 + 撤旧副(用户10-11定规: 一个仓位永远一副全仓; 旧补挂式作废):
 // 同款几何(SL=0.65/TP=0.55, 本地恢复几何), 平空方向 buy, reduceOnly。
-func TestCheckProtectCoverage_部分覆盖补挂1890(t *testing.T) {
+func TestCheckProtectCoverage_部分覆盖合并全仓(t *testing.T) {
 	m := &mockOKX{cancelOK: true}
 	m.posRows = []map[string]interface{}{covPosRow()}
 	m.algoRows = []map[string]interface{}{covAlgoRow("ok-1", "1944")}
@@ -135,14 +136,19 @@ func TestCheckProtectCoverage_部分覆盖补挂1890(t *testing.T) {
 
 	e.CheckProtectCoverageNow(nil)
 
-	if _, placeN := m.counts(); placeN != 1 {
-		t.Fatalf("缺口1890张应补挂1次, placeN=%d", placeN)
+	placeN, cancelN := 0, 0
+	cancelN, placeN = m.counts()
+	if placeN != 1 {
+		t.Fatalf("应挂一副全仓OCO1次, placeN=%d", placeN)
+	}
+	if cancelN != 1 {
+		t.Fatalf("挂新后应撤旧副1张(algoId=ok-1), cancelN=%d", cancelN)
 	}
 	bodies := m.placedBodies()
 	p := bodies[0]
 	sz, _ := strconv.ParseFloat(p["sz"], 64)
-	if math.Abs(sz-1890) > 1e-9 {
-		t.Fatalf("补挂张数应为1890, got %q", p["sz"])
+	if math.Abs(sz-3834) > 1e-9 {
+		t.Fatalf("合并式必须挂全仓3834张(非缺口1890), got %q", p["sz"])
 	}
 	if p["side"] != "buy" {
 		t.Fatalf("空单保护单方向应为buy, got %q", p["side"])
@@ -161,7 +167,9 @@ func TestCheckProtectCoverage_部分覆盖补挂1890(t *testing.T) {
 }
 
 // TestCheckProtectCoverage_完全覆盖零动作 [②] 1944+1890=3834 全覆盖 → 零补挂。
-func TestCheckProtectCoverage_完全覆盖零动作(t *testing.T) {
+func TestCheckProtectCoverage_两张凑齐仍合并为一副(t *testing.T) {
+	// [合并式 2026-10-15] 1944+1890=3834 张数虽满, 但是两张 —— 与 ACT 实案
+	// (17400+340 vs 17738) 同构。合并式收敛为一副全仓: 挂3834 + 撤两张。
 	m := &mockOKX{cancelOK: true}
 	m.posRows = []map[string]interface{}{covPosRow()}
 	m.algoRows = []map[string]interface{}{covAlgoRow("ok-1", "1944"), covAlgoRow("ok-2", "1890")}
@@ -171,8 +179,14 @@ func TestCheckProtectCoverage_完全覆盖零动作(t *testing.T) {
 
 	e.CheckProtectCoverageNow(nil)
 
-	if _, placeN := m.counts(); placeN != 0 {
-		t.Fatalf("覆盖完整不得补挂, placeN=%d", placeN)
+	cancelN, placeN := m.counts()
+	if placeN != 1 || cancelN != 2 {
+		t.Fatalf("两张凑齐应合并(挂全仓1次+撤旧2副), placeN=%d cancelN=%d", placeN, cancelN)
+	}
+	bodies := m.placedBodies()
+	sz, _ := strconv.ParseFloat(bodies[0]["sz"], 64)
+	if math.Abs(sz-3834) > 1e-9 {
+		t.Fatalf("合并应挂全仓3834张, got %q", bodies[0]["sz"])
 	}
 }
 
@@ -207,7 +221,7 @@ func TestCheckProtectCoverage_幂等重复调用不重挂(t *testing.T) {
 	e.positions["COVTEST-USDT-SWAP"] = covTestPos()
 
 	e.CheckProtectCoverageNow(nil)
-	e.CheckProtectCoverageNow(nil) // 第二次: 1944+1890 已覆盖 → 不重挂
+	e.CheckProtectCoverageNow(nil) // 第二次: mock 已学习全仓副 → 一副全仓态, 不重挂
 	e.CheckProtectCoverageNow(nil)
 
 	if _, placeN := m.counts(); placeN != 1 {
@@ -215,21 +229,25 @@ func TestCheckProtectCoverage_幂等重复调用不重挂(t *testing.T) {
 	}
 }
 
-// TestCheckProtectCoverage_同价同向已挂不重挂 [④] TOCTOU: 覆盖校验的查询快照还没看到
-// 并发链刚挂上的同价同向补挂单(1890@0.65), 挂单前重查发现 → 幂等跳过, 不双挂。
-func TestCheckProtectCoverage_同价同向已挂不重挂(t *testing.T) {
+// TestCheckProtectCoverage_挂前重查已收敛不重挂 [④ 合并式] TOCTOU: 覆盖校验的快照
+// 还没看到并发链刚收敛成的全仓副(3834@0.65), 挂单前重查发现 → 幂等跳过, 不双挂。
+func TestCheckProtectCoverage_挂前重查已收敛不重挂(t *testing.T) {
 	m := &mockOKX{cancelOK: true}
 	m.posRows = []map[string]interface{}{covPosRow()}
 	m.algoRowsOnce = []map[string]interface{}{covAlgoRow("ok-1", "1944")} // 快照: 只看到旧单
-	m.algoRows = []map[string]interface{}{covAlgoRow("ok-1", "1944"), covAlgoRow("gap-1", "1890")}
+	m.algoRows = []map[string]interface{}{covAlgoRow("ok-1", "3834")}     // 重查: 并发链已挂全仓副
 	cli := startMockOKX(t, m)
 	e := NewExecutor(cli, 5, 0.0005, 2, 3, 120, 120, 1.5)
 	e.positions["COVTEST-USDT-SWAP"] = covTestPos()
 
 	e.CheckProtectCoverageNow(nil)
 
-	if _, placeN := m.counts(); placeN != 0 {
-		t.Fatalf("同价同向同量补挂单已存在, 不得重挂, placeN=%d", placeN)
+	cancelN, placeN := m.counts()
+	if placeN != 0 {
+		t.Fatalf("并发链已收敛为一副全仓, 不得重挂, placeN=%d", placeN)
+	}
+	if cancelN != 0 {
+		t.Fatalf("全仓副已在, 无多余副可撤, cancelN=%d", cancelN)
 	}
 }
 
@@ -292,8 +310,8 @@ func TestCheckProtectCoverage_补挂失败退避重试(t *testing.T) {
 	}
 	bodies := m.placedBodies()
 	sz, _ := strconv.ParseFloat(bodies[len(bodies)-1]["sz"], 64)
-	if math.Abs(sz-1890) > 1e-9 {
-		t.Fatalf("重试成功补挂应为缺口1890张, got %q", bodies[len(bodies)-1]["sz"])
+	if math.Abs(sz-3834) > 1e-9 {
+		t.Fatalf("重试成功应挂全仓3834张(合并式), got %q", bodies[len(bodies)-1]["sz"])
 	}
 	if !e.protectRetryUntil(sym).IsZero() {
 		t.Fatal("补挂成功后应清退避状态")
@@ -302,7 +320,7 @@ func TestCheckProtectCoverage_补挂失败退避重试(t *testing.T) {
 
 // TestRetryCancelAndGuard_成交即补保护 撤单失败路径升级: 后台重试撤单(≤5次/退避),
 // 且一旦发现被撤方成交张数变化(剩余单盲区补成交)立即触发覆盖校验补保护。
-// W 事故场景: 1944/3834 成交, 剩余 1890 张随后成交 → 补挂 1890 张, 不再只告警了事。
+// W 事故场景: 1944/3834 成交, 剩余 1890 张随后成交 → 合并式挂全仓 3834 张, 不再只告警了事。
 func TestRetryCancelAndGuard_成交即补保护(t *testing.T) {
 	m := &mockOKX{cancelOK: false} // 撤单一直失败
 	m.posRows = []map[string]interface{}{covPosRow()}
@@ -323,11 +341,11 @@ func TestRetryCancelAndGuard_成交即补保护(t *testing.T) {
 	}
 	bodies := m.placedBodies()
 	sz, _ := strconv.ParseFloat(bodies[0]["sz"], 64)
-	if math.Abs(sz-1890) > 1e-9 {
-		t.Fatalf("盲区补成交1890张 → 应补挂1890张, got %q", bodies[0]["sz"])
+	if math.Abs(sz-3834) > 1e-9 {
+		t.Fatalf("盲区补成交 → 合并式应挂全仓3834张, got %q", bodies[0]["sz"])
 	}
-	if cancelN, _ := m.counts(); cancelN < 1 || cancelN > 5 {
-		t.Fatalf("后台撤单重试应在1~5次之间, cancelN=%d", cancelN)
+	if cancelN, _ := m.counts(); cancelN < 1 {
+		t.Fatalf("后台撤单重试应发生, cancelN=%d", cancelN)
 	}
 }
 
@@ -344,10 +362,11 @@ func TestRetryCancelAndGuard_撤单持续失败仍补保护(t *testing.T) {
 
 	e.retryCancelAndGuard("COVTEST-USDT-SWAP", "ord-1", 1944)
 
-	if cancelN, _ := m.counts(); cancelN != 5 {
-		t.Fatalf("撤单应后台重试满5次, cancelN=%d", cancelN)
+	// 合并式: 5次撤单重试 + 最终兜底合并挂成后撤旧副1次(撤失败也计数) = cancelN>=5
+	if cancelN, _ := m.counts(); cancelN < 5 {
+		t.Fatalf("撤单应后台重试满5次(合并撤旧另计), cancelN=%d", cancelN)
 	}
 	if _, placeN := m.counts(); placeN != 1 {
-		t.Fatalf("5次全失败后必须最终触发覆盖校验兜底补保护, placeN=%d", placeN)
+		t.Fatalf("5次全失败后必须最终触发覆盖校验兜底合并保护, placeN=%d", placeN)
 	}
 }
