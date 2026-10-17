@@ -183,12 +183,12 @@ def check_stock_classify():
         return
     bare = {s.split('-')[0] for s in pool}
     n_stock = len(bare & listed)
-    ok = (len(pool) == 419 and n_stock == 151)
+    ok = (len(pool) == 419 and n_stock == 153)  # 151→153 [10-17] x家族补漏 FLY/RAM 入set
     if 'CASHCAT' in {x.split('-')[0] for x in pool}:
         ok = False
         extra = ' CASHCAT混入币池!'
     add('PASS' if ok else 'WARN', 'S1 stock_classify',
-        'pool=%d 分类=美股%d/加密%d (钉419/151) %s' % (
+        'pool=%d 分类=美股%d/加密%d (钉419/153) %s' % (
             len(pool), n_stock, len(bare - listed),
             '' if ok else '← 币池或清单已变更, 动美股币闸前必须复核stockTokenSet'))
 

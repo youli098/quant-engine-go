@@ -183,6 +183,7 @@ func TestSimStockTokenGateWired(t *testing.T) {
 		cfg := risk.Default()
 		cfg.LossCooldown = false
 		cfg.ChaseShort = false
+		cfg.LongStockBlock = false // 本测只管us_open_stock_block; Default的多单禁美股会把SPCX多单全拦致对照组失效
 		if blockOn {
 			cfg.UsOpenStockBlock = "00:00-24:00"
 		}
@@ -253,6 +254,7 @@ func TestSimCtxBacktestFlag(t *testing.T) {
 	cfg := risk.Default()
 	cfg.LossCooldown = false
 	cfg.ChaseShort = false
+	cfg.LongStockBlock = false // 本测只管时间窗; Default的多单禁美股会把SPCX多单全拦致"窗外放行"对照失效
 	cfg.UsOpenStockBlock = "23:00-06:00" // 夜窗禁 → 按 TL 判应全拦
 	e := mkEngine(cfg, 2, 2, 1)
 	rep := e.RunDual(g)

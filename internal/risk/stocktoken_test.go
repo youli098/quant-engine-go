@@ -40,6 +40,29 @@ func TestStockTokenBlockGate(t *testing.T) {
 	}
 }
 
+// [10-17回归] x家族补漏钉子: FLY(Firefly Aerospace, xFLY)周末12:38被开空实证漏网。
+// 根因: 这批 x 现货 10-12~15 才上线, 10-09 双轨建清单时官方轨无现货可查、行为轨活跃比<1.8 漏判。
+// 钉住: 9 个漏网币必须在 stockTokenSet, 且周末窗对 FLY 真实拦截(行为级, 不是配置断言)。
+func TestStockTokenSetXFamilyLeak(t *testing.T) {
+	for _, sym := range []string{"AMC", "FLY", "IONQ", "LYTE", "PURR", "RAM", "SHOP", "SPCH", "TSLL"} {
+		if !stockTokenSet[sym] {
+			t.Fatalf("x家族美股 %s 不在 stockTokenSet — 周末/时段闸会跳过它", sym)
+		}
+	}
+	// 行为级: 生产同款三窗配置, 周六 12:38(FLY 实际被开空时刻)必须拦 FLY、放加密
+	g := stockTokenBlockGate{summer: "21:20-07:00", winter: "22:20-07:00", weekend: "00:00-24:00"}
+	sat := time.Date(2026, 10, 17, 12, 38, 0, 0, AsiaShanghai).UnixMilli() // 2026-10-17 = 周六
+	st := &PortfolioState{}
+	sig := &contract.Signal{Symbol: "FLY-USDT-SWAP", Side: contract.SideSell}
+	if allow, why := g.Allow(sig, st, contract.MarketCtx{NowMs: sat, Backtest: true}); allow {
+		t.Fatalf("周末午间放行了美股币 FLY (why=%q)", why)
+	}
+	crypto := &contract.Signal{Symbol: "TIA-USDT-SWAP", Side: contract.SideSell}
+	if allow, _ := g.Allow(crypto, st, contract.MarketCtx{NowMs: sat, Backtest: true}); !allow {
+		t.Fatal("周末窗误伤加密币 TIA")
+	}
+}
+
 // [10-09回归] 美股币全天禁 "00:00-24:00" — ISRG实盘漏网事故(解析器拒24:00致闸静默放行)的钉子
 func TestStockTokenBlockGateFullDay(t *testing.T) {
 	g := stockTokenBlockGate{hours: "00:00-24:00"}

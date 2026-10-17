@@ -525,6 +525,11 @@ var stockTokenSet = map[string]bool{
 	"XBI": true, "XLE": true, "SMH": true, "SLX": true, "TMF": true, "TQQQ": true, "SOXL": true, "SOXS": true,
 	"SQQQ": true, "UVXY": true, "USO": true, "URNM": true, "XAU": true, "XAG": true, "XPT": true, "XPD": true,
 	"XCU": true, "BSB": true, "FWDI": true,
+	// [10-17官方x清单补漏] OKX统一代币化股票x家族补漏(xFLY=Firefly Aerospace 等):
+	// 这批 x 现货 2026-10-12~15 才上线, 10-09 双轨建清单时官方轨无现货可查、行为轨活跃比<1.8 漏判(FLY 周末衰减0.30实为美股形态)。
+	// FLY 周末 12:38 被开空实证漏网后果(周末窗 00:00-24:00 本应全禁)。swap 上市 2026-07~09, 池内 FLY/RAM 直接可交易。
+	"AMC": true, "FLY": true, "IONQ": true, "LYTE": true, "PURR": true,
+	"RAM": true, "SHOP": true, "SPCH": true, "TSLL": true,
 }
 
 func (g stockTokenBlockGate) Name() string  { return "us_open_stock_block" }
