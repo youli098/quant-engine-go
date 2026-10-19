@@ -372,7 +372,7 @@ REGISTRY = [
     ('flex lr_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=360'),
     ('flex 贴顶禁空阈值(short_top_prox_pct, 值+存在性)', '0.01', 'json', 'configs/config.flex.json', 'gates.short_top_prox_pct=0.01'),
     ('flex 日亏熔断阈值(daily_loss_halt_pct, 值+存在性)', '30', 'json', 'configs/config.flex.json', 'gates.daily_loss_halt_pct=30'),
-    ('flex 动态空闸开关(short_dyn_on)', 'true', 'json', 'configs/config.flex.json', 'gates.short_dyn_on=true'),
+    ('flex 动态空闸开关(short_dyn_on)', 'false', 'json', 'configs/config.flex.json', 'gates.short_dyn_on=false'),
     ('flex 动态空闸收紧上限(short_dyn_cap)', '2', 'json', 'configs/config.flex.json', 'gates.short_dyn_cap=2'),
     ('flex 动态空闸滚动窗(short_dyn_window)', '10', 'json', 'configs/config.flex.json', 'gates.short_dyn_window=10'),
     ('动态空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortDynCapGate\{on: cfg\.ShortDynOn'),
@@ -451,7 +451,7 @@ FLEX_GATES_EXPECTED = {
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
     'daily_loss_halt_pct': 30,  # [日亏熔断 2026-10-15 上线] 当日已实现亏损<=-30%×权益 → 多空禁开新仓至次日0点(CST)
     'long_stock_block': True,     # [多单禁美股 2026-10-12] 美股代币禁开多(3年283笔每笔-0.86%合计-242%); 空单零影响
-    'short_dyn_on': True,   # [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至2(2年回测 26sumF +599→+940%)
+    'short_dyn_on': False,  # [动态空闸 2026-10-15] 已关闭(用户 2026-10-19): 均值刹车对单笔巨亏(TIA-15.67U)过度敏感
     'short_dyn_cap': 2,
     'short_dyn_window': 10,
 }

@@ -87,7 +87,7 @@
     "short_top_prox_pct": 0.01,
     "daily_loss_halt_pct": 30.0,
     "long_stock_block": true,
-    "short_dyn_on": true,
+    "short_dyn_on": false,
     "short_dyn_cap": 2,
     "short_dyn_window": 10
   }
