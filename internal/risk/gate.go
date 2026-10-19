@@ -74,7 +74,8 @@ type Config struct {
 	UsOpenStockBlockSummer  string  `json:"us_open_stock_block_summer"`  // [2026-10-11 美股放开] 美股币夏令禁开窗(优先于 UsOpenStockBlock), DST自动
 	UsOpenStockBlockWinter  string  `json:"us_open_stock_block_winter"`  // 美股币冬令禁开窗(美股22:30开→22:20收工)
 	UsOpenStockBlockWeekend string  `json:"us_open_stock_block_weekend"` // 美股币周末窗(美股休市, 21:20-23:00可放)
-	StockPanicBreadthPct    float64 `json:"stock_panic_breadth_pct"`     // [灾难闸 2026-10-11] 美股币板块24h上涨占比>该值禁空; 0=off
+	StockPanicBreadthPct    float64 `json:"stock_panic_breadth_pct"`     // [灾难闸 2026-10-11] 带拒模式=毒带上沿; 单点模式(无low)= >该值禁空; 0=off
+	StockPanicBreadthLowPct float64 `json:"stock_panic_breadth_low_pct"` // [灾难闸 2026-10-19 带拒] 毒带下沿: 只禁(low,pct]带, 两头放行; 0=旧单点模式
 	ShortTopProxPct         float64 `json:"short_top_prox_pct"`          // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
 	DailyLossHaltPct        float64 `json:"daily_loss_halt_pct"`         // [日亏熔断 2026-10-12] 当日已实现亏损<=-该%×权益 → 多空禁开新仓至次日0点(CST); 0=off
 	ShortDynOn              bool    `json:"short_dyn_on"`                // [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至 ShortDynCap; false=off
@@ -121,7 +122,7 @@ func NewPipeline(cfg Config) *Pipeline {
 		shortTopProxGate{pct: cfg.ShortTopProxPct},                         // [贴顶禁空 2026-10-12] 贴24h高点<1%禁空(只拦空)
 		longStockBlockGate{on: cfg.LongStockBlock},                         // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
-		stockPanicGate{pct: cfg.StockPanicBreadthPct},                                                                // [灾难闸 2026-10-11] 美股币板块普涨禁空
+		stockPanicGate{pct: cfg.StockPanicBreadthPct, lowPct: cfg.StockPanicBreadthLowPct},                    // [灾难闸 2026-10-11] 美股币板块普涨禁空 [10-19 带拒60-70%]
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸
 		// vol/chase 默认配置控制, 实现见 gate_optional.go
 		volGateKGate{k: cfg.VolGateK},

@@ -345,7 +345,7 @@ REGISTRY = [
     ('美股币夏令窗21:20-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "21:20-07:00"'),
     ('美股币冬令窗22:20-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "22:20-07:00"'),
     ('美股币周末全禁', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "00:00-24:00"'),
-    ('灾难闸85%(10-19重判: 70%拦错带, 60-70%才是毒带)', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.85'),
+    ('灾难闸带拒60-70%(10-19重判: 毒带两臂皆负, 80%+带被误拦)', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.7,\s*"stock_panic_breadth_low_pct": 0.6'),
     ('晚间闸21:20收工(10-11回撤23:00统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "21:20-06:00"'),
     ('冬令晚间闸22:20收工', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "22:20-06:00"'),
     ('周末窗23:00-06:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "23:00-06:00"'),
@@ -445,7 +445,8 @@ FLEX_GATES_EXPECTED = {
     'us_open_stock_block_summer': '21:20-07:00',   # 夏令窗(07:00-21:20可开), DST自动
     'us_open_stock_block_winter': '22:20-07:00',   # 冬令窗(07:00-22:20可开)
     'us_open_stock_block_weekend': '00:00-24:00',  # [10-11 判决] 周末美股停开(薄盘口尾部风险>机器薄利)
-    'stock_panic_breadth_pct': 0.85,               # [灾难闸 10-19重判] 0.70→0.85: 重判表80%+带两臂皆正被误拦, 真毒带60-70%两臂皆负(带拒版待批)
+    'stock_panic_breadth_pct': 0.7,                # [灾难闸 10-19 带拒] 毒带上沿: 只禁(0.6,0.7]带, 两头放行
+    'stock_panic_breadth_low_pct': 0.6,           # [灾难闸 10-19 带拒] 毒带下沿(重判表60-70%两臂皆负)
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)

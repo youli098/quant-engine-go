@@ -95,3 +95,45 @@ func TestStockPanicGate_灾难闸(t *testing.T) {
 		t.Error("pct=0 闸应关闭")
 	}
 }
+
+// TestStockPanicGate_带拒毒带 [2026-10-19 重判改带拒] 只禁(low,pct]毒带, 两头放行。
+// 行为级依据: gate-audit-1019 重判表(run_ab4同款几何两档阈值) 60-70%带两臂皆负=真毒带,
+// 70-80%/80%+两臂皆正 → 旧单点>70%全禁=拦错带, 带拒臂总账+164/+178 胜全部。
+func TestStockPanicGate_带拒毒带(t *testing.T) {
+	g := stockPanicGate{pct: 0.70, lowPct: 0.60}
+	mk := func(br float64, ok bool) contract.MarketCtx {
+		return contract.MarketCtx{Backtest: true, NowMs: msBJ(2026, 7, 15, 12, 0),
+			StockBreadth24h: br, StockBreadthOK: ok}
+	}
+	cases := []struct {
+		name string
+		br   float64
+		want bool // true=放行
+	}{
+		{"55% 放行(带下)", 0.55, true},
+		{"60% 放行(下沿不含, 与分桶(lo,hi]同口径)", 0.60, true},
+		{"60.5% 禁(贴下沿入毒带)", 0.605, false},
+		{"65% 禁(毒带正中)", 0.65, false},
+		{"70% 禁(上沿含)", 0.70, false},
+		{"70.5% 放行(带上外)", 0.705, true},
+		{"90% 放行(极端普涨=回归好日子, 重判两臂皆正)", 0.90, true},
+	}
+	for _, c := range cases {
+		got, why := g.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, mk(c.br, true))
+		if got != c.want {
+			t.Errorf("%s: got=%v want=%v why=%q", c.name, got, c.want, why)
+		}
+		if !got && !strings.Contains(why, "毒带") {
+			t.Errorf("%s: 带拒拦截理由应含'毒带', got=%q", c.name, why)
+		}
+	}
+	if got, _ := g.Allow(sig("UNH-USDT-SWAP", contract.SideBuy), nil, mk(0.65, true)); !got {
+		t.Error("带拒模式: 多单不受影响")
+	}
+	if got, _ := g.Allow(sig("BTC-USDT-SWAP", contract.SideSell), nil, mk(0.65, true)); !got {
+		t.Error("带拒模式: 加密币不受影响")
+	}
+	if got, _ := g.Allow(sig("UNH-USDT-SWAP", contract.SideSell), nil, mk(0.65, false)); !got {
+		t.Error("带拒模式: 广度未知应 fail-open")
+	}
+}

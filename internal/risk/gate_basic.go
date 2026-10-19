@@ -570,12 +570,15 @@ func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 	return true, ""
 }
 
-// stockPanicGate [灾难闸 2026-10-11] 美股币板块普涨禁空: 板块24h上涨占比 > pct → 拒空。
-// 回测(15个月1547笔, disaster_gate_bt.py): 最差日-34.2%→-22.1%, 总收益-11%, 每笔+20%。
+// stockPanicGate [灾难闸 2026-10-11] 美股币板块普涨禁空。
+// [2026-10-19 重判改带拒] 原单点 >pct 全禁: 重判表(gate-audit-1019, run_ab4同款几何, 两档阈值)发现
+//   60-70%带两臂皆负(真毒带), 70-80%/80%+两臂皆正被误拦 → 改为只禁 (lowPct, pct] 带, 两头放行。
+//   带拒臂 vs 无闸/旧70%/0.85: +164/+178 (胜全部) ; 量保留88-89%(砍掉的全是亏钱单)。
+//   lowPct<=0 = 旧单点模式(>pct 禁), 向后兼容。
 // 只管美股币空单 — 加密/多单零影响。广度未知 fail-open(空头侧惯例, 同 BTC30d 未知)。
-type stockPanicGate struct{ pct float64 }
+type stockPanicGate struct{ pct, lowPct float64 }
 
-func (g stockPanicGate) Name() string  { return "stock_panic_breadth" }
+func (g stockPanicGate) Name() string { return "stock_panic_breadth" }
 func (g stockPanicGate) Enabled() bool { return g.pct > 0 }
 func (g stockPanicGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
 	if g.pct <= 0 || sig.Side != contract.SideSell {
@@ -588,9 +591,17 @@ func (g stockPanicGate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 	if !ctx.StockBreadthOK {
 		return true, "" // 空头侧未知 fail-open
 	}
-	if ctx.StockBreadth24h > g.pct {
+	b := ctx.StockBreadth24h
+	if g.lowPct > 0 {
+		if b > g.lowPct && b <= g.pct {
+			return false, fmt.Sprintf("灾难闸 美股板块24h上涨占比%.0f%% 落入毒带(%.0f%%,%.0f%%] 禁空",
+				b*100, g.lowPct*100, g.pct*100)
+		}
+		return true, ""
+	}
+	if b > g.pct {
 		return false, fmt.Sprintf("灾难闸 美股板块24h上涨占比%.0f%%>%.0f%% 禁空",
-			ctx.StockBreadth24h*100, g.pct*100)
+			b*100, g.pct*100)
 	}
 	return true, ""
 }
