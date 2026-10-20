@@ -346,6 +346,7 @@ REGISTRY = [
     ('flex lr_long hold_min(扫参定案=180)', '180', 'json', 'configs/config.flex.json', 'strategies.lr_long.exec.hold_min=180'),
     ('lr_long bandOK 边界(下含上不含)在岗', 'internal/strategies/lr_long/strategy.go', 'grep', 'internal/strategies/lr_long/strategy.go', r'func bandOK\('),
     ('lr_long 复用lr同bar打分(零重复推理)在岗', 'internal/strategies/lr_long/strategy.go', 'grep', 'internal/strategies/lr_long/strategy.go', r'LastP\(ctx\.Symbol, ctx\.NowMs\)'),
+    ('X25豁免BTC30d仅限lr_long在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'g1LongBlock\(nowMs, cP, cOK, sigL\.Strategy == "lr_long"\)'),
     ('pack tp_atr=36(10-07宽出场三工具验证)', '36', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 36\.0'),
     ('IOC入场(逆向选择根治)', 'ok', 'grep', 'trade/executor.go', r'placeFn := e\.client\.PlaceOrderIOC'),
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
