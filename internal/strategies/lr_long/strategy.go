@@ -95,11 +95,11 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	// [边界口径] 下含上不含: lo <= p < hi (与回测 X21 逐字一致)
 	if ok2, why := bandOK(p, s.lo, s.hi); !ok2 {
 		if why == "hot" {
-			logWarn("lr_long", "[LR多头拒绝] %s p=%.4f >= thr_hi=%.4f (狂热尾巴)", ctx.Symbol, p, s.hi)
+			logWarn("lr_long", "[LR多·拒绝] %s p=%.4f >= thr_hi=%.4f (狂热尾巴)", ctx.Symbol, p, s.hi)
 		}
 		return nil
 	}
-	logWarn("lr_long", "[LR多头出线] %s p=%.4f band=[%.2f,%.2f)", ctx.Symbol, p, s.lo, s.hi)
+	logWarn("lr_long", "[LR多·出线] %s p=%.4f band=[%.2f,%.2f)", ctx.Symbol, p, s.lo, s.hi)
 	sig, err := contract.NewSignal(s.Name(), contract.SideBuy, ctx.Symbol, contract.SideBuy,
 		p, s.exec, fmt.Sprintf("LR_long p=%.4f", p), ctx.NowMs, ctx.Price)
 	if err != nil {

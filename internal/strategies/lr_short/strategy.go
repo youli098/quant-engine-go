@@ -168,7 +168,7 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	upBoth := ctx.Btc30dOK && ctx.Btc30dChg > 0 && ctx.Coin30dOK && ctx.Coin30dChg > 0
 	thr, allow := pickThr(s.thr, s.thrStrong, s.thrUp, ctx.PoolRet24h, upBoth)
 	if p <= thr+0.05 && (!allow || p >= thr) {
-		logWarn("lr_short", "[LR近线拒绝] %s p=%.4f thr=%.4f allow=%v upBoth=%v", ctx.Symbol, p, thr, allow, upBoth)
+		logWarn("lr_short", "[LR空·近线拒绝] %s p=%.4f thr=%.4f allow=%v upBoth=%v", ctx.Symbol, p, thr, allow, upBoth)
 	}
 	// [边界口径 统一] 严格 >: 放行 ⇔ p<thr ⇔ conf>1-thr (现役双涨 conf>0.85 不含边界)。p==thr 拒绝。
 	if !allow || p > thr { // [口径统一 10-10] 出线与过线计数同含边界(过线=sp>=1-thr 含边界), 消灭 p==thr 整被计过线却永不出线的测度缝隙
@@ -176,7 +176,7 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	}
 	conf := 1.0 - p
 	// [信号诊断探针 10-10] 出线处可观测: 过阈值统计2402 vs 出信号2 矛盾定案用, 定案后移除
-	logWarn("lr_short", "[LR出线] %s p=%.4f conf=%.4f thr=%.4f upBoth=%v", ctx.Symbol, p, conf, thr, upBoth)
+	logWarn("lr_short", "[LR空·出线] %s p=%.4f conf=%.4f thr=%.4f upBoth=%v", ctx.Symbol, p, conf, thr, upBoth)
 	sig, err := contract.NewSignal(s.Name(), contract.SideSell, ctx.Symbol, contract.SideSell,
 		conf, s.exec, fmt.Sprintf("LR p=%.4f conf=%.4f", p, conf), ctx.NowMs, ctx.Price)
 	if err != nil {
