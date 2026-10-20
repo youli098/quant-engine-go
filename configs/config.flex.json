@@ -46,7 +46,7 @@
       }
     },
     "lgb_long_r12": {
-      "enabled": true,
+      "enabled": false,
       "model": "model_pack_lgb_long_rel12.json",
       "side": "buy",
       "thr": 0.85,
@@ -56,6 +56,19 @@
         "sl_cap_pct": 8,
         "tp_atr": 36,
         "hold_min": 240
+      }
+    },
+    "lr_long": {
+      "enabled": true,
+      "model": "model_pack_mtf7b.json",
+      "side": "buy",
+      "thr": 0.65,
+      "thr_hi": 0.9,
+      "exec": {
+        "sl_atr": 16,
+        "sl_cap_pct": 8,
+        "tp_atr": 24,
+        "hold_min": 180
       }
     }
   },

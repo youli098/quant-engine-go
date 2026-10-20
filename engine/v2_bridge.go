@@ -15,6 +15,7 @@ import (
 	"quant-engine/internal/strategies/funding_short"
 	"quant-engine/internal/strategies/lgb_long"
 	"quant-engine/internal/strategies/lgb_long_r12"
+	"quant-engine/internal/strategies/lr_long"
 	"quant-engine/internal/strategies/lr_short"
 	"quant-engine/okx"
 	"quant-engine/signal"
@@ -27,6 +28,7 @@ type V2Bridge struct {
 	lgb     *lgb_long.Strategy
 	r12     *lgb_long_r12.Strategy
 	lr      *lr_short.Strategy
+	lrl     *lr_long.Strategy // [X21 2026-10-22] LR兼职做多 (0.65-0.90带, SL16/TP24/180min)
 	pipe    *risk.Pipeline
 
 	// [2026-09-25 3-16] 风控门输入。此前 Pipeline.Check 拿到的是写死快照，
@@ -185,6 +187,23 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 		} else {
 			b.lr = st
 			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f thr_up=%.2f (U2:急跌放宽/涨段仅超高分空单)", len(st.CoinList()), st.Threshold(), s.ThrStrong, s.ThrUp)
+		}
+	}
+	// [X21 2026-10-22] LR兼职做多: mtf7b P(up)∈[0.65,0.90) 开多 (X21终测+1651.7% vs 现役+703.3%)。
+	//   几何=扫参定案 SL16/TP24/180min (反弹落袋型, 与空侧 SL12/TP36 相反, 各走各的 exec)。
+	//   打分复用 lr_short 同 bar 缓存 (零重复推理); 21-23/BTC30d/共识 三闸走既有 g1LongBlock 不改。
+	if s := cfg.Strategies["lr_long"]; s.Enabled {
+		e := contract.ExecParams{
+			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
+			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
+		}
+		st, err := lr_long.New(b.lr, resolve(s.Model), s.Thr, s.ThrHi, e)
+		if err != nil { // [非关键] degrade
+			logError("v2-bridge", "[v2桥] lr_long 加载失败(该侧关闭): %v", err)
+		} else {
+			b.lrl = st
+			logInfo("v2-bridge", "[v2桥] lr_long 就绪 band=[%.2f,%.2f) SL=%.1f×ATR TP=%.1f×ATR hold=%dmin (LR高分端兼职做多)",
+				s.Thr, s.ThrHi, e.SLAtr, e.TPAtr, e.MaxHoldMin)
 		}
 	}
 	// [10-10 新信息源] 费率极端做空 (回测: thr=0.10% 两半+0.82/+0.56% 每笔, LR重叠0%, 样本48笔影子攒样复查)
@@ -616,10 +635,15 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		sigS = b.lr.Evaluate(ctx)
 		lrP, lrPOK = b.lr.LastP(symbol, nowMs) // [G1] 同bar LR p (共识闸)
 	}
-	if b.r12 != nil {
-		sigL = b.r12.Evaluate(ctx)
-	} else if b.lgb != nil {
-		sigL = b.lgb.Evaluate(ctx)
+	if b.lrl != nil {
+		sigL = b.lrl.Evaluate(ctx) // [X21] LR多头优先 (lgb_long_r12 已停用)
+	}
+	if sigL == nil {
+		if b.r12 != nil {
+			sigL = b.r12.Evaluate(ctx)
+		} else if b.lgb != nil {
+			sigL = b.lgb.Evaluate(ctx)
+		}
 	}
 	// [U3 2026-10-01] 多头三闸不变 (21-23禁/BTC30d涨段/LR共识) — 多头裁判维持BTC (E28隔离变量口径)
 	if sigL != nil {
