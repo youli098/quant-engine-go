@@ -101,7 +101,9 @@ const g1ConsensusMin = 0.6
 //   ① 北京 21-23 点禁多 (E19 分桶: 21-23 多单n=63全亏, PF<1)
 //   ② BTC30d 涨段才开多 (只涨段; 未知 fail-closed)
 //   ③ LR 双模型共识 p_up>=0.6 (g1ConsensusMin, E34 "必须赞成"; 两模型特征独立, 共识降错误相关)
-func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool) string {
+func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool, exemptBtc30d bool) string {
+	// [X25 归因 2026-10-22] exemptBtc30d: LR兼职做多腿豁免 BTC30d 涨段闸 (逐闸回测: 该闸挡掉的
+	//   单合计+411pp/+29bp每笔且两时代同向 = 砍"跌日反弹"正肉 → 仅对 lr_long 豁免; 21-23/共识照查。
 	// [P3 边缘注] 21-23 闸按【bar Ts】的小时判定 (nowMs=最后已收盘 5m bar 的 Ts), 不是墙钟:
 	//   边缘 bar 归属由 Ts 落点决定 —— Ts=20:55 算 20 点(放行), Ts∈[21:00,23:00) 禁,
 	//   Ts=23:00 起放行; 相对墙钟最多滞后一根 bar(5min), 与回测按 bar 时间分桶同口径。
@@ -110,14 +112,16 @@ func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool) string {
 	if h == 21 || h == 22 {
 		return fmt.Sprintf("北京%d点在21-23禁多时段", h)
 	}
-	b.btcMu.RLock()
-	chg, ok := b.btcChg, b.btcOK
-	b.btcMu.RUnlock()
-	if !ok {
-		return "BTC30d趋势未知(预热中) fail-closed"
-	}
-	if chg <= 0 {
-		return fmt.Sprintf("BTC30d非涨段(%+.2f%%) 只涨段开多", chg*100)
+	if !exemptBtc30d {
+		b.btcMu.RLock()
+		chg, ok := b.btcChg, b.btcOK
+		b.btcMu.RUnlock()
+		if !ok {
+			return "BTC30d趋势未知(预热中) fail-closed"
+		}
+		if chg <= 0 {
+			return fmt.Sprintf("BTC30d非涨段(%+.2f%%) 只涨段开多", chg*100)
+		}
 	}
 	if !lrOK {
 		return "LR共识缺失(同bar未出分) fail-closed"
@@ -648,7 +652,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	// [U3 2026-10-01] 多头三闸不变 (21-23禁/BTC30d涨段/LR共识) — 多头裁判维持BTC (E28隔离变量口径)
 	if sigL != nil {
 		cP, cOK := b.lrConsensus(sigL, lrP, lrPOK) // [P0-7] lr 缺失 → score 自证放行, 不得硬依赖 lr 实例
-		if why := b.g1LongBlock(nowMs, cP, cOK); why != "" {
+		if why := b.g1LongBlock(nowMs, cP, cOK, sigL.Strategy == "lr_long"); why != "" {
 			logInfo("v2-bridge", "[G1多闸] %s 拦截: %s", symbol, why)
 			sigL = nil
 		}
