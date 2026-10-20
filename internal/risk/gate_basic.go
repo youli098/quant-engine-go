@@ -403,6 +403,8 @@ func (g shortTopProxGate) Allow(sig *contract.Signal, st *PortfolioState, ctx co
 //	清单复用 stockTokenSet(与 us_open_stock_block / stock_panic_breadth 同一集合, 禁止复制清单)。
 //	裸名 = sym split('-')[0] (兼容 "NVDA-USDT-SWAP" 全名与裸名输入)。
 //	[10-01 S3 铁律] 本闸是"美股币禁多"语义的唯一裁判层, v2_bridge/策略层禁止再加第二道拦截。
+//	[X28 豁免 2026-10-22] lr_long 腿豁免: 旧-242%判决是1012模型的尸检; LR带制腿(0.65-0.90, 0.90上限剔狂热)
+//	真窗口径 +27.1bp/笔 两时代同向(+215.5/+721.1), 2.5x穿仓仍+17.7bp — 仅豁免 lr_long, 其余多头照禁。
 type longStockBlockGate struct{ on bool }
 
 func (g longStockBlockGate) Name() string  { return "long_stock_block" }
@@ -410,6 +412,9 @@ func (g longStockBlockGate) Enabled() bool { return g.on }
 func (g longStockBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
 	if !g.on || sig.Side != contract.SideBuy {
 		return true, "" // 空单零影响
+	}
+	if sig.Strategy == "lr_long" {
+		return true, "" // [X28 豁免] LR兼职做多腿(判决证据见类型注释), 其余多头照禁
 	}
 	sym := strings.Split(sig.Symbol, "-")[0]
 	if !stockTokenSet[sym] {

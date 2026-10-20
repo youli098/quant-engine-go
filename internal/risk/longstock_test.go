@@ -42,6 +42,16 @@ func TestLongStockBlockGate_多单禁美股(t *testing.T) {
 		t.Fatal("加密币(DOGE)多单应放行")
 	}
 
+	// ⑦ [X28 豁免 2026-10-22] lr_long 腿美股币多单 → 放行(真窗+27.1bp/笔 两时代同向; 旧-242%是1012模型尸检)
+	sigLRL := &contract.Signal{Symbol: "NVDA-USDT-SWAP", Side: contract.SideBuy, Strategy: "lr_long"}
+	if got, _ := g.Allow(sigLRL, &PortfolioState{}, ctx); !got {
+		t.Fatal("lr_long 腿美股币多单应豁免放行(X28判决)")
+	}
+	sigOther := &contract.Signal{Symbol: "NVDA-USDT-SWAP", Side: contract.SideBuy, Strategy: "lgb_long_r12"}
+	if got, _ := g.Allow(sigOther, &PortfolioState{}, ctx); got {
+		t.Fatal("非lr_long策略的美股币多单应照禁(仅豁免lr_long)")
+	}
+
 	// ④ 清单外币 → 放行
 	if got, _ := g.Allow(sig("FAKECOIN-USDT-SWAP", contract.SideBuy), &PortfolioState{}, ctx); !got {
 		t.Fatal("清单外币多单应放行")
