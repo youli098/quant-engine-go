@@ -143,13 +143,13 @@ func TestLrConsensusDegradesWithoutLr(t *testing.T) {
 	b.SetBtcTrend(0.05, true)
 	t10 := time.Date(2026, 10, 1, 2, 0, 0, 0, time.UTC).UnixMilli()
 	cP, cOK := b.lrConsensus(sigL, 0, false)
-	if why := b.g1LongBlock(t10, cP, cOK); why != "" {
+	if why := b.g1LongBlock(t10, cP, cOK, false); why != "" {
 		t.Fatalf("lr 缺失+score 自证必须放行, got %q", why)
 	}
 	// 自证 score 低于共识线仍拦 (0.55 < 0.6): 自证≠无门槛
 	weak := &contract.Signal{Score: 0.55}
 	cP, cOK = b.lrConsensus(weak, 0, false)
-	if why := b.g1LongBlock(t10, cP, cOK); why == "" {
+	if why := b.g1LongBlock(t10, cP, cOK, false); why == "" {
 		t.Fatalf("score 0.55 < %.2f 必须拦", g1ConsensusMin)
 	}
 
@@ -162,7 +162,7 @@ func TestLrConsensusDegradesWithoutLr(t *testing.T) {
 	if !ok || p != 0.59 {
 		t.Fatalf("lr 在场必须透传原值: p=%.3f ok=%v", p, ok)
 	}
-	if why := b.g1LongBlock(t10, p, ok); why == "" {
+	if why := b.g1LongBlock(t10, p, ok, false); why == "" {
 		t.Fatalf("lr p=0.59 < %.2f 必须拦 (共识不放水)", g1ConsensusMin)
 	}
 	if p, ok := b2.lrConsensus(sigL, 0.7, true); !ok || p != 0.7 {

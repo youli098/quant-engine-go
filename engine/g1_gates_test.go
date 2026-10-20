@@ -118,29 +118,36 @@ func TestG1LongBlock(t *testing.T) {
 	b := &V2Bridge{}
 	// 北京 21 点 (UTC 13:00)
 	t21 := time.Date(2026, 10, 1, 13, 0, 0, 0, time.UTC).UnixMilli()
-	if why := b.g1LongBlock(t21, 0.9, true); why == "" {
+	if why := b.g1LongBlock(t21, 0.9, true, false); why == "" {
 		t.Fatalf("21点必须拦")
 	}
 	// 北京 10 点 (UTC 02:00) + 趋势未知 → fail-closed
 	t10 := time.Date(2026, 10, 1, 2, 0, 0, 0, time.UTC).UnixMilli()
-	if why := b.g1LongBlock(t10, 0.9, true); why == "" {
+	if why := b.g1LongBlock(t10, 0.9, true, false); why == "" {
 		t.Fatalf("趋势未知必须拦(fail-closed)")
+	}
+	// [X25 归因] lr_long 豁免 BTC30d 段: 趋势未知/非涨段都不拦 (21-23/共识仍拦)
+	if why := b.g1LongBlock(t10, 0.9, true, true); why != "" {
+		t.Fatalf("lr_long豁免BTC30d后 10点+趋势未知必须放行, got %q", why)
+	}
+	if why := b.g1LongBlock(t21, 0.9, true, true); why == "" {
+		t.Fatalf("豁免不得越过21-23闸")
 	}
 	// 已知非涨段
 	b.SetBtcTrend(-0.02, true)
-	if why := b.g1LongBlock(t10, 0.9, true); why == "" {
+	if why := b.g1LongBlock(t10, 0.9, true, false); why == "" {
 		t.Fatalf("非涨段必须拦")
 	}
 	// 涨段但 LR 缺失/不通过
 	b.SetBtcTrend(0.05, true)
-	if why := b.g1LongBlock(t10, 0.9, false); why == "" {
+	if why := b.g1LongBlock(t10, 0.9, false, false); why == "" {
 		t.Fatalf("LR缺失必须拦(fail-closed)")
 	}
-	if why := b.g1LongBlock(t10, 0.59, true); why == "" {
+	if why := b.g1LongBlock(t10, 0.59, true, false); why == "" {
 		t.Fatalf("LR p<0.6 必须拦(弃权不放行)")
 	}
 	// 全过 (E34: 共识 0.6 "必须赞成")
-	if why := b.g1LongBlock(t10, 0.6, true); why != "" {
+	if why := b.g1LongBlock(t10, 0.6, true, false); why != "" {
 		t.Fatalf("全条件满足必须放行, got %q", why)
 	}
 	_ = risk.AsiaShanghai // 时区口径锚定(与 risk sessionGate 同源)
