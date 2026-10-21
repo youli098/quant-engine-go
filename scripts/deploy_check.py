@@ -372,6 +372,10 @@ REGISTRY = [
     ('flex 6h涨幅禁多(long_m6h_max_pct)', '3.0', 'json', 'configs/config.flex.json', 'gates.long_m6h_max_pct=3.0'),
     ('做多追高闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'longMomGate\{on: cfg\.LongMomOn'),
     ('做多追高闸行为测试在岗(Pipeline集成)', 'internal/risk/gate_longmom_test.go', 'grep', 'internal/risk/gate_longmom_test.go', r'TestLongMomGate_PipelineIntegration'),
+    # [10-22 P0] 同步未知期 fail-closed: 重启 GetPositions 超时 → 本地仓位表空 → 配额闸失效 → MAGIC 第3个多单
+    ('同步未知期拒开新仓(fail-closed防超配额)', 'trade/executor.go', 'grep', 'trade/executor.go', r'同步未知期\(启动对账未完成'),
+    ('同步未知期解除汇报(时长+拒开笔数)', 'trade/executor.go', 'grep', 'trade/executor.go', r'\[同步未知期解除\] 持续'),
+    ('同步未知期行为测试在岗', 'trade/possync_unknown_test.go', 'grep', 'trade/possync_unknown_test.go', r'TestPosSyncUnknown_RejectOpen'),
     ('pack tp_atr=36(10-07宽出场三工具验证)', '36', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 36\.0'),
     ('IOC入场(逆向选择根治·幂等断路executeEntryOrder唯一路径)', 'ok', 'grep', 'trade/executor.go', r'func \(e \*Executor\) executeEntryOrder'),
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),

@@ -1160,18 +1160,17 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		}
 	}
 
-	// [10-09 防重复] 同步未知窗口内的开仓前真仓核验(API调用在锁外)
-	if atomic.LoadInt32(&_posSyncUnknown) == 1 && e.client != nil {
-		ps, err := e.client.GetPositions("SWAP")
-		if err != nil {
-			return out, fmt.Errorf("同步未知期无法验证持仓, 拒开防重复: %v", err)
-		}
-		for _, p := range ps {
-			if p.Symbol == sig.Symbol {
-				logWarn("executor", "[防重复] %s OKX已有持仓(同步未知期), 拒重复开仓", sig.Symbol)
-				return out, fmt.Errorf("同步未知期: OKX已有持仓 %s, 拒重复开仓", sig.Symbol)
-			}
-		}
+	// [10-22 修复 P0] 同步未知窗口 = 本地 e.positions 空表(或过期), 所有基于它的仓位风控
+	//   (e.maxPos 总仓 / max_long_pos 多单配额 / 冷却 / 黑名单) 全部失准 → 直接拒开, fail-closed。
+	//   实证: 06:52:11 重启 → GetPositions 20s 超时(06:53:06 强制放行) → LongCount=0
+	//         → max_long_pos=2 形同虚设 → 06:53:22 MAGIC 第三个多单开出(名义$639)
+	//         → 06:53:26 同步才导入已有的 SOPH/GRVT 两仓, 才发现3个多单。
+	//   a114449 的修复只查"同币是否已有仓", 挡得住 EWZ 二仓, 挡不住"配额失效多开"。
+	//   窗口天然短暂(主循环 SyncFromOKX 成功即关窗; 本次 06:53:06→06:53:26 = 20s),
+	//   窗口内拒开的代价 << 丢掉全部仓位风控的代价。私有接口若持续失败, 不开仓才是正确行为。
+	if atomic.LoadInt32(&_posSyncUnknown) == 1 {
+		atomic.AddInt64(&_posSyncBlocked, 1)
+		return out, fmt.Errorf("同步未知期(启动对账未完成, 本地仓位表不可信), 拒开新仓防超配额/重复")
 	}
 
 	// === Phase 1: 状态检查（短锁） ===
@@ -4794,12 +4793,19 @@ func (e *Executor) ClearPositions() {
 // e.positions 是空表 → "已有持仓"检查形同虚设 → 同币重复开仓(15:14 EWZ 二仓实锤)。
 // 窗口内每笔开仓前查一次 OKX 真仓, 有仓/查不到一律拒开(fail-closed)。
 var _posSyncUnknown int32
+var _posSyncUnknownAt int64 // [10-22] 窗口起点(unix nano), 关窗时算持续时长
+var _posSyncBlocked int64   // [10-22] 窗口内拒开笔数, 关窗时汇报
 
 func (e *Executor) SetPosSyncUnknown(v bool) {
 	if v {
+		if atomic.LoadInt32(&_posSyncUnknown) == 0 {
+			atomic.StoreInt64(&_posSyncUnknownAt, time.Now().UnixNano())
+			atomic.StoreInt64(&_posSyncBlocked, 0)
+		}
 		atomic.StoreInt32(&_posSyncUnknown, 1)
 	} else {
 		atomic.StoreInt32(&_posSyncUnknown, 0)
+		atomic.StoreInt64(&_posSyncUnknownAt, 0)
 	}
 }
 
@@ -5533,6 +5539,18 @@ func (e *Executor) syncFromOKXOnce() error {
 		}(newPos)
 	}
 	logInfo("executor", "[同步] 从OKX同步%d个持仓", len(e.positions))
+	// [10-22] 关窗汇报: 未知窗口持续多久/拒开几笔 —— 排障"为什么刚才不开仓"的唯一痕迹
+	if atomic.LoadInt32(&_posSyncUnknown) == 1 {
+		if at := atomic.LoadInt64(&_posSyncUnknownAt); at > 0 {
+			blocked := atomic.LoadInt64(&_posSyncBlocked)
+			age := time.Since(time.Unix(0, at)).Round(time.Second)
+			if blocked > 0 {
+				logWarn("executor", "[同步未知期解除] 持续%v, 期间拒开%v笔(本地仓位表不可信, 防超配额/重复)", age, blocked)
+			} else {
+				logInfo("executor", "[同步未知期解除] 持续%v, 期间无开仓请求", age)
+			}
+		}
+	}
 	e.SetPosSyncUnknown(false) // 同步成功 → 关闭未知窗口
 	return nil
 }
