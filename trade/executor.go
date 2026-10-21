@@ -44,8 +44,22 @@ func envFloat(key string, def float64) float64 {
 
 // Executor 交易执行器
 type Executor struct {
-	client          *okx.Client
-	noPosRounds     map[string]int // [2026-08-15 对症修复] 某symbol连续2轮OKX返回0持仓才删本地记录, 防SyncFromOKX查询抖动误删成孤儿单
+	client *okx.Client
+	// [2026-10-21 必修①③④] 测试/幂等注入点(默认nil走client真实现):
+	//   fillsFetcher     — fills 查询注入(①超时锚点反推/③记账预取统一走它, 单测可零网络);
+	//   placeIOCWithID / placePostOnlyWithID / orderByClOrdID — 幂等clOrdID下单契约
+	//     (okx层另一路实现 PlaceOrderIOCWithID/PlaceOrderPostOnlyWithID/GetOrderByClOrdID,
+	//      本文件通过 orderWithIDAPI 接口断言自动接入, 接口未落地前保持旧行为+保守断路)。
+	fillsFetcher        func(symbol string, limit int) ([]okx.Fill, error)
+	placeIOCWithID      func(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)
+	placePostOnlyWithID func(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)
+	orderByClOrdID      func(instID, clOrdID string) (exists bool, filled bool, accFillSz string, err error)
+	orderPlaceTimeout   time.Duration // 0=15s 默认; 单测缩短模拟超时
+	// entryTimeCache [必修①] fills反推开仓时刻的TTL缓存(30s), 避免每轮CheckPositions/看门狗打API。
+	entryTimeMu     sync.Mutex
+	entryTimeCache  map[string]entryTimeRec
+	entryWarned     map[string]bool // EntryTimeApprox反推失败logWarn一次(每symbol)
+	noPosRounds     map[string]int  // [2026-08-15 对症修复] 某symbol连续2轮OKX返回0持仓才删本地记录, 防SyncFromOKX查询抖动误删成孤儿单
 	mu              sync.RWMutex
 	positions       map[string]*Position // 当前持仓
 	cooldowns       map[string]time.Time // 冷却计时
@@ -473,25 +487,336 @@ func pickEntryFillTime(fills []okx.Fill, symbol, side string, entryPrice float64
 	return time.UnixMilli(best), true
 }
 
+// entryTimeRec [必修①] fills反推结果的TTL缓存记录。
+type entryTimeRec struct {
+	t    time.Time // 反推结果(或失败时的兜底值)
+	at   time.Time // 写入时刻 — TTL 从这里算, 不能用 t(t 是历史成交时刻, 一算就过期)
+	fail bool      // 反推失败也缓存(负缓存), 防每轮重复打API
+}
+
+const entryTimeCacheTTL = 30 * time.Second // [必修①] 缓存30s: 超时判定秒级精度足够, 每轮打API会被OKX限流
+
+// fetchFills [必修①③] fills查询唯一出口(可注入), 记账/锚点反推统一走它。
+func (e *Executor) fetchFills(symbol string, limit int) ([]okx.Fill, error) {
+	if e.fillsFetcher != nil {
+		return e.fillsFetcher(symbol, limit)
+	}
+	if e.client == nil {
+		return nil, fmt.Errorf("no okx client")
+	}
+	return e.client.GetFills(symbol, limit)
+}
+
+// ============================== [必修④] 幂等clOrdID下单断路 ==============================
+//
+// okx 层契约(另一路实现, 不许在 okx 包自加):
+//
+//	PlaceOrderIOCWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)
+//	PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)
+//	GetOrderByClOrdID(instID, clOrdID string) (exists bool, filled bool, accFillSz string, err error)
+//	  err!=nil=查询失败未知态; exists=false=确定不存在。
+//
+// 本文件用 orderWithIDAPI 接口断言自动接入(okx.Methods 落地即生效), 并留单测注入点。
+
+type orderWithIDAPI interface {
+	PlaceOrderIOCWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)
+	PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)
+	GetOrderByClOrdID(instID, clOrdID string) (exists bool, filled bool, accFillSz string, err error)
+}
+
+var clOrdIDSeq int64
+
+// newClOrdID [必修④] 逻辑单唯一ID。一个逻辑单(含51004缩张重试/超时重下)只生成一次,
+// 任何重试都复用同一 clOrdID —— OKX 按 clOrdID 幂等去重, 同ID重发被拒=原单已收到的信号。
+func newClOrdID() string {
+	return fmt.Sprintf("qe-%d-%d", time.Now().UnixNano(), atomic.AddInt64(&clOrdIDSeq, 1))
+}
+
+type placeWithIDFn func(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)
+type queryByClOrdIDFn func(instID, clOrdID string) (exists bool, filled bool, accFillSz string, err error)
+
+// placeWithID 取带 clOrdID 的下单函数(注入点优先, 其次接口断言)。armed=false=契约未落地。
+func (e *Executor) placeWithID(postOnly bool) (placeWithIDFn, bool) {
+	if postOnly && e.placePostOnlyWithID != nil {
+		return e.placePostOnlyWithID, true
+	}
+	if !postOnly && e.placeIOCWithID != nil {
+		return e.placeIOCWithID, true
+	}
+	if api, ok := interface{}(e.client).(orderWithIDAPI); ok && e.client != nil {
+		if postOnly {
+			return api.PlaceOrderPostOnlyWithID, true
+		}
+		return api.PlaceOrderIOCWithID, true
+	}
+	return nil, false
+}
+
+// queryByClOrdID 取查单函数(注入点优先, 其次接口断言)。
+func (e *Executor) queryByClOrdID() queryByClOrdIDFn {
+	if e.orderByClOrdID != nil {
+		return e.orderByClOrdID
+	}
+	if api, ok := interface{}(e.client).(orderWithIDAPI); ok && e.client != nil {
+		return api.GetOrderByClOrdID
+	}
+	return nil
+}
+
+// entryOrderReq [必修④] 一次入场逻辑单的不可变参数。
+type entryOrderReq struct {
+	instID   string
+	side     string
+	posSide  string
+	ordType  string
+	sz       string
+	px       string
+	postOnly bool
+}
+
+// rescale51004 [必修④] 51004缩张回调: 把OKX返回上限缩成合法新张数; ok=false=缩完非法, 整单放弃。
+type rescale51004 func(limit float64) (newSz string, newSize float64, ok bool, err error)
+
+func (e *Executor) placeTimeout() time.Duration {
+	if e.orderPlaceTimeout > 0 {
+		return e.orderPlaceTimeout
+	}
+	return 15 * time.Second
+}
+
+// recoverOrdIDAfterTimeout [必修④] 超时后查实已成交/在挂时反查 ordId(placeOCO 依赖 ordId 匹配 fills):
+//  1. 已成交(accFillSz>0): fills 按 方向+价格容差+近期 匹配取 OrderID(Fill 无 clOrdId 字段);
+//  2. 在挂未成交: GetPendingOrders 按 clOrdId 精确匹配取 ordId。
+//
+// 都拿不到返回 "" (调用方保守报错交 SyncFromOKX 补记, 绝不重下)。
+func (e *Executor) recoverOrdIDAfterTimeout(req entryOrderReq, clOrdID, accFillSz string) string {
+	if sz, err := strconv.ParseFloat(strings.TrimSpace(accFillSz), 64); err == nil && sz > 0 {
+		if fills, err := e.fetchFills(req.instID, 100); err == nil {
+			px := parsePx(req.px)
+			for _, f := range fills {
+				if f.Symbol != req.instID || f.Side != req.side || f.OrderID == "" || f.Timestamp <= 0 {
+					continue
+				}
+				if px > 0 && (f.Price <= 0 || math.Abs(f.Price-px) > px*0.02) {
+					continue
+				}
+				return f.OrderID
+			}
+		}
+	}
+	if e.client != nil {
+		if pending, err := e.client.GetPendingOrders(req.instID); err == nil {
+			for _, ord := range pending {
+				if cid, _ := ord["clOrdId"].(string); cid == clOrdID {
+					if id, _ := ord["ordId"].(string); id != "" {
+						return id
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// executeEntryOrder [必修④] 入场下单唯一执行路径(幂等断路):
+//
+//   - clOrdID 由 OpenPosition 层生成一次, 本函数所有重试(51004缩张/超时后安全重下)复用它;
+//   - 15s 超时后不再直接报错: IOC 单立即成交或取消, 用 GetOrderByClOrdID 一次查询即可裁决
+//     (exists&&filled→按成功登记; exists&&!filled→已取消可安全同ID重下; !exists→可安全同ID重下;
+//     err!=nil 未知态→保守报错绝不重下, 防"超时但实已成交"双开 —— 旧码超时直接return错误后
+//     调用方/上层重试会换新订单双开, 或51004重试换新单双开);
+//   - 契约未武装(okx 方法未落地且无注入)时超时保守报错, 与旧行为一致但不双开。
+//
+// 返回: (result, szStr, size, err); 51004缩张生效时 szStr/size 为缩张后真实值。
+func (e *Executor) executeEntryOrder(clOrdID string, req entryOrderReq, rescale rescale51004) (*okx.OrderResult, string, float64, error) {
+	placeFn, armed := e.placeWithID(req.postOnly)
+	queryFn := e.queryByClOrdID()
+	tryPlace := func(sz string) (*okx.OrderResult, error, bool) {
+		type placed struct {
+			r   *okx.OrderResult
+			err error
+		}
+		ch := make(chan placed, 1)
+		go func() {
+			if armed {
+				r, err := placeFn(req.instID, req.side, req.posSide, req.ordType, sz, req.px, clOrdID)
+				ch <- placed{r, err}
+				return
+			}
+			var r *okx.OrderResult
+			var err error
+			if req.postOnly {
+				r, err = e.client.PlaceOrderPostOnly(req.instID, req.side, req.posSide, req.ordType, sz, req.px)
+			} else {
+				r, err = e.client.PlaceOrderIOC(req.instID, req.side, req.posSide, req.ordType, sz, req.px)
+			}
+			ch <- placed{r, err}
+		}()
+		select {
+		case p := <-ch:
+			return p.r, p.err, false
+		case <-time.After(e.placeTimeout()):
+			return nil, nil, true
+		}
+	}
+
+	// arbitrate 超时后按 clOrdID 查实裁决。retriesLeft 防无限重下(同ID重下也只给一次)。
+	var arbitrate func(sz string, szStr string, size float64, retriesLeft int) (*okx.OrderResult, string, float64, error)
+	arbitrate = func(sz, szStr string, size float64, retriesLeft int) (*okx.OrderResult, string, float64, error) {
+		if queryFn == nil {
+			// [必修④] 契约未武装: 无法查实是否已成交 → 保守报错不重下(防双开)。旧行为同样报错但无断路保护。
+			return nil, szStr, size, fmt.Errorf("下单超时15s且幂等断路未武装(GetOrderByClOrdID不可用), 不重下防双开: %s clOrdID=%s", req.instID, clOrdID)
+		}
+		exists, filled, accFillSz, qerr := queryFn(req.instID, clOrdID)
+		if qerr != nil {
+			// 未知态: 绝不重下(可能已成交), 保守报错。
+			return nil, szStr, size, fmt.Errorf("下单超时后查单失败(未知态,不重下防双开) %s clOrdID=%s: %v", req.instID, clOrdID, qerr)
+		}
+		if exists && filled {
+			ordID := e.recoverOrdIDAfterTimeout(req, clOrdID, accFillSz)
+			if ordID == "" {
+				return nil, szStr, size, fmt.Errorf("下单超时但查实已成交(不重下)却定位不到ordId, 交SyncFromOKX补记: %s clOrdID=%s accFillSz=%s", req.instID, clOrdID, accFillSz)
+			}
+			logWarn("executor", "[开仓] %s 下单超时但查实已成交(clOrdID=%s ordId=%s accFillSz=%s), 不重下按成功登记", req.instID, clOrdID, ordID, accFillSz)
+			return &okx.OrderResult{OrderID: ordID}, szStr, size, nil
+		}
+		// exists&&!filled(IOC=已撤/在挂) 或 !exists(确定没收到) → 可安全同 clOrdID 重下。
+		if retriesLeft <= 0 {
+			return nil, szStr, size, fmt.Errorf("下单超时重下后仍未成交(不再重下): %s clOrdID=%s exists=%v", req.instID, clOrdID, exists)
+		}
+		logWarn("executor", "[开仓] %s 下单超时查实未成交(exists=%v), 同clOrdID安全重下: %s", req.instID, exists, clOrdID)
+		r2, err2, to2 := tryPlace(sz)
+		if to2 {
+			return arbitrate(sz, szStr, size, retriesLeft-1)
+		}
+		if err2 == nil && r2 != nil {
+			return r2, szStr, size, nil
+		}
+		return nil, szStr, size, fmt.Errorf("超时后同ID重下失败 %s: %v", req.instID, err2)
+	}
+
+	r, err, timedOut := tryPlace(req.sz)
+	if timedOut {
+		return arbitrate(req.sz, req.sz, 0, 1)
+	}
+	if err != nil && strings.Contains(err.Error(), "51004") {
+		// [必修④] 51004 缩尺寸重试必须复用同一 clOrdID(OKX幂等去重, 同ID重发被拒=原单已收到的信号)。
+		re := regexp.MustCompile(`more than ([\d,]+)\(contracts\)`)
+		m := re.FindStringSubmatch(err.Error())
+		if len(m) > 1 {
+			limitStr := strings.ReplaceAll(m[1], ",", "")
+			if limit, perr := strconv.ParseFloat(limitStr, 64); perr == nil && limit > 0 {
+				newSzStr, newSize, ok, rerr := rescale(limit)
+				if rerr != nil {
+					return nil, req.sz, 0, rerr
+				}
+				if !ok {
+					return nil, req.sz, 0, fmt.Errorf("51004降级后尺寸非法: %s", req.instID)
+				}
+				logWarn("executor", "[开仓] %s 超杠杆仓位上限(%s张), 降级到%s张重试(同clOrdID=%s)", req.instID, m[1], newSzStr, clOrdID)
+				r2, err2, to2 := tryPlace(newSzStr)
+				if to2 {
+					return arbitrate(newSzStr, newSzStr, newSize, 1)
+				}
+				if err2 == nil && r2 != nil && r2.OrderID != "" {
+					logWarn("executor", "[开仓] %s 51004降级重试成功, 新张数=%s ordId=%s", req.instID, newSzStr, r2.OrderID)
+					return r2, newSzStr, newSize, nil
+				}
+				return nil, newSzStr, newSize, fmt.Errorf("51004降级重试仍失败 %s: %v", req.instID, err2)
+			}
+		}
+	}
+	if err != nil {
+		return nil, req.sz, 0, err
+	}
+	return r, req.sz, 0, nil
+}
+
 // resolveEntryTime 返回该仓位的开仓时刻:
 // 本地可信时间(开仓链路记录的 EntryTime)原样返回;
 // EntryTimeApprox(SyncFromOKX 合成)或缺失时, 查 fills 反推真实成交时间, 反推不到才退回原值。
+//
+// [2026-10-21 必修①] 超时计时锚点统一: 本函数是唯一口径(CheckPositions/nakedSuspects/
+// 记账指纹全部经它), 并带30s TTL缓存防每轮打API。旧码 CheckPositions(:holdMin)/
+// nakedSuspects(:since) 直接用 pos.EntryTime —— 导入仓 EntryTime=导入时刻, fills 反推的
+// 真实开仓时刻更早 → 超时判定被人为推迟(晚平), 与 resolveEntryTime/fills反推两套口径。
 func (e *Executor) resolveEntryTime(pos *Position) time.Time {
 	if !pos.EntryTime.IsZero() && !pos.EntryTimeApprox {
 		return pos.EntryTime
 	}
+	e.entryTimeMu.Lock()
+	if e.entryTimeCache == nil {
+		e.entryTimeCache = make(map[string]entryTimeRec)
+	}
+	if rec, ok := e.entryTimeCache[pos.Symbol]; ok && time.Since(rec.at) < entryTimeCacheTTL {
+		e.entryTimeMu.Unlock()
+		return rec.t // 含负缓存: 30s内反推失败不重试(防每轮打API), 返回兜底值
+	}
+	e.entryTimeMu.Unlock()
+
 	anchor := pos.EntryTime
 	if anchor.IsZero() {
 		anchor = time.Now()
 	}
-	if e.client != nil {
-		if fills, err := e.client.GetFills(pos.Symbol, 100); err == nil {
-			if t, ok := pickEntryFillTime(fills, pos.Symbol, pos.Side, pos.EntryPrice, anchor, true); ok {
-				return t
-			}
+	resolved := anchor
+	ok := false
+	if fills, err := e.fetchFills(pos.Symbol, 100); err == nil {
+		if t, found := pickEntryFillTime(fills, pos.Symbol, pos.Side, pos.EntryPrice, anchor, true); found {
+			resolved, ok = t, true
 		}
 	}
-	return anchor
+	e.entryTimeMu.Lock()
+	if ok {
+		e.entryTimeCache[pos.Symbol] = entryTimeRec{t: resolved, at: time.Now()}
+	} else {
+		// [必修①] EntryTimeApprox 仓反推失败: 保持现行为(用anchor)但 logWarn 一次。
+		e.entryTimeCache[pos.Symbol] = entryTimeRec{t: resolved, at: time.Now(), fail: true}
+		if pos.EntryTimeApprox && e.entryWarned == nil {
+			e.entryWarned = make(map[string]bool)
+		}
+		if pos.EntryTimeApprox && !e.entryWarned[pos.Symbol] {
+			e.entryWarned[pos.Symbol] = true
+			logWarn("executor", "[超时锚点] %s EntryTimeApprox仓fills反推失败, 退回合成开仓时刻%s(超时判定可能偏晚)", pos.Symbol, anchor.Format("15:04:05"))
+		}
+	}
+	e.entryTimeMu.Unlock()
+	return resolved
+}
+
+// entryTimeCachedOnly [必修①③] 只读缓存的锚点解析(零网络, 持锁区安全)。
+// 缓存未命中退回 pos.EntryTime —— 真正的反推由锁外 prefetchEntryTimes 预热。
+func (e *Executor) entryTimeCachedOnly(pos *Position) time.Time {
+	if !pos.EntryTime.IsZero() && !pos.EntryTimeApprox {
+		return pos.EntryTime
+	}
+	e.entryTimeMu.Lock()
+	defer e.entryTimeMu.Unlock()
+	if rec, ok := e.entryTimeCache[pos.Symbol]; ok && !rec.t.IsZero() {
+		return rec.t
+	}
+	return pos.EntryTime
+}
+
+// prefetchEntryTimes [必修①③] 锁外批量预热 fills 反推锚点(网络IO绝不在 e.mu 内)。
+func (e *Executor) prefetchEntryTimes() {
+	e.mu.RLock()
+	var need []*Position
+	for _, p := range e.positions {
+		if p == nil || (!p.EntryTime.IsZero() && !p.EntryTimeApprox) {
+			continue
+		}
+		e.entryTimeMu.Lock()
+		rec, cached := e.entryTimeCache[p.Symbol]
+		e.entryTimeMu.Unlock()
+		if cached && time.Since(rec.at) < entryTimeCacheTTL {
+			continue
+		}
+		need = append(need, p)
+	}
+	e.mu.RUnlock()
+	for _, p := range need {
+		e.resolveEntryTime(p) // 网络只在锁外发生, 结果进TTL缓存
+	}
 }
 
 // markRecorded 记账指纹登记: 返回 true=24h 内已记过(调用方应跳过), false=首次(已登记)。
@@ -528,25 +853,86 @@ func (e *Executor) markRecorded(recKey string) bool {
 //	[P1-②] 原 InsertTrade 不传 → exit_time 落"写入时刻": 跨重启同一笔的 UNIQUE 指纹
 //	(symbol, entry_time, exit_time, account) 每次都不同 → 重复行, 盈亏双计。
 //	显式时间对指纹权威(重复由 INSERT OR IGNORE 拦), 都拿不到才退回"写入时刻"旧行为。
-func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason string, exitTs ...time.Time) {
-	e.recordTradeEx(false, pos, exitPrice, pnl, reason, exitTs...)
+//
+// recordOpt [2026-10-21 必修③] 记账上下文选项: 锁外预取的数据随调用传入, 记账核心零网络。
+type recordOpt func(*recordCtx)
+
+type recordCtx struct {
+	exitTs  time.Time
+	entryTs time.Time
+	haveEnt bool
+	fills   []okx.Fill
+	fillsOK bool // 调用方锁外预取过 fills(可能为空列表=确实没有成交)
+	ctVal   float64
+	haveCtV bool
+}
+
+func withExitTs(t time.Time) recordOpt  { return func(c *recordCtx) { c.exitTs = t } }
+func withEntryTs(t time.Time) recordOpt { return func(c *recordCtx) { c.entryTs, c.haveEnt = t, true } }
+func withCtVal(v float64) recordOpt     { return func(c *recordCtx) { c.ctVal, c.haveCtV = v, true } }
+
+// withPrefill [必修③] 锁外预取的成交快照(幽灵补记路径随 ghostReconcile 传入)。
+func withPrefill(fills []okx.Fill, ok bool) recordOpt {
+	return func(c *recordCtx) { c.fills, c.fillsOK = fills, ok }
+}
+
+func buildRecordCtx(opts []recordOpt) recordCtx {
+	var c recordCtx
+	for _, o := range opts {
+		if o != nil {
+			o(&c)
+		}
+	}
+	return c
+}
+
+// prefetchRecord [必修③] 记账前的锁外预取: fills/ctVal/entryTs 只在这里打网络。
+// 持锁路径(recordTradeLocked/recordPendingLocked)绝不调用它, 只消费调用方传入的预取结果。
+func (e *Executor) prefetchRecord(pos *Position, rc *recordCtx) {
+	if !rc.fillsOK {
+		if fills, err := e.fetchFills(pos.Symbol, 100); err == nil {
+			rc.fills, rc.fillsOK = fills, true
+		}
+	}
+	if !rc.haveEnt {
+		rc.entryTs = e.resolveEntryTime(pos)
+		rc.haveEnt = true
+	}
+	if !rc.haveCtV && pos.CtVal <= 0 {
+		rc.ctVal = e.ctValOf(pos.Symbol)
+		rc.haveCtV = true
+	}
+}
+
+func (e *Executor) recordTrade(pos *Position, exitPrice, pnl float64, reason string, opts ...recordOpt) {
+	rc := buildRecordCtx(opts)
+	e.prefetchRecord(pos, &rc) // 锁外预取(不持 e.mu): 旧码在 recordTradeEx 内自查 GetFills×2+GetInstruments
+	e.recordTradeEx(false, pos, exitPrice, pnl, reason, rc)
 }
 
 // recordTradeLocked 同 recordTrade, 但调用方已持有 e.mu(避免自锁, 落盘走持锁版)。
-func (e *Executor) recordTradeLocked(pos *Position, exitPrice, pnl float64, reason string, exitTs ...time.Time) {
-	e.recordTradeEx(true, pos, exitPrice, pnl, reason, exitTs...)
+// [必修③] 锁内零网络: 预取结果必须由调用方(幽灵补记随 ghostReconcile)经 opts 传入。
+func (e *Executor) recordTradeLocked(pos *Position, exitPrice, pnl float64, reason string, opts ...recordOpt) {
+	e.recordTradeEx(true, pos, exitPrice, pnl, reason, buildRecordCtx(opts))
 }
 
-func (e *Executor) recordTradeEx(muHeld bool, pos *Position, exitPrice, pnl float64, reason string, exitTs ...time.Time) {
+// recordTradeEx [必修③] 记账核心: 纯本地(指纹/落盘/DB), 禁止任何网络调用
+// (grep式回归测试 recordTradeEx内无GetFills/GetInstruments/client 调用)。
+// 旧码在此调 resolveEntryTime(GetFills)+resolveExitTimeFromFills(GetFills)+ctValOf(GetInstruments),
+// 经 recordTradeLocked 在 e.mu 持锁段内打3次网络(幽灵补记路径), 持锁数十秒冻结全 executor。
+func (e *Executor) recordTradeEx(muHeld bool, pos *Position, exitPrice, pnl float64, reason string, rc recordCtx) {
 	if e.db == nil {
 		return
 	}
 	// [2026-09-28 记账漏洞修复] 成交价未知绝不能零写库: 转 PENDING_RECONCILE 占位行。
 	if exitPrice <= 0 {
-		e.recordPendingEx(muHeld, pos, reason, exitTs...)
+		e.recordPendingEx(muHeld, pos, reason, rc)
 		return
 	}
-	entryTs := e.resolveEntryTime(pos)
+	entryTs := rc.entryTs // [必修③] 预取/缓存值, 不自查网络
+	if !rc.haveEnt || entryTs.IsZero() {
+		entryTs = e.entryTimeCachedOnly(pos)
+	}
 	// [2026-09-04] 同笔成交去重: ClosePosition 的 51023 平仓路径与 SyncFromOKX 的
 	// 「OKX端强平/OCO触发(同步补记)」路径存在竞态, 同一笔平仓会被写两次
 	// (2026-09-04 实测 CORE/JTO 各多记一笔, 当日多计亏损 $0.34)。
@@ -562,15 +948,16 @@ func (e *Executor) recordTradeEx(muHeld bool, pos *Position, exitPrice, pnl floa
 		return
 	}
 	e.persistRiskState(muHeld) // [P1-②] 记账指纹落盘: 重启后同笔不再双记
-	var when time.Time
-	if len(exitTs) > 0 && !exitTs[0].IsZero() {
-		when = exitTs[0]
-	} else {
-		when = e.resolveExitTimeFromFills(pos, exitPrice)
+	// [必修③] exit_time 只用预取数据推导(纯函数), 不自查网络。
+	when := rc.exitTs
+	if when.IsZero() && rc.fillsOK {
+		if t := exitTimeFromFillsPure(rc.fills, pos, exitPrice); !t.IsZero() {
+			when = t
+		}
 	}
 	ctVal := pos.CtVal
-	if ctVal <= 0 {
-		ctVal = e.ctValOf(pos.Symbol) // 重启恢复的老仓位没带 CtVal，补查一次
+	if ctVal <= 0 && rc.haveCtV {
+		ctVal = rc.ctVal // [必修③] 预取的 ctVal; 拿不到记0(原有"ctVal未知记0"语义)
 	}
 	// [2026-09-04 account标记] 按下单客户端当前账户(demo/live)实时标记, 防两盘漂移混记账本
 	account := "live"
@@ -590,14 +977,10 @@ func (e *Executor) recordTradeEx(muHeld bool, pos *Position, exitPrice, pnl floa
 	}
 }
 
-// resolveExitTimeFromFills 从 fills 反推平仓成交时刻(exitPrice>0 时还要求价格一致)。
+// exitTimeFromFillsPure [必修③] 纯函数版: 从预取 fills 反推平仓成交时刻(exitPrice>0 时还要求价格一致)。
 // 零值 = 没找到, 调用方退回"写入时刻"(此时指纹不权威, 靠 recordedKeys 落盘防重复)。
-func (e *Executor) resolveExitTimeFromFills(pos *Position, exitPrice float64) time.Time {
-	if e.client == nil || pos == nil {
-		return time.Time{}
-	}
-	fills, err := e.client.GetFills(pos.Symbol, 100)
-	if err != nil {
+func exitTimeFromFillsPure(fills []okx.Fill, pos *Position, exitPrice float64) time.Time {
+	if pos == nil {
 		return time.Time{}
 	}
 	var best time.Time
@@ -617,6 +1000,18 @@ func (e *Executor) resolveExitTimeFromFills(pos *Position, exitPrice float64) ti
 	return best
 }
 
+// resolveExitTimeFromFills 便捷版: 锁外自取 fills 再走纯函数(持锁路径禁止调用, 用 withPrefill 预取)。
+func (e *Executor) resolveExitTimeFromFills(pos *Position, exitPrice float64) time.Time {
+	if pos == nil {
+		return time.Time{}
+	}
+	fills, err := e.fetchFills(pos.Symbol, 100)
+	if err != nil {
+		return time.Time{}
+	}
+	return exitTimeFromFillsPure(fills, pos, exitPrice)
+}
+
 // recordPending 平仓成交价未知时写 PENDING_RECONCILE 占位行 (exit_price=0, 不进统计)。
 //
 // [2026-09-28 记账漏洞修复] 旧代码多条平仓路径查不到成交价就直接删本地记录、零写库
@@ -625,31 +1020,37 @@ func (e *Executor) resolveExitTimeFromFills(pos *Position, exitPrice float64) ti
 // 却完全没有行 (09-28 GRT/W/BIGTIME/TWLO/IMX/NFLX/OSCR 及 TTMI/APD/BX 微止损单实测)。
 // 现统一落占位行: 笔数不丢, close_reason='PENDING_RECONCILE' 待人工/OKX账单核对补价;
 // 统计口径 (exit_price>0) 自动排除, 不污染 PF/胜率。
-func (e *Executor) recordPending(pos *Position, reason string, exitTs ...time.Time) {
-	e.recordPendingEx(false, pos, reason, exitTs...)
+func (e *Executor) recordPending(pos *Position, reason string, opts ...recordOpt) {
+	rc := buildRecordCtx(opts)
+	e.prefetchRecord(pos, &rc) // [必修③] 锁外预取
+	e.recordPendingEx(false, pos, reason, rc)
 }
 
 // recordPendingLocked 同 recordPending, 但调用方已持有 e.mu。
-func (e *Executor) recordPendingLocked(pos *Position, reason string, exitTs ...time.Time) {
-	e.recordPendingEx(true, pos, reason, exitTs...)
+// [必修③] 锁内零网络: 预取结果由调用方经 opts 传入。
+func (e *Executor) recordPendingLocked(pos *Position, reason string, opts ...recordOpt) {
+	e.recordPendingEx(true, pos, reason, buildRecordCtx(opts))
 }
 
-func (e *Executor) recordPendingEx(muHeld bool, pos *Position, reason string, exitTs ...time.Time) {
+// recordPendingEx [必修③] 同 recordTradeEx: 纯本地, 禁止网络调用。
+func (e *Executor) recordPendingEx(muHeld bool, pos *Position, reason string, rc recordCtx) {
 	if e.db == nil || pos == nil {
 		return
 	}
-	entryTs := e.resolveEntryTime(pos)
+	entryTs := rc.entryTs
+	if !rc.haveEnt || entryTs.IsZero() {
+		entryTs = e.entryTimeCachedOnly(pos) // [必修③] 缓存读, 零网络
+	}
 	recKey := fmt.Sprintf("%s|%s|%d|PENDING|%.6f", pos.Symbol, pos.Side, entryTs.Unix()/60, pos.EntryPrice)
 	if e.markRecorded(recKey) {
 		logInfo("executor", "[记账] %s 跳过重复PENDING记录(reason=%s)", pos.Symbol, reason)
 		return
 	}
 	e.persistRiskState(muHeld) // [P1-②] 记账指纹落盘: 重启后同笔不再双记
-	var when time.Time
-	if len(exitTs) > 0 && !exitTs[0].IsZero() {
-		when = exitTs[0]
-	} else {
-		when = e.resolveExitTimeFromFills(pos, 0) // 价格未知: 取最近一笔反向成交的时刻(尽力而为)
+	// [必修③] exit_time 用预取 fills 尽力而为(纯函数), 不自查网络。
+	when := rc.exitTs
+	if when.IsZero() && rc.fillsOK {
+		when = exitTimeFromFillsPure(rc.fills, pos, 0) // 价格未知: 取最近一笔反向成交的时刻(尽力而为)
 	}
 	acct := "live"
 	if e.client != nil && e.client.IsDemo() {
@@ -1112,80 +1513,33 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	// [2026-10-06 IOC入场] 入场单一律 PlaceOrderIOC(tif=ioc, 立即成交或取消, 不排队):
 	//   排队等回踩=逆向选择(只在逆风时成交), 实测45%成交率+赢单全漏。
 	//   maker 分支仅 MAKER_OPEN=1 显式开启时保留(默认0)。
-	placeFn := e.client.PlaceOrderIOC
-	if postOnly {
-		placeFn = e.client.PlaceOrderPostOnly
-	}
-	// [2026-09-28 P0] 下单加 15s 超时: doRequest 最坏 3×(3s令牌+10s HTTP+2s sleep)=45s,
-	//   加上 SetLeverage 4次重试(52s) + GetBestBidAsk(2s) = 总阻塞逼近看门狗 2min 阈值。
-	//   超时后返回错误, 不卡主循环。
-	var result *okx.OrderResult
-	var ordErr error
-	ordCh := make(chan struct{}, 1)
-	go func() {
-		defer func() { ordCh <- struct{}{} }()
-		result, ordErr = placeFn(sig.Symbol, ordSide, "", "limit", szStr, pxStr)
-	}()
-	select {
-	case <-ordCh:
-	case <-time.After(15 * time.Second):
-		return out, fmt.Errorf("下单超时15s: %s (限流/网络堵)", sig.Symbol)
-	}
-	err := ordErr
-	if err != nil {
-		// [2026-08-20 P0修复] OKX 错误码 51004 = 当前杠杆下超仓位上限。
-		// 例: BRETT 15x 上限 200,000 张, 引擎算出 202,835 张被拒。
-		// 解析报错里的上限值, 按 95% 封顶重试一次。
-		if strings.Contains(err.Error(), "51004") {
-			// 从报错里提取上限数字 (格式: "more than 200,000(contracts)")
-			re := regexp.MustCompile(`more than ([\d,]+)\(contracts\)`)
-			if m := re.FindStringSubmatch(err.Error()); len(m) > 1 {
-				limitStr := strings.ReplaceAll(m[1], ",", "")
-				if limit, perr := strconv.ParseFloat(limitStr, 64); perr == nil && limit > 0 {
-					lotSz := e.lotSzOf(sig.Symbol)
-					maxSize := math.Floor(limit*0.95/lotSz) * lotSz
-					// [P0-1] 51004 缩张后必须再过 minSz/名义闸
-					if inst := e.instOf(sig.Symbol); inst != nil {
-						if sz2, ok, reason := ensureLegalOrderSize(maxSize, currentPrice, lotSz, inst.MinSz, inst.CtVal); ok {
-							maxSize = sz2
-						} else {
-							return out, fmt.Errorf("51004降级后尺寸非法 %s: %s", sig.Symbol, reason)
-						}
-					}
-					logWarn("executor", "[开仓] %s 超杠杆仓位上限(%s张), 降级到%.0f张重试", sig.Symbol, m[1], maxSize)
-					newSzStr := formatSize(maxSize, lotSz)
-					retryFn := e.client.PlaceOrderIOC
-					if postOnly {
-						retryFn = e.client.PlaceOrderPostOnly
-					}
-					// [2026-09-28] 51004 重试加 15s 超时: doRequest 最坏 3×(3s令牌+10s HTTP+2s sleep)=45s
-					var result2 *okx.OrderResult
-					var err2 error
-					retryCh := make(chan struct{}, 1)
-					go func() {
-						defer func() { retryCh <- struct{}{} }()
-						result2, err2 = retryFn(sig.Symbol, ordSide, "", "limit", newSzStr, pxStr)
-					}()
-					select {
-					case <-retryCh:
-					case <-time.After(15 * time.Second):
-						return out, fmt.Errorf("51004降级重试超时15s: %s", sig.Symbol)
-					}
-					if err2 == nil && result2 != nil && result2.OrderID != "" {
-						result = result2
-						err = nil
-						szStr = newSzStr
-						size = maxSize
-						logWarn("executor", "[开仓] %s 51004降级重试成功, 新张数=%s ordId=%s", sig.Symbol, newSzStr, result2.OrderID)
-					} else {
-						return out, fmt.Errorf("51004降级重试仍失败 %s: %v", sig.Symbol, err2)
-					}
-				}
+	// [2026-10-21 必修④] 幂等clOrdID下单: 逻辑单唯一 clOrdID 在本层生成一次(newClOrdID),
+	//   51004缩张重试/超时后裁决全部复用它 —— OKX按clOrdID幂等去重, 同ID重发被拒=原单已收到的信号,
+	//   同一逻辑单任何重试都不得换新 clOrdID。15s超时不再直接报错: 用 GetOrderByClOrdID 查实
+	//   (IOC单立即成交或取消, 一次查询可完全裁决): exists&&filled→当成功继续走成交价发现/正常登记;
+	//   exists&&!filled→已取消/挂单中按实际态安全同ID重下; !exists→安全可重试(同ID);
+	//   err!=nil 未知态→保守报错绝不重下(防"超时但实已成交"双开)。详见 executeEntryOrder。
+	clOrdID := newClOrdID()
+	rescale51004Fn := func(limit float64) (string, float64, bool, error) {
+		lotSz := e.lotSzOf(sig.Symbol)
+		maxSize := math.Floor(limit*0.95/lotSz) * lotSz
+		// [P0-1] 51004 缩张后必须再过 minSz/名义闸
+		if inst := e.instOf(sig.Symbol); inst != nil {
+			sz2, ok, reason := ensureLegalOrderSize(maxSize, currentPrice, lotSz, inst.MinSz, inst.CtVal)
+			if !ok {
+				return "", 0, false, fmt.Errorf("51004降级后尺寸非法 %s: %s", sig.Symbol, reason)
 			}
+			maxSize = sz2
 		}
-		if err != nil {
-			return out, fmt.Errorf("下单失败 %s: %v", sig.Symbol, err)
-		}
+		return formatSize(maxSize, lotSz), maxSize, true, nil
+	}
+	ordReq := entryOrderReq{instID: sig.Symbol, side: ordSide, posSide: "", ordType: "limit", sz: szStr, px: pxStr, postOnly: postOnly}
+	result, szStr, szAfter, err := e.executeEntryOrder(clOrdID, ordReq, rescale51004Fn)
+	if szAfter > 0 {
+		size = szAfter // 51004 缩张生效: 后续登记用真实张数
+	}
+	if err != nil {
+		return out, fmt.Errorf("下单失败 %s: %v", sig.Symbol, err)
 	}
 	// [2026-08-19 P0修复] OKX偶发成功但OrderID为空，必须拦截：
 	// placeOCO依赖ordID匹配fills，空ID→永远查不到成交→仓位永久裸奔无OCO保护。
@@ -1720,7 +2074,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		time.Sleep(1 * time.Second)
 
 		// 方式1：检查fills（优先，拿到准确成交价）
-		fills, err := e.client.GetFills(symbol)
+		fills, err := e.client.GetFills(symbol, 100)
 		if err != nil {
 			// [吞错清理] fills查询失败此前静默轮询, 补上下文(symbol/ordId/轮次), 轮询逻辑不变
 			logWarn("executor", "[OCO] %s GetFills查成交失败(ordId=%s 第%d/120轮): %v", symbol, ordID, i+1, err)
@@ -1830,7 +2184,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	matchedAny := false
 	for attempt := 0; attempt < 3; attempt++ {
 		// [吞错清理] fills查询失败此前被整体丢弃, 补上下文(symbol/ordId/次数), 重试逻辑不变
-		fills, fillsErr := e.client.GetFills(symbol)
+		fills, fillsErr := e.client.GetFills(symbol, 100)
 		if fillsErr != nil {
 			logWarn("executor", "[OCO] %s GetFills查成交失败(ordId=%s 第%d/3次): %v", symbol, ordID, attempt+1, fillsErr)
 		}
@@ -2318,6 +2672,21 @@ func (e *Executor) reconcileByFillsTS(pos *Position) (float64, time.Time, bool) 
 	return px, time.UnixMilli(ts), true
 }
 
+// selectExitForSettle [2026-10-21 必修②] 平仓落账挑价唯一口径: 入场锚定版 pickExitFromFills
+// (方向过滤+入场成交锚定+±20%偏离过滤, fail-safe 不猜价)。
+//
+// 统一前 ClosePosition/settleFilledClose 各自内联"60s窗口内第一笔反向成交"(无入场下界,
+// 取窗口内第一条命中), 与 pickExitFromFills"入场锚之后最早反向成交"是两条挑价规则:
+// 同一笔平仓两条路径可能挑出不同 exitPrice → 指纹含出价 → 去重失效 → trades.db 双行
+// (部分成交/多段成交时窗口内首条 vs 锚后最早必然是两笔不同成交)。现全部收敛到本函数。
+func selectExitForSettle(fills []okx.Fill, pos *Position, nowMs int64) (float64, time.Time, bool) {
+	px, ts, ok := pickExitFromFills(fills, pos, nowMs)
+	if !ok {
+		return 0, time.Time{}, false
+	}
+	return px, time.UnixMilli(ts), true
+}
+
 // pickExitFromFills [2026-10-11 P0] 从成交记录挑本单平仓成交(纯函数, 可单测)。
 // 成交自我锚定, 不再依赖 pos.EntryTime(同步路径常缺→下界失效):
 //
@@ -2459,7 +2828,7 @@ func (e *Executor) recordGhostCloseUnlocked(pos *Position, reason string) {
 			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(补记)",
 				pos.Symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 		}
-		e.recordTrade(pos, exitPrice, pnl, reason+"(OKX已平,补记)", exitTs)
+		e.recordTrade(pos, exitPrice, pnl, reason+"(OKX已平,补记)", withExitTs(exitTs))
 		e.setCooldownByPnl(pos.Symbol, pnl)
 	} else {
 		logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录（盈亏以OKX账单为准）", pos.Symbol)
@@ -2480,7 +2849,7 @@ func (e *Executor) recordGhostCloseUnlocked(pos *Position, reason string) {
 // [P2 锁约定] Locked 版: 调用方必须已持有 e.mu(3 个调用点都在 syncFromOKXOnce 持锁段),
 // 内部走 setCooldownByPnlLocked/recordTradeLocked/recordPendingLocked, 命名带 Locked 防
 // 自锁陷阱。不持锁的调用方用 recordGhostCloseUnlocked。
-func (e *Executor) settleVanishedPosLocked(lp *Position, exitPx float64, exitTs time.Time, real bool, reason string) {
+func (e *Executor) settleVanishedPosLocked(lp *Position, exitPx float64, exitTs time.Time, real bool, reason string, opts ...recordOpt) {
 	if lp == nil {
 		return
 	}
@@ -2497,7 +2866,7 @@ func (e *Executor) settleVanishedPosLocked(lp *Position, exitPx float64, exitTs 
 			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(补记)",
 				lp.Symbol, lp.Side, formatPrice(lp.EntryPrice), formatPrice(exitPx), pnl*100, reason))
 		}
-		e.recordTradeLocked(lp, exitPx, pnl, reason, exitTs)
+		e.recordTradeLocked(lp, exitPx, pnl, reason, append([]recordOpt{withExitTs(exitTs)}, opts...)...)
 		// [10-09修复] 补记路径也走冷却+连亏计数: 原来为防死锁整段跳过 ->
 		//   OKX端止损(OCO触发)平仓后无冷却无连亏计数, MAGIC 22:32亏平22:41重开再挨刀(-15U/h)。
 		//   连亏冷却对止损路径失效=最常见亏损路径裸奔。改调持锁版(本函数持 e.mu 调用, 免死锁)。
@@ -2505,7 +2874,7 @@ func (e *Executor) settleVanishedPosLocked(lp *Position, exitPx float64, exitTs 
 		e.setCooldownByPnlLocked(lp.Symbol, pnl)
 		return
 	}
-	e.recordPendingLocked(lp, reason, exitTs)
+	e.recordPendingLocked(lp, reason, append([]recordOpt{withExitTs(exitTs)}, opts...)...)
 }
 
 // cancelOrdersForClose 撤掉该合约所有"会挡住平仓"或"平仓后残留"的单。三路互补, 缺一不可:
@@ -2646,7 +3015,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 				e.onCloseLog(closeMsg)
 			}
 			// 写入交易记录
-			e.recordTrade(pos, exitPrice, pnl, "OCO/强平(51023)", exitTs)
+			e.recordTrade(pos, exitPrice, pnl, "OCO/强平(51023)", withExitTs(exitTs))
 			e.setCooldownByPnl(symbol, pnl)
 			e.mu.Lock()
 			delete(e.positions, symbol)
@@ -2754,7 +3123,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 							e.onCloseLog(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
 								symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 						}
-						e.recordTrade(pos, exitPrice, pnl, reason+"(超时已成交)", exitTs)
+						e.recordTrade(pos, exitPrice, pnl, reason+"(超时已成交)", withExitTs(exitTs))
 						e.setCooldownByPnl(symbol, pnl)
 					} else {
 						// 没有真实成交价就不编造盈亏（对齐正常平仓路径exitPrice<=0的处理）
@@ -2816,23 +3185,20 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	// 查fills获取成交价（只取最近60秒内的成交）
 	time.Sleep(1 * time.Second)
 	// [吞错清理] fills查询失败此前静默(平仓价退0), 补上下文(symbol/操作名)
-	fills, fillsErr := e.client.GetFills(symbol)
+	fills, fillsErr := e.client.GetFills(symbol, 100)
 	if fillsErr != nil {
 		logWarn("executor", "[平仓] %s 查fills(平仓成交价记账)失败: %v", symbol, fillsErr)
 	}
 	exitPrice := 0.0
 	exitTs := time.Time{}
 	now := time.Now().UnixMilli()
+	// [2026-10-21 必修②] 统一挑价: 入场锚定版 selectExitForSettle(与 settleFilledClose/对账同口径),
+	//   替代旧"60s窗口内第一笔反向成交"内联循环(无入场下界, 会把上一单平仓成交/本单分段成交的
+	//   非同笔当出价 → 与 pickExitFromFills 出价不一致 → 指纹失配双行记账)。
 	if len(fills) > 0 {
-		for _, f := range fills {
-			// 【修复】必须按方向过滤：平仓成交的 side 与持仓 side 相反
-			// （做空 pos.Side=sell 的平仓成交是 buy，做多 pos.Side=buy 的平仓是 sell）。
-			// 不按方向过滤会取到开仓那笔成交价，导致盈亏算反/算错。
-			if f.Symbol == symbol && f.Side != pos.Side && now-f.Timestamp < 60000 && f.Price > 0 {
-				exitPrice = f.Price
-				exitTs = time.UnixMilli(f.Timestamp)
-				break
-			}
+		if px, ts, ok := selectExitForSettle(fills, pos, now); ok {
+			exitPrice = px
+			exitTs = ts
 		}
 	}
 
@@ -2880,7 +3246,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	}
 
 	// 写入交易记录
-	e.recordTrade(pos, exitPrice, pnl, reason, exitTs)
+	e.recordTrade(pos, exitPrice, pnl, reason, withExitTs(exitTs))
 	e.setCooldownByPnl(symbol, pnl)
 
 	return nil
@@ -3090,7 +3456,7 @@ func (e *Executor) ClosePositionLimit(symbol, reason string) error {
 	// 3. 等15秒查成交(限价单需时间撮合, 开仓限价单实测最多80秒, 平仓流动性更好通常数秒)
 	time.Sleep(15 * time.Second)
 	// [吞错清理] fills查询失败此前静默(按未成交处理), 补上下文(symbol/操作名)
-	fills, fillsErr := e.client.GetFills(symbol)
+	fills, fillsErr := e.client.GetFills(symbol, 100)
 	if fillsErr != nil {
 		logWarn("executor", "[平仓-限价] %s 查fills(确认限价成交)失败: %v", symbol, fillsErr)
 	}
@@ -3147,20 +3513,20 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 
 	time.Sleep(1 * time.Second)
 	// [吞错清理] fills查询失败此前静默(平仓价退0), 补上下文(symbol/操作名)
-	fills, fillsErr := e.client.GetFills(symbol)
+	fills, fillsErr := e.client.GetFills(symbol, 100)
 	if fillsErr != nil {
 		logWarn("executor", "[平仓] %s 查fills(settleFilledClose平仓价)失败: %v", symbol, fillsErr)
 	}
 	exitPrice := 0.0
 	exitTs := time.Time{}
 	now := time.Now().UnixMilli()
+	// [2026-10-21 必修②] 与 ClosePosition 同口径: 统一 selectExitForSettle(入场锚定版)。
+	//   旧"60s窗口第一笔反向成交"与 pickExitFromFills 两条挑价规则会在部分/多段成交时
+	//   挑出不同出价 → 同一平仓指纹失配 → trades.db 双行。
 	if len(fills) > 0 {
-		for _, f := range fills {
-			if f.Symbol == symbol && f.Side != pos.Side && now-f.Timestamp < 60000 && f.Price > 0 {
-				exitPrice = f.Price
-				exitTs = time.UnixMilli(f.Timestamp)
-				break
-			}
+		if px, ts, ok := selectExitForSettle(fills, pos, now); ok {
+			exitPrice = px
+			exitTs = ts
 		}
 	}
 	if exitPrice <= 0 {
@@ -3193,7 +3559,7 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 		e.onCloseLog(fmt.Sprintf("[平仓-限价] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
 			symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 	}
-	e.recordTrade(pos, exitPrice, pnl, reason, exitTs)
+	e.recordTrade(pos, exitPrice, pnl, reason, withExitTs(exitTs))
 	e.setCooldownByPnl(symbol, pnl)
 	e.mu.Lock()
 	delete(e.positions, symbol)
@@ -3479,6 +3845,10 @@ var riskFileMu sync.Mutex
 // Load 解析失败静默整表丢弃(冷却/连亏/黑名单全蒸发); 错误还被 `_ =` 吞掉。
 // 现: 旧文件先复制为 .bak → 写同目录 .tmp → os.Rename 原子替换;
 // 任何一步失败 logWarn 并保留旧文件(rename 不发生则主文件始终是完整旧版)。
+// [2026-10-21 必修③ 锁约定] e.mu 持锁段内只许本地磁盘IO(saveRiskState 写 json), 绝不许网络。
+//
+//	网络(GetFills/GetInstruments/GetTickerPrice/下单/查询)一律锁外预取后带数据进锁。
+//	本函数是唯一允许的锁内IO例外(纯本地 json 落盘, 毫秒级), 不得在此加任何网络调用。
 func (e *Executor) saveRiskStateLocked() {
 	out := riskStateJSON{
 		Cooldowns:  map[string]int64{},
@@ -3687,6 +4057,7 @@ const urgentNakedTimeout = 5 * time.Second
 //   - age 必须从 FilledAt 起算。用 EntryTime 的话，一张排了 80 秒才成交的单
 //     刚成交就 age=80s > 15s，OCO 还没挂完就被平掉。
 func (e *Executor) nakedSuspects(now time.Time, timeout time.Duration) []nakedSuspect {
+	e.prefetchEntryTimes() // [必修①] 锁外预热 fills 反推锚点(网络不进锁)
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var out []nakedSuspect
@@ -3705,7 +4076,10 @@ func (e *Executor) nakedSuspects(now time.Time, timeout time.Duration) []nakedSu
 		}
 		since := p.FilledAt
 		if since.IsZero() {
-			since = p.EntryTime // 引擎重启由 SyncFromOKX 恢复的老仓位没有 FilledAt
+			// [必修①] 超时锚点统一 resolveEntryTime 口径(缓存读, 锁内零网络):
+			//   fills 反推的真实开仓时刻比合成 EntryTime 更早 → 裸奔 age 该从真实成交起算。
+			//   旧码直接用 p.EntryTime(导入时刻) → age 偏小 → 裸奔确认被推迟(晚平)。
+			since = e.entryTimeCachedOnly(p) // 引擎重启由 SyncFromOKX 恢复的老仓位没有 FilledAt
 		}
 		age := now.Sub(since)
 		// [2026-09-25] NeedsStopGuard 是最高优先级：本地已 4 次挂不上保护单，
@@ -3972,6 +4346,7 @@ func (e *Executor) CheckPositions() {
 	// [2026-08-19 修复P1-4] 原代码在 e.mu.Lock() 内循环调 GetTickerPrice（网络请求），
 	// 持仓多+网络慢时一次冻结 executor 数秒~数十秒，开仓/看门狗/前端全堵。
 	// 改为：锁内只收集超时候选（纯内存），锁外查价决策。
+	e.prefetchEntryTimes() // [必修①] 锁外预热 fills 反推锚点(网络不进锁)
 	e.mu.Lock()
 	now := time.Now()
 	type timeoutCand struct {
@@ -3985,7 +4360,9 @@ func (e *Executor) CheckPositions() {
 	for sym, pos := range e.positions {
 		// [2026-08-24 修复] 常规超时(做多/做空均120min, 取自config mr_max_hold_min_*)已交给评分器timeTerm动态处理。
 		// 此处仅保留极端兜底: 持仓超 HoldMaxMin 仍不平(评分器永久不触发/管线挂了)→强制平, 防裸奔到强平。
-		holdMin := now.Sub(pos.EntryTime).Minutes()
+		// [必修①] 超时计时锚点统一 resolveEntryTime 口径(缓存读, 锁内零网络):
+		//   fills 反推的真实开仓时刻优先; 旧码用 pos.EntryTime(导入/合成时刻) → 导入仓晚平。
+		holdMin := now.Sub(e.entryTimeCachedOnly(pos)).Minutes()
 		if pos.Closing {
 			continue
 		} // [P0-1 Fix] 跳过已处于Close流程的持仓, 防重复强平
@@ -4501,10 +4878,11 @@ func (e *Executor) syncFromOKXOnce() error {
 		sym        string
 		side       string
 		entryPrice float64
-		exitPx     float64   // 尽力而为的平仓价: fills成交价 > ticker现价 > 入价兜底
-		exitTs     time.Time // fills 真实平仓时刻(fillOk 时有效) — 落库 exit_time 用
-		fillOk     bool      // exitPx 来自真实成交记录
-		tickerOk   bool      // exitPx 来自 ticker 兜底(现价≈平仓价, Sync 30s一轮)
+		exitPx     float64    // 尽力而为的平仓价: fills成交价 > ticker现价 > 入价兜底
+		exitTs     time.Time  // fills 真实平仓时刻(fillOk 时有效) — 落库 exit_time 用
+		fillOk     bool       // exitPx 来自真实成交记录
+		tickerOk   bool       // exitPx 来自 ticker 兜底(现价≈平仓价, Sync 30s一轮)
+		fills      []okx.Fill // [必修③] 预取阶段已拿的成交快照, 随补记传入记账(锁内零网络)
 	}
 	// [2026-09-28 记账漏洞修复] 预取范围扩大, 覆盖三条此前零记账的删除路径:
 	//   ① 原幽灵仓(OKX无仓位+本地有记录);
@@ -4539,7 +4917,13 @@ func (e *Executor) syncFromOKXOnce() error {
 		r := &toReconcile[i]
 		// 构造临时Position供reconcileByFills使用(它只读Side/EntryPrice/Symbol)
 		tmp := &Position{Symbol: r.sym, Side: r.side, EntryPrice: r.entryPrice}
-		exitPx, exitTs, ok := e.reconcileByFillsTS(tmp)
+		// [必修③] fills 只在这里查一次: 快照存 r.fills, 随补记传入记账路径(锁内零网络)。
+		time.Sleep(1 * time.Second) // 等 OKX 把 OCO/强平成交落库(常延迟, 原在 reconcileByFillsTS 内)
+		fills, fErr := e.fetchFills(r.sym, 100)
+		if fErr == nil {
+			r.fills = fills
+		}
+		exitPx, exitTs, ok := selectExitForSettle(r.fills, tmp, time.Now().UnixMilli())
 		if ok {
 			r.exitPx = exitPx
 			r.exitTs = exitTs
@@ -4788,7 +5172,7 @@ func (e *Executor) syncFromOKXOnce() error {
 			if r0 != nil {
 				// [P1-③] tickerOk 不算真实平仓价: 现价≠平仓价, 进真账会污染盈亏统计,
 				// 按"成交价未知"走 PENDING_RECONCILE 占位行(exit_price=0, 不进统计)。
-				e.settleVanishedPosLocked(localPos, r0.exitPx, r0.exitTs, r0.fillOk, "OKX端强平/OCO触发(同步补记)")
+				e.settleVanishedPosLocked(localPos, r0.exitPx, r0.exitTs, r0.fillOk, "OKX端强平/OCO触发(同步补记)", withPrefill(r0.fills, true))
 			} else {
 				e.recordPendingLocked(localPos, "OKX端强平/OCO触发(同步补记)")
 			}
@@ -4806,7 +5190,7 @@ func (e *Executor) syncFromOKXOnce() error {
 			}
 			if r0 != nil && r0.fillOk {
 				logInfo("executor", "[同步] %s 本地未标Filled但fills确认成交且已平, 按fills补记", sym)
-				e.settleVanishedPosLocked(localPos, r0.exitPx, r0.exitTs, true, "OKX端已平(未确认成交,按fills补记)")
+				e.settleVanishedPosLocked(localPos, r0.exitPx, r0.exitTs, true, "OKX端已平(未确认成交,按fills补记)", withPrefill(r0.fills, true))
 			} else {
 				logInfo("executor", "[同步] 清除幽灵持仓(未确认成交,无fills): %s", sym)
 			}
@@ -4860,7 +5244,7 @@ func (e *Executor) syncFromOKXOnce() error {
 						}
 					}
 					if r0 != nil {
-						e.settleVanishedPosLocked(lp, r0.exitPx, r0.exitTs, r0.fillOk, "OKX返回size=0确认平仓(同步补记)")
+						e.settleVanishedPosLocked(lp, r0.exitPx, r0.exitTs, r0.fillOk, "OKX返回size=0确认平仓(同步补记)", withPrefill(r0.fills, true))
 					} else {
 						e.recordPendingLocked(lp, "OKX返回size=0确认平仓(同步补记)")
 					}

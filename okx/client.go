@@ -1571,9 +1571,25 @@ func (c *Client) PlaceOrderReduceOnly(instID, side, ordType, sz, px string) (*Or
 // 配合 executor.go 的 maker 分支: spread>=MAKER_SPREAD_MIN 时挂同侧 + 本标志,
 // 未成交由既有的 [maker超时] 轮询 goroutine 撤单清理。
 // 注意: 拒单会以 err 形式返回(非0code), 调用方按"下单失败"处理 = 放弃该笔入场。
+// [幂等键基建] 原方法 = newClOrdID() 自动生成后委托 PlaceOrderPostOnlyWithID(调用方
+// 级重试复用同一 ID 请用 WithID 版, 见 newClOrdID 注释 P0-3 存疑项)。
 func (c *Client) PlaceOrderPostOnly(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
+	return c.PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px, newClOrdID())
+}
+
+// PlaceOrderPostOnlyWithID [幂等键基建] 带【调用方注入 clOrdID】的 postOnly 下单。
+//
+// 契约(与 trade 层钉死, 签名一字不改): clOrdID 由调用方生成并跨调用方级重试复用 ——
+// 同 ID 重发由 OKX 幂等去重(51016, 见 IsDupClOrdID), 「请求已达交易所且已成交、响应
+// 丢失」的重试不会双开。空 clOrdID 属调用方契约违例: 回退自动生成并 logWarn
+// (保持下单可用, 但调用方级幂等随之失效, 调用方必须修)。
+func (c *Client) PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*OrderResult, error) {
 	if err := c.checkMinNotional(instID, sz, px); err != nil {
 		return nil, err
+	}
+	if clOrdID == "" {
+		logWarn("client", "[okx][幂等键] PlaceOrderPostOnlyWithID %s 调用方传空 clOrdID, 回退自动生成(调用方级重试幂等失效, 契约违例)", instID)
+		clOrdID = newClOrdID()
 	}
 	body := map[string]string{
 		"instId":   instID,
@@ -1585,7 +1601,7 @@ func (c *Client) PlaceOrderPostOnly(instID, side, posSide, ordType, sz, px strin
 		"postOnly": "true",
 		"stpMode":  "cancel_taker",
 		// [审计#4] 幂等键: doRequest 重试间不变，防「已成交但响应丢失」双倍开仓
-		"clOrdId": newClOrdID(),
+		"clOrdId": clOrdID,
 	}
 	if px != "" {
 		body["px"] = px
@@ -1609,10 +1625,16 @@ func (c *Client) PlaceOrderPostOnly(instID, side, posSide, ordType, sz, px strin
 }
 
 func (c *Client) placeOrder(instID, side, posSide, ordType, sz, px string, reduceOnly bool) (*OrderResult, error) {
-	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, reduceOnly, "")
+	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, reduceOnly, "", "")
 }
 
-func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, reduceOnly bool, tif string) (*OrderResult, error) {
+// placeOrderTif 下单核心。clOrdID 可注入([幂等键基建]):
+//
+//	clOrdID==""  → 本次调用生成一次(原行为: 同一次调用内 doRequest 的 3 次网络级重试
+//	               复用同一 id, OKX 幂等去重, 「已成交但响应丢失」盲重试不双开);
+//	clOrdID!=""  → 用调用方注入的 ID(PlaceOrderIOCWithID 等), 调用方级失败重试也复用
+//	               同一 ID = 幂等断路, 彻底关掉 P0-3 存疑项里的「换新 id 双开」口子。
+func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, reduceOnly bool, tif, clOrdID string) (*OrderResult, error) {
 	body := map[string]string{
 		"instId":  instID,
 		"tdMode":  "isolated",
@@ -1630,7 +1652,11 @@ func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, re
 	//   clOrdId 由 OKX 服务端去重: 同 ID 的重复单被拒绝 => 重试安全。
 	//   每次调用生成一次(在同一次 placeOrder 的 3 次重试间保持不变, 正是幂等所需)。
 	//   格式: 纯数字19位, 符合 OKX clOrdId 约束(字母数字, ≤32)。
-	body["clOrdId"] = newClOrdID()
+	// [幂等键基建] 生成路径可注入: 空串=自动生成(原行为), 非空=调用方 ID(见函数注释)。
+	if clOrdID == "" {
+		clOrdID = newClOrdID()
+	}
+	body["clOrdId"] = clOrdID
 	if reduceOnly {
 		body["reduceOnly"] = "true"
 	}
@@ -1663,6 +1689,19 @@ func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, re
 //   OKX 判 maker/taker 只看是否立即成交, IOC 过对手价必为 taker 0.05%,
 //   与原对手价挂单费率相同, 无费率回退。
 func (c *Client) PlaceOrderIOC(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
+	// [幂等键基建] 原方法 = newClOrdID() 自动生成后委托 WithID 版(原行为不变:
+	// 同一次调用内重试复用同一 id)。调用方级失败重试要幂等请用 PlaceOrderIOCWithID。
+	return c.PlaceOrderIOCWithID(instID, side, posSide, ordType, sz, px, newClOrdID())
+}
+
+// PlaceOrderIOCWithID [幂等键基建] 带【调用方注入 clOrdID】的 IOC 下单。
+//
+// 契约(与 trade 层钉死, 签名一字不改): clOrdID 由调用方生成并跨调用方级重试复用 ——
+// 超时假失败(请求已到 OKX 且可能已成交, 响应丢了)后重试必须复用同一 ID, 由 OKX 幂等
+// 去重(51016, 见 IsDupClOrdID), 不会同一逻辑单双开双倍仓位(见 newClOrdID 注释 P0-3)。
+// 换新 ID 重下前先 GetOrderByClOrdID 查实首单状态(建议B), 只对确定不存在的单换新 ID。
+// 空 clOrdID 属调用方契约违例: 回退自动生成并 logWarn(下单仍可用, 调用方级幂等失效)。
+func (c *Client) PlaceOrderIOCWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*OrderResult, error) {
 	if ordType == "" {
 		ordType = "limit"
 	}
@@ -1671,7 +1710,106 @@ func (c *Client) PlaceOrderIOC(instID, side, posSide, ordType, sz, px string) (*
 	if err := c.checkMinNotional(instID, sz, px); err != nil {
 		return nil, err
 	}
-	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, false, "ioc")
+	if clOrdID == "" {
+		logWarn("client", "[okx][幂等键] PlaceOrderIOCWithID %s 调用方传空 clOrdID, 回退自动生成(调用方级重试幂等失效, 契约违例)", instID)
+		clOrdID = newClOrdID()
+	}
+	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, false, "ioc", clOrdID)
+}
+
+// IsDupClOrdID [幂等键基建] 判定错误是否属于「clOrdId 重复被 OKX 幂等去重拒」类。
+//
+// OKX 对同 clOrdId 的重放单返回 sCode 51016(Duplicate clOrdId) —— 这不是下单失败,
+// 而是「该 ID 的单此前已被受理」的幂等信号: 调用方级重试撞上它 = 首单已在交易所,
+// 必须转 GetOrderByClOrdID 查实首单状态, 绝不能当失败再换新 ID 重下(= 双开)。
+// 分类依据错误串(与 checkOrderResp 的 sCode 原样携带契约一致):
+//
+//	sCode=51016 / "Duplicate clOrdId" / "clOrdId duplicated" / "Duplicate client order ID"
+//
+// 不认其他拒单(51008/51121/51004 等): 那些是真失败, 走调用方原有失败分支。
+func IsDupClOrdID(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "51016") ||
+		strings.Contains(s, "duplicate clordid") ||
+		strings.Contains(s, "clordid duplicated") ||
+		strings.Contains(s, "duplicate client order")
+}
+
+// GetOrderByClOrdID [幂等键基建] 按 clOrdId 查实订单状态(三态契约, 与 trade 层钉死)。
+//
+//	返回 (exists, filled, accFillSz, err):
+//	err != nil       → 查询失败/响应格式异常/未知状态 = 【未知态】, 调用方不得当作
+//	                    「不存在」换新 ID 重下(那正是双开事故的入口), 必须保守处理;
+//	exists=false     → 确定不存在(查实, 可安全换新 ID 重下);
+//	filled=true      → 已完全成交(state=filled), 禁止重下;
+//	exists=true,
+//	filled=false     → 存在但未完全成交(live/partially_filled/canceled/mmp_canceled),
+//	                    部分成交量看 accFillSz(字符串原样, ""=0), 重下前按 accFillSz
+//	                    缩量或直接放弃, 禁止整量重下。
+//
+// 查询: GET /api/v5/trade/order?instId=&clOrdId=(OKX 查单端点原生支持 clOrdId)。
+// 「确定不存在」的判据只认两种硬信号: ① data 行 sCode=51603(Order does not exist,
+// OKX 查无此单的原生返回, 外层 code 为 1); ② 外层 code=0 且 data 为空(查询成功但无
+// 该单)。其余非 0 code / 未知 state / 空 state 一律 err(未知态), fail-closed。
+func (c *Client) GetOrderByClOrdID(instID, clOrdID string) (exists bool, filled bool, accFillSz string, err error) {
+	if instID == "" || clOrdID == "" {
+		return false, false, "", fmt.Errorf("GetOrderByClOrdID 参数为空: instId=%q clOrdId=%q", instID, clOrdID)
+	}
+	path := fmt.Sprintf("/api/v5/trade/order?instId=%s&clOrdId=%s",
+		url.QueryEscape(instID), url.QueryEscape(clOrdID))
+	data, qerr := c.doRequest("GET", path, nil)
+	if qerr != nil {
+		return false, false, "", fmt.Errorf("GetOrderByClOrdID 查询失败(状态未知): %w", qerr)
+	}
+	var resp struct {
+		Code string `json:"code"`
+		Data []struct {
+			OrdID     string `json:"ordId"`
+			State     string `json:"state"`
+			AccFillSz string `json:"accFillSz"`
+			SCode     string `json:"sCode"`
+			SMsg      string `json:"sMsg"`
+		} `json:"data"`
+	}
+	if uerr := json.Unmarshal(data, &resp); uerr != nil {
+		return false, false, "", fmt.Errorf("GetOrderByClOrdID 响应解析失败(状态未知): %v (raw=%s)", uerr, string(data))
+	}
+	// ① 确定不存在: data 行 sCode=51603(OKX 查无此单原生形态, 外层 code 可为 1)
+	for _, d := range resp.Data {
+		if d.SCode == "51603" {
+			return false, false, "", nil
+		}
+	}
+	if len(resp.Data) == 0 {
+		// ② 查询成功但无该单 = 确定不存在; 外层 code 非 0 且无行 = 查询失败(未知态)
+		if resp.Code == "0" {
+			return false, false, "", nil
+		}
+		return false, false, "", fmt.Errorf("GetOrderByClOrdID 查询失败(状态未知): code=%s (raw=%s)", resp.Code, string(data))
+	}
+	row := resp.Data[0]
+	if row.SCode != "" && row.SCode != "0" {
+		return false, false, "", fmt.Errorf("GetOrderByClOrdID 查询失败(状态未知): sCode=%s sMsg=%s (raw=%s)", row.SCode, row.SMsg, string(data))
+	}
+	if resp.Code != "0" {
+		return false, false, "", fmt.Errorf("GetOrderByClOrdID 查询失败(状态未知): code=%s (raw=%s)", resp.Code, string(data))
+	}
+	// 状态映射(契约钉死): state=filled→filled=true; live/partially_filled→exists=true
+	// filled=false; canceled→exists=true filled=false。mmp_canceled(做市保护撤单)同 canceled。
+	// 未知/空 state = 无法映射 → err(未知态), 不猜。
+	switch row.State {
+	case "filled":
+		return true, true, row.AccFillSz, nil
+	case "live", "partially_filled":
+		return true, false, row.AccFillSz, nil
+	case "canceled", "mmp_canceled":
+		return true, false, row.AccFillSz, nil
+	default:
+		return false, false, "", fmt.Errorf("GetOrderByClOrdID 未知订单状态(状态未知): state=%q (raw=%s)", row.State, string(data))
+	}
 }
 
 // CancelOrder 取消订单

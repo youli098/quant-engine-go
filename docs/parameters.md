@@ -82,6 +82,23 @@
 > 策略级覆盖(`configs/config.flex.json` `strategies.*.exec`, 优先于 pack): lr_short/funding_short=12/8/36/360,
 > lgb_long=12/8/36/240, lgb_long_r12=12/8/36/240, **lr_long X21=16/8/24/180(见 §1.6)**。
 
+### 3.1 陈旧项说明 (2026-10-21 入档 — 只记录, 不改 pack 文件; deploy_check B2 hash 钉)
+
+1. **champion_note 内文 tp16/TP12 是过时口径, 以字段值 12/36 为准**:
+   `model_pack_mtf7b.json` `champion_note` 内文写的 "tp16/TP12" 是 exp179(2026-09-21)与
+   2026-10-05 终审改判时代的**过时口径叙述**; 现行几何以 `execution` 字段值为准 =
+   **sl_atr=12 / tp_atr=36**(2026-10-07 终审)。按铁律不改 pack 文件本身
+   (deploy_check B2 对 `models/model_hash.txt` hash 钉, 改 pack 即 FAIL), 仅在此钉死读法:
+   **任何消费方不得从 champion_note 内文取 SL/TP 数字, 只认 `execution` 字段**。
+
+2. **lgb_long 的 flex exec(12/8/36/240) 与 `model_pack_lgb_long.json`(8/8/24/240) 镜像断裂**:
+   `configs/config.flex.json` `strategies.lgb_long.exec` = sl_atr 12 / sl_cap 8 / tp_atr 36 / hold_min 240,
+   而其引用的 `model_pack_lgb_long.json` `execution` = 8/8/24/240 —— 策略级覆盖与 pack 镜像
+   **不一致(镜像断裂)**。该策略 `enabled:false`(1012 腿死刑, 见 §7 相关判决), 当前不生效,
+   故不追溯改值; **启用前必须先对齐两侧**(以回测定案值为准), 否则文档/回测/实盘三方口径
+   对不上。deploy_check C1/B3 只校验字段存在性与 root↔models/ 副本一致性, 不校验
+   flex↔pack 一致性, 此断裂靠本条入档盯。
+
 ## 4. 回测口径与近似
 
 见 `scripts/backtest/README.md`: 21.32bp 成本、HOLD=72bar、同 bar 先 SL;

@@ -364,7 +364,7 @@ REGISTRY = [
     ('X25豁免BTC30d仅限lr_long在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'g1LongBlock\(nowMs, cP, cOK, sigL\.Strategy == "lr_long"\)'),
     ('X28豁免美股多仅限lr_long在岗', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'sig\.Strategy == "lr_long"'),
     ('pack tp_atr=36(10-07宽出场三工具验证)', '36', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 36\.0'),
-    ('IOC入场(逆向选择根治)', 'ok', 'grep', 'trade/executor.go', r'placeFn := e\.client\.PlaceOrderIOC'),
+    ('IOC入场(逆向选择根治·幂等断路executeEntryOrder唯一路径)', 'ok', 'grep', 'trade/executor.go', r'func \(e \*Executor\) executeEntryOrder'),
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
@@ -413,6 +413,15 @@ REGISTRY = [
     ('flex lgb_long_r12 sl_atr(回测最优)', '12', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.exec.sl_atr=12'),
     ('flex lgb_long_r12 tp_atr(回测最优)', '36', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.exec.tp_atr=36'),
     ('flex lgb_long_r12 hold_min(回测最优)', '240', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.exec.hold_min=240'),
+    # [幂等键基建 2026-10-21] clOrdID 注入 + 按 ID 查实三态(与 trade 层签名契约钉死)
+    ('开盘单可注入clOrdID(幂等断路基建)', 'okx/client.go', 'grep', 'okx/client.go', r'func \(c \*Client\) PlaceOrderIOCWithID'),
+    ('GetOrderByClOrdID查实三态', 'okx/client.go', 'grep', 'okx/client.go', r'func \(c \*Client\) GetOrderByClOrdID'),
+    ('IsDupClOrdID幂等去重分类在岗(51016)', 'okx/client.go', 'grep', 'okx/client.go', r'func IsDupClOrdID\(err error\) bool'),
+    # [P2-5b 闸边界 2026-10-21] inHours a==b fail-closed(与 parseHHMMRange 对齐, '0-0' 不放行)
+    ('inHours a==b fail-closed(0-0不放行)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'if a == b \{\s*return false, false'),
+    # [陈旧项入档 2026-10-21] docs/parameters.md §3.1 两条陈旧项说明(只入档, 不改 pack)
+    ('docs陈旧项: champion_note tp16/TP12过时以字段12/36为准', 'docs/parameters.md §3.1', 'grep', 'docs/parameters.md', r'champion_note 内文 tp16/TP12 是过时口径'),
+    ('docs陈旧项: lgb_long flex↔pack镜像断裂(启用前必须对齐)', 'docs/parameters.md §3.1', 'grep', 'docs/parameters.md', r'镜像断裂'),
 ]
 
 

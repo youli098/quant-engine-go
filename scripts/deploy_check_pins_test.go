@@ -1,0 +1,110 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// [幂等键基建+闸边界+陈旧项入档 2026-10-21] deploy_check 加钉 / docs 入档 的守卫测试。
+//
+// 对旧实现会红: 旧 deploy_check.py 的 REGISTRY 没有 PlaceOrderIOCWithID / GetOrderByClOrdID /
+// inHours a==b 三颗钉, 旧 docs/parameters.md §3 没有陈旧项说明 —— 下面的字符串断言在
+// 旧文件上直接失败。运行态复核(FAIL=0 且 PASS≥138)在 python 可用时执行。
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 测试运行在 scripts/ 下
+	return filepath.Dir(wd)
+}
+
+func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, "scripts", "deploy_check.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(raw)
+	for _, pin := range []string{
+		`func \(c \*Client\) PlaceOrderIOCWithID`, // 开盘单可注入clOrdID
+		`func \(c \*Client\) GetOrderByClOrdID`,   // 查实三态
+		`func IsDupClOrdID\(err error\) bool`,    // 幂等去重分类
+		`if a == b \{\s*return false, false`,     // inHours a==b fail-closed
+		`champion_note 内文 tp16/TP12 是过时口径`, // docs 陈旧项①
+		`镜像断裂`,                                // docs 陈旧项②
+	} {
+		if !strings.Contains(src, pin) {
+			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)
+		}
+	}
+}
+
+func TestDocsParameters_陈旧项已入档且pack未动(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, "docs", "parameters.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(raw)
+	for _, needle := range []string{
+		"champion_note 内文 tp16/TP12 是过时口径",
+		"以字段值 12/36 为准",
+		"镜像断裂",
+		"启用前必须先对齐两侧",
+	} {
+		if !strings.Contains(doc, needle) {
+			t.Fatalf("docs/parameters.md 缺陈旧项入档文本(旧文档=红): %s", needle)
+		}
+	}
+	// pack 文件本身不得被改(champion_note 陈旧只入档): mtf7b 的 champion_note 仍是原文
+	packRaw, err := os.ReadFile(filepath.Join(root, "model_pack_mtf7b.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(packRaw), "exp179") {
+		t.Fatal("model_pack_mtf7b.json champion_note 原文被改动(铁律: 只入档 docs, 不改 pack)")
+	}
+}
+
+// 运行态复核: python 可用时跑全量 deploy_check, FAIL=0 且 PASS 数不低于 138。
+func TestDeployCheck_运行全绿PASS数不低于138(t *testing.T) {
+	root := repoRoot(t)
+	py, err := exec.LookPath("python")
+	if err != nil {
+		py, err = exec.LookPath("py")
+		if err != nil {
+			t.Skip("python 不可用, 跳过运行态复核(静态钉断言仍在)")
+		}
+	}
+	cmd := exec.Command(py, filepath.Join(root, "scripts", "deploy_check.py"))
+	cmd.Dir = root
+	out, err := cmd.CombinedOutput()
+	text := string(out)
+	m := regexp.MustCompile(`OVERALL: [^\n]*\(PASS=(\d+) WARN=(\d+) FAIL=(\d+)`).FindStringSubmatch(text)
+	if m == nil {
+		t.Fatalf("deploy_check 输出无 OVERALL 行(exit err=%v): %s", err, tail(text))
+	}
+	if m[3] != "0" {
+		t.Fatalf("deploy_check 必须 FAIL=0, 实际 FAIL=%s: %s", m[3], tail(text))
+	}
+	pass, _ := strconv.Atoi(m[1])
+	if pass < 138 {
+		t.Fatalf("deploy_check PASS=%d, 不低于 138(基线138+新增钉)", pass)
+	}
+}
+
+func tail(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) > 25 {
+		lines = lines[len(lines)-25:]
+	}
+	return strings.Join(lines, "\n")
+}

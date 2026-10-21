@@ -66,6 +66,14 @@ func inHours(spec string, t time.Time) (bool, bool) {
 	if e1 != nil || e2 != nil || a < 0 || a > 24 || b < 0 || b > 24 {
 		return false, false
 	}
+	// [P2-5b inHours a==b fail-closed] a==b(如 "0-0")双义收敛: parseHHMMRange 早已把
+	// a==b 判非法(P2-5), inHours 旧码却让 a==b 落进跨午夜分支 h>=a||h<b 恒真 = 全天
+	// 放行(fail-open) —— 同一窗口串在两套解析器里一义非法一义全天, 坏配置静默放毒。
+	// 统一 fail-closed: a==b → parsed=false, session 闸禁开 + ValidateWindowSpecs 红字。
+	// 现役语义不变: '6-23'(a<b)、'0-24'(a<b 全天, 非 a==b)、'23-6'(跨午夜 a>b) 均不受影响。
+	if a == b {
+		return false, false
+	}
 	h := t.Hour()
 	if a < b {
 		return h >= a && h < b, true
