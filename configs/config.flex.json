@@ -8,17 +8,17 @@
     "min_notional": 5.0
   },
   "strategies": {
-  "funding_short": {
-   "enabled": true,
-   "side": "sell",
-   "thr": 0.001,
-   "exec": {
-    "sl_atr": 12,
-    "sl_cap_pct": 8,
-    "tp_atr": 36,
-    "hold_min": 360
-   }
-  },
+    "funding_short": {
+      "enabled": true,
+      "side": "sell",
+      "thr": 0.001,
+      "exec": {
+        "sl_atr": 12,
+        "sl_cap_pct": 8,
+        "tp_atr": 36,
+        "hold_min": 360
+      }
+    },
     "lr_short": {
       "enabled": true,
       "model": "model_pack_mtf7b.json",
@@ -105,6 +105,12 @@
     "long_stock_block": true,
     "short_dyn_on": false,
     "short_dyn_cap": 2,
-    "short_dyn_window": 10
+    "short_dyn_window": 10,
+    "long_mom_on": true,
+    "long_m5d_max_pct": 100.0,
+    "long_atr_max_pct": 4.0,
+    "long_m1d_band_lo": 5.0,
+    "long_m1d_band_hi": 15.0,
+    "long_m6h_max_pct": 3.0
   }
 }

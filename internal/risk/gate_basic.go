@@ -2,6 +2,7 @@ package risk
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -353,6 +354,11 @@ func ValidateGateNums(c Config) map[string]string {
 		{"gates.short_top_prox_pct", c.ShortTopProxPct},
 		{"gates.short_pump_mom24_pct", c.ShortPumpMom24Pct},
 		{"gates.daily_loss_halt_pct", c.DailyLossHaltPct},
+		{"gates.long_m5d_max_pct", c.LongM5dMaxPct},
+		{"gates.long_atr_max_pct", c.LongAtrMaxPct},
+		{"gates.long_m1d_band_lo", c.LongM1dLoPct},
+		{"gates.long_m1d_band_hi", c.LongM1dHiPct},
+		{"gates.long_m6h_max_pct", c.LongM6hMaxPct},
 	} {
 		if kv.val < 0 {
 			bad[kv.name] = fmt.Sprintf("%g", kv.val)
@@ -538,6 +544,97 @@ func (g longStockBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx 
 	return false, fmt.Sprintf("[多单禁美股] %s — 美股代币不开多", sym)
 }
 
+// longMomGate [做多追高四闸 2026-10-22] 只拦多单(SideBuy), 空单零影响。
+//
+//	事故: IOST-USDT-SWAP 2026-10-22 06:13:50 开多 0.00145001 → 06:30:58 止损 0.00133386, -8.12%/-36.32U。
+//	      该币 21 分钟内两根 5m K 各 -6.07%/-6.16%(量 724K/1052K vs 常态 300-400K), 同期 BTC 横盘 84600±0.1%
+//	      = 单币抛压瀑布。入场画像: m6h +8.5% / m1d +37.6% / m3d +98.8% / m5d +87.1% / 距24h高 -18.7% / ATR14 3.15%。
+//	回测(事件层 6587 笔, 2024-10~2026-10, 真实费率 taker 5bp 双边 = 往返 -10bp, 生产几何 SL=min(16ATR,8%)地板2%
+//	      TP=max(24ATR,4%) 180min 穿仓1.5x, 禁美股, 06-23窗):
+//	      基线 +0.6bp/笔 合计 +38%(晚段 -1.0) → 四闸 +10.5bp/笔 合计 +592%(早 +9.5 / 晚 +13.4) 两时代同向;
+//	      删单 14.5%(候选 8.83→7.55 笔/天) / 10%(4仓2配额实际开仓); 邻域全平坦(m6h 2/3/4/5/8% = +4.0/+3.3/+3.6/+2.9/+3.3)。
+//	      逐闸被删单均笔: m5d>100% -123.7bp | atr>4% -246.5bp | m1d[5,15) -62.4bp | m6h>3% -31.7bp。
+//	fail-open: 数据不足(预热/新币) 该子闸不拦 —— 与回测 NaN→保留 同口径; cache_5m 保证 1600 根, m5d(1441根)可用。
+//	[10-01 S3 铁律] 本闸是"做多追高"语义的唯一裁判层, 策略层/v2_bridge 禁止再加第二道拦截。
+type longMomGate struct {
+	on     bool
+	m5dMax float64 // 5日(1440根)涨幅 > 该% → 禁多; 0=off
+	atrMax float64 // ATR14% > 该值 → 禁多; 0=off
+	m1dLo  float64 // 24h(288根)涨幅落在 [lo,hi) → 禁多; lo<=0 或 hi<=lo = off
+	m1dHi  float64
+	m6hMax float64 // 6h(72根)涨幅 > 该% → 禁多; 0=off
+}
+
+func (g longMomGate) Name() string { return "long_mom" }
+func (g longMomGate) Enabled() bool {
+	return g.on && (g.m5dMax > 0 || g.atrMax > 0 || (g.m1dLo > 0 && g.m1dHi > g.m1dLo) || g.m6hMax > 0)
+}
+func (g longMomGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if !g.on || sig.Side != contract.SideBuy {
+		return true, "" // 空单零影响
+	}
+	if g.m5dMax > 0 {
+		if m, ok := momPct(ctx.C5m, 1440); ok && m > g.m5dMax {
+			return false, fmt.Sprintf("long_mom 5日涨%.1f%%>%.0f%%禁多", m, g.m5dMax)
+		}
+	}
+	if g.atrMax > 0 {
+		if a, ok := atrPct(ctx.C5m, 14); ok && a > g.atrMax {
+			return false, fmt.Sprintf("long_mom ATR14 %.2f%%>%.1f%%禁多", a, g.atrMax)
+		}
+	}
+	if g.m1dLo > 0 && g.m1dHi > g.m1dLo {
+		if m, ok := momPct(ctx.C5m, 288); ok && m >= g.m1dLo && m < g.m1dHi {
+			return false, fmt.Sprintf("long_mom 24h涨%.2f%%在[%.1f,%.1f)禁多", m, g.m1dLo, g.m1dHi)
+		}
+	}
+	if g.m6hMax > 0 {
+		if m, ok := momPct(ctx.C5m, 72); ok && m > g.m6hMax {
+			return false, fmt.Sprintf("long_mom 6h涨%.2f%%>%.1f%%禁多", m, g.m6hMax)
+		}
+	}
+	return true, ""
+}
+
+// atrPct Wilder ATR14(百分比) = ATR14 / 收盘价 × 100, 与训练/回测 ATR.npy(全历史 Wilder) 同口径。
+//
+//	递推式 ATR[i] = (ATR[i-1]*(n-1) + TR[i]) / n, 种子 = 前 n 根 TR 简单均值。
+//	从尾部只回溯 400 根(28 个半衰期, 初值误差 ~1e-8), 避免每轮 O(1600) 全序列扫描。
+//	数据不足(< n+2 根) 返回 false → 调用方 fail-open。
+func atrPct(cs []contract.OHLC, n int) (float64, bool) {
+	if n <= 0 || len(cs) < n+2 {
+		return 0, false
+	}
+	start := len(cs) - 400
+	if start < 1 {
+		start = 1
+	}
+	atr := 0.0
+	cnt := 0
+	for i := start; i < len(cs); i++ {
+		prev := cs[i-1].Close
+		hi, lo := cs[i].High, cs[i].Low
+		if hi < lo || prev <= 0 {
+			continue
+		}
+		tr := math.Max(hi-lo, math.Max(math.Abs(hi-prev), math.Abs(lo-prev)))
+		if cnt < n {
+			atr += tr
+			cnt++
+			if cnt == n {
+				atr /= float64(n)
+			}
+		} else {
+			atr = (atr*float64(n-1) + tr) / float64(n)
+		}
+	}
+	last := cs[len(cs)-1].Close
+	if cnt < n || last <= 0 {
+		return 0, false
+	}
+	return atr / last * 100, true
+}
+
 // dailyLossHaltGate [日亏熔断 2026-10-12] 当日(CST自然日)已实现亏损 <= -pct%×当前权益 → 熔断:
 // 多空全禁开新仓至次日0点(CST)。与 daily_loss_alert_u 的"仅告警"不同, 本闸可执行(真的拒单)。
 //
@@ -590,46 +687,46 @@ type stockTokenBlockGate struct {
 }
 
 var stockTokenSet = map[string]bool{
-	"ARM": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"BB": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"BE": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"BOT": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"BSP": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"CBRS": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"CRWV": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"HOOD": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"INFQ": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"LITE": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"NG": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"PENG": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"QNT": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"SHAZ": true,  // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
-	"AUT": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"BRKB": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"CH": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"DP": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"DRAM": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"GPRO": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"INTW": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"KO": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"KORU": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"LM": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"MUU": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"MVLL": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"OKTA": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"ONDS": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"OUST": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"PL": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"POPMART": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"RP": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"SHEIN": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"SNXX": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"STRC": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"TER": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"TESTA": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"TZ": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"XIAOMI": true,  // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
-	"AAOI": true, "AAPL": true, "ADBE": true, "AEHR": true, "ALAB": true, "AMAT": true, "AMD": true, "AMZN": true,
+	"ARM":     true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BB":      true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BE":      true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BOT":     true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"BSP":     true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"CBRS":    true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"CRWV":    true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"HOOD":    true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"INFQ":    true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"LITE":    true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"NG":      true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"PENG":    true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"QNT":     true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"SHAZ":    true, // [10-09行为审计补漏] 美股作息(时段比>1.8+周末衰减<0.62)
+	"AUT":     true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"BRKB":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"CH":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"DP":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"DRAM":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"GPRO":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"INTW":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"KO":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"KORU":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"LM":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"MUU":     true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"MVLL":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"OKTA":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"ONDS":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"OUST":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"PL":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"POPMART": true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"RP":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"SHEIN":   true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"SNXX":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"STRC":    true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"TER":     true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"TESTA":   true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"TZ":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"XIAOMI":  true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
+	"AAOI":    true, "AAPL": true, "ADBE": true, "AEHR": true, "ALAB": true, "AMAT": true, "AMD": true, "AMZN": true,
 	"APLD": true, "APP": true, "ASML": true, "ASTS": true, "AVGO": true, "AXTI": true, "BILL": true, "BMNR": true,
 	"BX": true, "CGNX": true, "CIEN": true, "COHR": true, "COIN": true, "COST": true, "CRCL": true, "CRDO": true,
 	"CRM": true, "CRWD": true, "CSCO": true, "CVX": true, "DELL": true, "DKNG": true, "F": true, "FLNC": true,
@@ -653,8 +750,10 @@ var stockTokenSet = map[string]bool{
 	"RAM": true, "SHOP": true, "SPCH": true, "TSLL": true,
 }
 
-func (g stockTokenBlockGate) Name() string  { return "us_open_stock_block" }
-func (g stockTokenBlockGate) Enabled() bool { return g.hours != "" || g.summer != "" || g.winter != "" || g.weekend != "" }
+func (g stockTokenBlockGate) Name() string { return "us_open_stock_block" }
+func (g stockTokenBlockGate) Enabled() bool {
+	return g.hours != "" || g.summer != "" || g.winter != "" || g.weekend != ""
+}
 func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
 	base := strings.TrimSuffix(sig.Symbol, "-USDT-SWAP")
 	if !stockTokenSet[base] {
@@ -701,7 +800,7 @@ func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 // 只管美股币空单 — 加密/多单零影响。广度未知 fail-open(空头侧惯例, 同 BTC30d 未知)。
 type stockPanicGate struct{ pct, lowPct float64 }
 
-func (g stockPanicGate) Name() string { return "stock_panic_breadth" }
+func (g stockPanicGate) Name() string  { return "stock_panic_breadth" }
 func (g stockPanicGate) Enabled() bool { return g.pct > 0 }
 func (g stockPanicGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
 	if g.pct <= 0 || sig.Side != contract.SideSell {

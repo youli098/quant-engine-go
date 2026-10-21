@@ -363,6 +363,15 @@ REGISTRY = [
     ('lr_long 复用lr同bar打分(零重复推理)在岗', 'internal/strategies/lr_long/strategy.go', 'grep', 'internal/strategies/lr_long/strategy.go', r'LastP\(ctx\.Symbol, ctx\.NowMs\)'),
     ('X25豁免BTC30d仅限lr_long在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'g1LongBlock\(nowMs, cP, cOK, sigL\.Strategy == "lr_long"\)'),
     ('X28豁免美股多仅限lr_long在岗', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'sig\.Strategy == "lr_long"'),
+    # [做多追高四闸 2026-10-22] IOST 单币瀑布事故(-8.12%/-36.32U)画像 → 只拦多, 空单零影响
+    ('flex 做多追高四闸总开关(long_mom_on)', 'true', 'json', 'configs/config.flex.json', 'gates.long_mom_on=true'),
+    ('flex 5日涨幅禁多(long_m5d_max_pct)', '100.0', 'json', 'configs/config.flex.json', 'gates.long_m5d_max_pct=100.0'),
+    ('flex ATR14禁多(long_atr_max_pct)', '4.0', 'json', 'configs/config.flex.json', 'gates.long_atr_max_pct=4.0'),
+    ('flex 24h禁多带下沿(long_m1d_band_lo)', '5.0', 'json', 'configs/config.flex.json', 'gates.long_m1d_band_lo=5.0'),
+    ('flex 24h禁多带上沿(long_m1d_band_hi)', '15.0', 'json', 'configs/config.flex.json', 'gates.long_m1d_band_hi=15.0'),
+    ('flex 6h涨幅禁多(long_m6h_max_pct)', '3.0', 'json', 'configs/config.flex.json', 'gates.long_m6h_max_pct=3.0'),
+    ('做多追高闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'longMomGate\{on: cfg\.LongMomOn'),
+    ('做多追高闸行为测试在岗(Pipeline集成)', 'internal/risk/gate_longmom_test.go', 'grep', 'internal/risk/gate_longmom_test.go', r'TestLongMomGate_PipelineIntegration'),
     ('pack tp_atr=36(10-07宽出场三工具验证)', '36', 'grep', 'models/model_pack_mtf7b.json', r'"tp_atr": 36\.0'),
     ('IOC入场(逆向选择根治·幂等断路executeEntryOrder唯一路径)', 'ok', 'grep', 'trade/executor.go', r'func \(e \*Executor\) executeEntryOrder'),
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
@@ -496,6 +505,13 @@ FLEX_GATES_EXPECTED = {
     'short_dyn_on': False,  # [动态空闸 2026-10-15] 已关闭(用户 2026-10-19): 均值刹车对单笔巨亏(TIA-15.67U)过度敏感
     'short_dyn_cap': 2,
     'short_dyn_window': 10,
+    # [做多追高四闸 2026-10-22] IOST 事故: 基线 +0.6bp/笔 → 四闸 +10.5bp/笔(早+9.5/晚+13.4), 删单14.5%候选/10%实际
+    'long_mom_on': True,
+    'long_m5d_max_pct': 100.0,
+    'long_atr_max_pct': 4.0,
+    'long_m1d_band_lo': 5.0,
+    'long_m1d_band_hi': 15.0,
+    'long_m6h_max_pct': 3.0,
 }
 
 

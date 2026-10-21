@@ -87,6 +87,13 @@ type Config struct {
 	UsOpenBlockSummer       string  `json:"us_open_block_summer"`        // [10-08] 夏令晚间闸 "21:20-06:00"
 	UsOpenBlockWinter       string  `json:"us_open_block_winter"`        // 冬令晚间闸 "22:20-06:00"(美股22:30开)
 	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"`       // [10-09] 周末窗 "23:00-06:00"(美股休市)
+	// [做多追高四闸 2026-10-22] 只拦多单(IOST 事故画像), 空单零影响
+	LongMomOn      bool    `json:"long_mom_on"`      // 总开关
+	LongM5dMaxPct  float64 `json:"long_m5d_max_pct"` // 5日(1440根5m)涨幅>该%禁多; 0=off
+	LongAtrMaxPct  float64 `json:"long_atr_max_pct"` // ATR14%>该值禁多; 0=off
+	LongM1dLoPct   float64 `json:"long_m1d_band_lo"` // 24h涨幅落在[lo,hi)禁多; lo<=0=off
+	LongM1dHiPct   float64 `json:"long_m1d_band_hi"`
+	LongM6hMaxPct  float64 `json:"long_m6h_max_pct"` // 6h(72根5m)涨幅>该%禁多; 0=off
 }
 
 // Default 现役对齐默认: G4/G5 ON, G3/G6/G7 OFF (回测证据见 spec)
@@ -125,6 +132,8 @@ func NewPipeline(cfg Config) *Pipeline {
 		shortPumpMom24Gate{pct: cfg.ShortPumpMom24Pct},                     // [拉盘禁空 2026-10-21] 全天24h涨幅>45%禁空(只拦空; DOOD 3连损-119U画像)
 		shortHourBlockGate{spec: cfg.ShortBlockHours},                      // [空单时段禁开 2026-10-21] 06:00-07:00禁开空(45天真账06时空单-112U; 只拦空)
 		longStockBlockGate{on: cfg.LongStockBlock},                         // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
+		longMomGate{on: cfg.LongMomOn, m5dMax: cfg.LongM5dMaxPct, atrMax: cfg.LongAtrMaxPct,
+			m1dLo: cfg.LongM1dLoPct, m1dHi: cfg.LongM1dHiPct, m6hMax: cfg.LongM6hMaxPct}, // [做多追高四闸 2026-10-22] 只拦多(IOST 单币瀑布画像)
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
 		stockPanicGate{pct: cfg.StockPanicBreadthPct, lowPct: cfg.StockPanicBreadthLowPct},                    // [灾难闸 2026-10-11] 美股币板块普涨禁空 [10-19 带拒60-70%]
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸

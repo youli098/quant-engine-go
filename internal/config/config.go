@@ -83,6 +83,13 @@ type Gates struct {
 	UsOpenBlockSummer       string  `json:"us_open_block_summer"`
 	UsOpenBlockWinter       string  `json:"us_open_block_winter"`  // 冬令晚间闸
 	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"` // 周末窗
+	// [做多追高四闸 2026-10-22] 只拦多单(IOST 事故画像), 空单零影响
+	LongMomOn     bool    `json:"long_mom_on"`
+	LongM5dMaxPct float64 `json:"long_m5d_max_pct"`
+	LongAtrMaxPct float64 `json:"long_atr_max_pct"`
+	LongM1dLoPct  float64 `json:"long_m1d_band_lo"`
+	LongM1dHiPct  float64 `json:"long_m1d_band_hi"`
+	LongM6hMaxPct float64 `json:"long_m6h_max_pct"`
 }
 
 type Flex struct {
@@ -161,6 +168,13 @@ func (f *Flex) Risk() risk.Config {
 		UsOpenBlockSummer:  f.Gates.UsOpenBlockSummer,
 		UsOpenBlockWinter:  f.Gates.UsOpenBlockWinter,
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,
+		// [做多追高四闸 2026-10-22] 双结构体同键映射(dualdecode_test 钉死逐字段一致)
+		LongMomOn:     f.Gates.LongMomOn,
+		LongM5dMaxPct: f.Gates.LongM5dMaxPct,
+		LongAtrMaxPct: f.Gates.LongAtrMaxPct,
+		LongM1dLoPct:  f.Gates.LongM1dLoPct,
+		LongM1dHiPct:  f.Gates.LongM1dHiPct,
+		LongM6hMaxPct: f.Gates.LongM6hMaxPct,
 	}
 	if rc.SessionBuy == "" {
 		rc.SessionBuy = "6-23"
