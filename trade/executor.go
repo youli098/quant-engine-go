@@ -3848,14 +3848,22 @@ func shouldExtendLoss(extMult, pnlPct float64) bool {
 	return extMult > 0 && !(pnlPct >= 3.0)
 }
 
+// [2026-10-21 用户拍板] 恢复仓/手动仓超时与策略同口径: 多180min / 空360min。
+//
+//	修复前恢复仓走旧链(env MAX_HOLD_MIN=360)→手动/导入多单6h才平(10-21 ISRG/FWDI/IREN 实证, 用户拍板对齐)。
+const (
+	recoveredHoldMinLong  = 180
+	recoveredHoldMinShort = 360
+)
+
 // holdMaxMinFor [2026-10-21 超时口径修复] 解析持仓硬超时分钟, 优先级:
 //
-//  1. HoldFixed(策略声明值: lr_long=180 / lr_short=360 / funding_short=360)—— 权威, 不吃
+//  1. HoldFixed(策略声明值: lr_long=180 / lr_short=360 / funding_short=360; 恢复仓多180/空360)—— 权威, 不吃
 //     ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env 碾压。修复前超时检查被 env(lr_short pack=360)
 //     无条件覆盖, config.lr_long.hold_min=180 从未生效(X21 判决的出场几何没落地)。
-//  2. 旧链(未声明值, 含同步导入的恢复仓): ATR分桶(多单)→HOLD_SCALE→MAX_HOLD_MIN env 兜底。
+//  2. 旧链(未声明值): ATR分桶(多单)→HOLD_SCALE→MAX_HOLD_MIN env 兜底。
 //
-// 注意: 同步导入的恢复仓(手动开仓)不置 HoldFixed, 维持既有语义(env 360), 不受本修复影响。
+// 注意: 同步导入的恢复仓(手动开仓)2026-10-21 起也置 HoldFixed(多180/空360), 与策略同口径。
 func (e *Executor) holdMaxMinFor(pos *Position) int {
 	if pos.HoldFixed && pos.HoldMaxMin > 0 {
 		return pos.HoldMaxMin
@@ -4919,9 +4927,10 @@ func (e *Executor) syncFromOKXOnce() error {
 				}
 			}
 		}
-		holdMin := e.maxHoldMinLong
+		// [2026-10-21 用户拍板] 恢复仓/手动仓超时与策略同口径: 多180min/空360min(HoldFixed 权威值, 不吃env 360)。
+		holdMin := recoveredHoldMinLong
 		if side == "sell" {
-			holdMin = e.maxHoldMinShort
+			holdMin = recoveredHoldMinShort
 		}
 		ctVal := ctValCache[p.Symbol]
 
@@ -4960,6 +4969,7 @@ func (e *Executor) syncFromOKXOnce() error {
 			Size:            effSize,
 			EntryTime:       entryTime,
 			HoldMaxMin:      holdMin,
+			HoldFixed:       true, // [2026-10-21] 恢复仓同口径: 多180/空360 权威值, 不吃env碾压
 			Filled:          true,
 			FilledAt:        entryTime,
 			CtVal:           ctVal,

@@ -45,7 +45,7 @@
 | 拉盘禁空 `short_pump_mom24_pct` | **45.0** (%), 全天 24h 涨幅 > 45% 禁开空(只拦空; 严格大于, 恰等于放行; 无24h数据 fail-open) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortPumpMom24Gate`; 接线 `internal/risk/gate.go` | 12窗两时代: C45 组合连乘 1176→4583; 单臂邻域 35/40/45/50 全胜基线(30 反噬); DOOD 10-21 三连损 -119U(mom24 +12/+76/+87%) |
 | 空单时段禁开 `short_block_hours` | **"06:00-07:00"** (北京, [a,b) 含头不含尾; 只拦空; 坏串 fail-closed) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortHourBlockGate` | 45天真账 06 时空单 24笔/33%胜率/-112.5U(全天最毒), 同时段多单 20笔/65%/+0.54U 无毒; 回测 B1 连乘 1176→3875; **B2 延到08点 646<1176 反噬, 严禁延长** |
 | 持仓超时(策略声明值) | lr_long **180min** / lr_short 360min / funding_short 360min; 策略声明值权威(HoldFixed), 不吃 ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env 碾压 | `signal/signal.go` `HoldMin`; `engine/v2_bridge.go` 接线; `trade/executor.go` `holdMaxMinFor` | 修复前 config.lr_long.hold_min=180 从未生效(X21判决出场几何没落地), 实盘一切多单 360min 才平 |
-| 持仓超时(未声明, 含手动/恢复仓) | 旧链不变: ATR分桶(多单)→HOLD_SCALE→MAX_HOLD_MIN env(=360) | `trade/executor.go` `holdMaxMinFor` | 手动仓维持既有语义, 不受本修复影响 |
+| 持仓超时(未声明, 含手动/恢复仓) | **多180min / 空360min**(2026-10-21 用户拍板同口径; HoldFixed 权威值; 重启导入即生效, 已过180的多单会在启动后立刻到点平) | `trade/executor.go` `recoveredHoldMinLong/Short` + 导入路径 `HoldFixed: true` | 修复前恢复仓走旧链(env 360)→手动多单 6h 才平(ISRG/FWDI/IREN 实证) |
 
 ## 2. 强平收窄 (杠杆定 SL)
 

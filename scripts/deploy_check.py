@@ -347,6 +347,7 @@ REGISTRY = [
     ('lr_long 180min超时落地(策略声明值进持仓)', 'trade/executor.go', 'grep', 'trade/executor.go', r'pos\.HoldFixed = true'),
     ('超时解析HoldFixed优先(不吃env360碾压)', 'trade/executor.go', 'grep', 'trade/executor.go', r'if pos\.HoldFixed && pos\.HoldMaxMin > 0'),
     ('lr_long声明值接线(桥→信号)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'HoldMin:\s+ex\.MaxHoldMin'),
+    ('恢复仓超时同口径(多180/空360, 10-21用户拍板)', 'trade/executor.go', 'grep', 'trade/executor.go', r'recoveredHoldMinLong'),
     ('flex 拉盘禁空阈值(short_pump_mom24_pct)', '45.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=45.0'),
     ('拉盘禁空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortPumpMom24Gate\{pct: cfg\.ShortPumpMom24Pct'),
     ('flex 空单时段禁开(short_block_hours)', '06:00-07:00', 'json', 'configs/config.flex.json', 'gates.short_block_hours=06:00-07:00'),

@@ -20,7 +20,7 @@ func TestHoldMaxMinFor_策略声明值权威(t *testing.T) {
 	if got := e.holdMaxMinFor(pShort); got != 360 {
 		t.Fatalf("HoldFixed 空单应=360, got %d", got)
 	}
-	// 未声明(同步导入恢复仓/旧MR路径): 走旧链最终吃 env → 360(行为与修复前一致)
+	// 未声明(旧MR路径): 走旧链最终吃 env → 360(行为与修复前一致)
 	pLegacy := &Position{Side: "buy", HoldMaxMin: 90, HoldFixed: false}
 	if got := e.holdMaxMinFor(pLegacy); got != 360 {
 		t.Fatalf("未声明持仓旧链应吃 env=360, got %d", got)
@@ -28,6 +28,18 @@ func TestHoldMaxMinFor_策略声明值权威(t *testing.T) {
 	pLegacyATR := &Position{Side: "buy", HoldMaxMin: 90, HoldFixed: false, EntryATR: 2.5}
 	if got := e.holdMaxMinFor(pLegacyATR); got != 360 {
 		t.Fatalf("未声明多单(带ATR分桶)旧链最终也应=360, got %d", got)
+	}
+	// [2026-10-21 用户拍板] 恢复仓/手动仓同口径: 多180/空360(HoldFixed), 常量钉死
+	if recoveredHoldMinLong != 180 || recoveredHoldMinShort != 360 {
+		t.Fatalf("恢复仓超时常量被改: 多=%d 空=%d, want 180/360", recoveredHoldMinLong, recoveredHoldMinShort)
+	}
+	pRecvLong := &Position{Side: "buy", HoldMaxMin: recoveredHoldMinLong, HoldFixed: true}
+	if got := e.holdMaxMinFor(pRecvLong); got != 180 {
+		t.Fatalf("恢复仓多单应=180, got %d", got)
+	}
+	pRecvShort := &Position{Side: "sell", HoldMaxMin: recoveredHoldMinShort, HoldFixed: true}
+	if got := e.holdMaxMinFor(pRecvShort); got != 360 {
+		t.Fatalf("恢复仓空单应=360, got %d", got)
 	}
 }
 
