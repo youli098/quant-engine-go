@@ -187,21 +187,21 @@ func (prm *PortfolioRiskManager) calcPortfolioVaR(positions map[string]*trade.Po
 		return 0
 	}
 
-	// portfolioVaR = sqrt( sum_i sum_j w_i * w_j * σ_ij )
+	// portfolioVaR = sqrt( sum_i w̃_i²·VaR_i² + 2·sum_{i<j} w̃_i·w̃_j·corr(i,j)·VaR_i·VaR_j )
 	// 其中 σ_ij = corr(i,j) * VaR_i/VaR_j 的协方差近似
+	// [P2-② 2026-10-21 VaR 双计修复] 原实现遍历全矩阵(i,j 全序)对非对角项又 ×2 —— (i,j) 与 (j,i)
+	//   各被记一次再翻倍 = 非对角项 4 倍计, 两完全相关资产的组合 VaR 被抬高 22%(sqrt(1.5)≈1.2247)。
+	//   现改 j>i 半矩阵 + 非对角项 ×2(对称项一次算全), 校验: 两完全相关等名义资产 → 组合VaR == 单资产VaR(权重归一)。
 	var portfolioVar float64
 	for i, vi := range vars {
-		for j, vj := range vars {
-			weight := (vi.w / totalW) * (vj.w / totalW)
-			if i == j {
-				// 对角线：方差项
-				portfolioVar += weight * vi.v * vi.v
-			} else {
-				// 非对角线：协方差 = corr * std_i * std_j，用 VaR 近似 std
-				corr := prm.cachedCorrelation(vi.sym, vj.sym)
-				cov := corr * vi.v * vj.v
-				portfolioVar += weight * cov * 2 // i,j 和 j,i 对称，乘 2
-			}
+		wi := vi.w / totalW
+		portfolioVar += wi * wi * vi.v * vi.v // 对角线: 方差项
+		for j := i + 1; j < len(vars); j++ {
+			vj := vars[j]
+			wj := vj.w / totalW
+			// 非对角线: 协方差 = corr * std_i * std_j，用 VaR 近似 std; ×2 = (i,j)+(j,i) 对称项
+			corr := prm.cachedCorrelation(vi.sym, vj.sym)
+			portfolioVar += 2 * wi * wj * corr * vi.v * vj.v
 		}
 	}
 	if portfolioVar <= 0 {

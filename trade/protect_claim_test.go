@@ -26,7 +26,9 @@ type mockOKX struct {
 	algoRows     []map[string]interface{} // orders-algo-pending(oco) 返回
 	algoRowsOnce []map[string]interface{} // 仅首次 orders-algo-pending(oco) 查询返回, 之后用 algoRows
 	cancelOK     bool
-	placeErr     bool              // 挂单接口返回失败
+	placeErr     bool // 挂单接口返回失败
+	orderPlaceOK bool // POST /trade/order(普通限价/平仓单)是否成功
+	closePosErr  bool // POST /trade/close-position 是否失败
 	cancelN      int
 	placeN       int
 	placed       []map[string]string // 挂单请求体留痕
@@ -105,6 +107,20 @@ func startMockOKX(t *testing.T, m *mockOKX) *okx.Client {
 				{"ordId": "mock-ord", "sCode": "0"},
 			}})
 		case "/api/v5/trade/order":
+			if r.Method == "POST" {
+				// 普通下单/限价平仓单(PlaceOrderReduceOnly 等): 可配成败(P1-A 失败分支测试)
+				m.mu.Lock()
+				ok := m.orderPlaceOK
+				m.mu.Unlock()
+				if !ok {
+					write(map[string]interface{}{"code": "51000", "msg": "mock place order rejected"})
+				} else {
+					write(map[string]interface{}{"code": "0", "data": []map[string]string{
+						{"ordId": "mock-ord-place", "sCode": "0"},
+					}})
+				}
+				return
+			}
 			m.mu.Lock()
 			var st map[string]string
 			if len(m.orderStates) > 0 {
@@ -118,6 +134,19 @@ func startMockOKX(t *testing.T, m *mockOKX) *okx.Client {
 				write(empty) // 查不到单: GetOrderState 报错, 调用方按"状态未知"处理
 			} else {
 				write(map[string]interface{}{"code": "0", "data": []map[string]string{st}})
+			}
+		case "/api/v5/trade/close-position":
+			m.mu.Lock()
+			fail := m.closePosErr
+			m.mu.Unlock()
+			if fail {
+				write(map[string]interface{}{"code": "0", "data": []map[string]string{
+					{"sCode": "51000", "sMsg": "mock close-position rejected"},
+				}})
+			} else {
+				write(map[string]interface{}{"code": "0", "data": []map[string]string{
+					{"sCode": "0"},
+				}})
 			}
 		case "/api/v5/trade/order-algo":
 			var body map[string]string
@@ -141,12 +170,12 @@ func startMockOKX(t *testing.T, m *mockOKX) *okx.Client {
 			m.placed = append(m.placed, body)
 			// 挂出的单立即"落进"pending 列表(仿真交易所): 幂等验证靠它
 			m.algoRows = append(m.algoRows, map[string]interface{}{
-				"algoId":     fmt.Sprintf("new-%d", n),
-				"instId":     body["instId"],
-				"side":       body["side"],
-				"sz":         body["sz"],
+				"algoId":      fmt.Sprintf("new-%d", n),
+				"instId":      body["instId"],
+				"side":        body["side"],
+				"sz":          body["sz"],
 				"slTriggerPx": slPx,
-				"reduceOnly": "true",
+				"reduceOnly":  "true",
 			})
 			m.mu.Unlock()
 			write(map[string]interface{}{"code": "0", "data": []map[string]string{
@@ -192,7 +221,7 @@ func TestPlaceOCOWithPrice_合法保护单复用(t *testing.T) {
 	openT := time.UnixMilli(1728590000000)
 	e.positions["CLAIMTEST-USDT-SWAP"] = claimTestPos(openT)
 
-	id, reused := e.placeOCOWithPrice("CLAIMTEST-USDT-SWAP", "sell", 100, 0.65, 0.55)
+	id, reused, _ := e.placeOCOWithPrice("CLAIMTEST-USDT-SWAP", "sell", 100, 0.65, 0.55)
 	if !reused || id != "ok-1" {
 		t.Fatalf("合法保护单应复用(reused=true, id=ok-1), got id=%q reused=%v", id, reused)
 	}
@@ -213,7 +242,7 @@ func TestPlaceOCOWithPrice_孤儿单撤旧挂新(t *testing.T) {
 	e := NewExecutor(cli, 5, 0.0005, 2, 3, 120, 120, 1.5)
 	e.positions["CLAIMTEST-USDT-SWAP"] = claimTestPos(time.UnixMilli(1728590000000))
 
-	id, reused := e.placeOCOWithPrice("CLAIMTEST-USDT-SWAP", "sell", 100, 0.65, 0.55)
+	id, reused, _ := e.placeOCOWithPrice("CLAIMTEST-USDT-SWAP", "sell", 100, 0.65, 0.55)
 	if reused {
 		t.Fatalf("孤儿单不得复用, got id=%q", id)
 	}
@@ -237,7 +266,7 @@ func TestPlaceOCOWithPrice_撤孤儿失败failClosed(t *testing.T) {
 	e := NewExecutor(cli, 5, 0.0005, 2, 3, 120, 120, 1.5)
 	e.positions["CLAIMTEST-USDT-SWAP"] = claimTestPos(time.UnixMilli(1728590000000))
 
-	id, reused := e.placeOCOWithPrice("CLAIMTEST-USDT-SWAP", "sell", 100, 0.65, 0.55)
+	id, reused, _ := e.placeOCOWithPrice("CLAIMTEST-USDT-SWAP", "sell", 100, 0.65, 0.55)
 	if id != "" || reused {
 		t.Fatalf("撤孤儿失败必须不挂新单(fail-closed), got id=%q reused=%v", id, reused)
 	}

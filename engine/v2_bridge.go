@@ -30,6 +30,10 @@ type V2Bridge struct {
 	lr      *lr_short.Strategy
 	lrl     *lr_long.Strategy // [X21 2026-10-22] LR兼职做多 (0.65-0.90带, SL16/TP24/180min)
 	pipe    *risk.Pipeline
+	// riskCfg [P1-D 2026-10-21] 构造时固化的 gates→risk.Config(与 pipe 同源)。
+	//   Phase2 方向配额复查(max_long_pos / short_dyn_*)从此透传 —— 与 Phase1 闸同一真源,
+	//   不给 engine 开第二配置通道(双结构体双源漂移教训)。
+	riskCfg risk.Config
 
 	// [2026-09-25 3-16] 风控门输入。此前 Pipeline.Check 拿到的是写死快照，
 	//   loss_cooldown / btc_up_pause_short 两道 config 里开着的门形同虚设。
@@ -81,6 +85,16 @@ func (b *V2Bridge) DailyLossHaltPct() float64 {
 		return 0
 	}
 	return b.pipe.DailyLossHaltPct()
+}
+
+// DirQuota [P1-D 2026-10-21] Phase2 方向配额参数透传: (max_long_pos, short_dyn_on, short_dyn_cap, short_dyn_window)。
+//   真源 = config.flex.json gates.* → risk.Config → 本方法(与 Phase1 闸 maxLongPosGate/shortDynCapGate 同一份配置),
+//   engine Phase2 循环内的方向配额复查只读此值, 禁止另开第二配置通道。
+func (b *V2Bridge) DirQuota() (maxLong int, shortOn bool, shortCap, shortWindow int) {
+	if b == nil {
+		return 0, false, 0, 0
+	}
+	return b.riskCfg.MaxLongPos, b.riskCfg.ShortDynOn, b.riskCfg.ShortDynCap, b.riskCfg.ShortDynWindow
 }
 
 // SetBtcTrend 引擎侧趋势簿灌入 (refreshBtcTrend 成功后调用)。
@@ -178,7 +192,15 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 		}
 		return filepath.Join(baseDir, p)
 	}
-	b := &V2Bridge{pipe: risk.NewPipeline(cfg.Risk()), regimeRet: map[string]float64{}}
+	rc := cfg.Risk() // [P1-D] 与 pipe 同一份 risk.Config, 固化给 DirQuota 透传
+	b := &V2Bridge{pipe: risk.NewPipeline(rc), riskCfg: rc, regimeRet: map[string]float64{}}
+
+	// [P1-G 2026-10-21 VOL_GATE_K 单源化] 打印生效值并钉死真源(不改任何数值):
+	//   唯一真源 = config.json risk.VOL_GATE_K(启动时 applyRiskConfig 注入 env, 现役 2.5),
+	//   engine_scan.go 的波动率门只认 envFloat("VOL_GATE_K") 这一处;
+	//   config.flex.json gates.vol_gate_k 是**已废弃占位**(现役 0), 不参与任何判定 —— 双源并存的混淆由此消除。
+	logInfo("v2-bridge", "[启动][VOL_GATE_K] 生效值=%.2f (唯一真源=config.json risk.VOL_GATE_K→env; config.flex.json gates.vol_gate_k=%.2f 为已废弃占位, 不参与判定, 勿改勿删)",
+		envFloat("VOL_GATE_K", 0), cfg.Gates.VolGateK)
 
 	if s := cfg.Strategies["lr_short"]; s.Enabled {
 		e := contract.ExecParams{
@@ -251,15 +273,17 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 				st.Floor(), ep.SLAtr, ep.SLCapPct, ep.TPAtr, ep.MaxHoldMin, ep.StakePct*100)
 		}
 	}
-	if b.lr == nil && b.lgb == nil && b.r12 == nil && b.funding == nil {
-		return nil, fmt.Errorf("v2桥: 无可用策略")
+	// [P2-④ 2026-10-21 僵尸腿不计] lgb_long / lgb_long_r12 已停用(config enabled:false), 且其回退
+	//   调用已删(多头唯一来源 = lr_long) —— 只配僵尸腿的桥等于永远不出多单, 必须启动即报错, 不许静默扫描。
+	if b.lr == nil && b.lrl == nil && b.funding == nil {
+		return nil, fmt.Errorf("v2桥: 无可用策略(lgb_long/lgb_long_r12 僵尸腿不计)")
 	}
 	return b, nil
 }
 
 // Active 是否已接通
 func (b *V2Bridge) Active() bool {
-	return b != nil && (b.lr != nil || b.lgb != nil || b.r12 != nil || b.funding != nil)
+	return b != nil && (b.lr != nil || b.lrl != nil || b.funding != nil)
 }
 
 // Thresholds 返回两侧实际决策阈值, 供扫描摘要统计注入(保持"统计口径 = 决策口径")。
@@ -274,11 +298,10 @@ func (b *V2Bridge) Thresholds() (long, short float64) {
 	if b == nil {
 		return 0, 0
 	}
-	if b.lgb != nil {
-		long = b.lgb.Threshold()
-	}
-	if b.r12 != nil {
-		long = b.r12.Threshold()
+	if b.lrl != nil {
+		// [P2-④ 2026-10-21] 多头唯一来源 = lr_long(僵尸回退已删), 统计阈值必须跟决策口径同源:
+		//   旧实现报 lgb/r12 的 thr —— 那两条腿永远不会出单, 报它们的阈值=假统计(过阈值计数失真)。
+		long = b.lrl.Threshold()
 	}
 	if b.lr != nil {
 		// [P1-9 2026-10-01] 注入 conf 空间的 1-thr, 不是 p 空间的 thr:
@@ -613,6 +636,34 @@ func (b *V2Bridge) lrConsensus(sigL *contract.Signal, lrP float64, lrOK bool) (f
 	return score, true
 }
 
+// evalLong [P2-④ 2026-10-21] 多头唯一来源 = b.lrl (lr_long)。
+//
+//	[僵尸回退删除] 原 `if sigL == nil { r12/lgb 回退 }` 是死代码+隐患: lgb_long / lgb_long_r12 已按
+//	10-22 计划停用(config enabled:false), 回退永不触发 = 僵尸; 一旦有人把 enabled 改回 true, 会静默开出
+//	与现役回测口径(几何/阈值/时段全不同)不符的旧多头腿。故删回退: lrl 缺席 → logWarn 拒绝, 不猜不补。
+//	行为影响: 仅砍掉"配置复活僵尸腿"这一条非法路径; 现役配置(lr_long 启用)零变化。
+func (b *V2Bridge) evalLong(ctx contract.MarketCtx) *contract.Signal {
+	if b.lrl == nil {
+		logWarnThrottled("v2-lrl-nil", 30*time.Minute, "v2-bridge",
+			"[v2桥] lr_long 未加载, 多头侧拒绝出单(僵尸回退已删: lgb_long/lgb_long_r12 不再接替)")
+		return nil
+	}
+	return b.lrl.Evaluate(ctx)
+}
+
+// pickShortSig [P2-⑤ 2026-10-21] 空头双源仲裁: lr_short 固定优先, funding_short 只补缺。
+//
+//	原实现 `sigF.Score > sigS.Score` 是跨量纲比较: LR Score=概率空间(校准后的 p), funding Score=
+//	费率极端度(另一套标度) —— 两个不同量纲的数比大小没有意义, 低质 funding 单可凭虚高分挤掉 LR 主腿。
+//	现改固定优先级: lr_short 是几何审计口径主腿(SL12/TP36), funding 是独立第二枪, 仅在 LR 未出线时上场。
+//	行为影响: LR 与 funding 同 bar 双命中时恒选 LR(旧: 分数高者上, 可能选 funding) —— 报告已标注。
+func pickShortSig(lrSig, fundSig *contract.Signal) *contract.Signal {
+	if lrSig != nil {
+		return lrSig
+	}
+	return fundSig
+}
+
 // Evaluate 走 v2 策略 + Pipeline，返回 executor 可用的 signal.Signal。
 // 分侧锁: lr 只 sell / lgb 只 buy; 同币双命中 → 弃单。
 func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H []okx.Candle, poolMom [3]float64) *signal.Signal {
@@ -639,16 +690,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		sigS = b.lr.Evaluate(ctx)
 		lrP, lrPOK = b.lr.LastP(symbol, nowMs) // [G1] 同bar LR p (共识闸)
 	}
-	if b.lrl != nil {
-		sigL = b.lrl.Evaluate(ctx) // [X21] LR多头优先 (lgb_long_r12 已停用)
-	}
-	if sigL == nil {
-		if b.r12 != nil {
-			sigL = b.r12.Evaluate(ctx)
-		} else if b.lgb != nil {
-			sigL = b.lgb.Evaluate(ctx)
-		}
-	}
+	sigL = b.evalLong(ctx) // [P2-④ 2026-10-21] 多头唯一来源 = b.lrl; lgb_long/r12 僵尸回退已删
 	// [U3 2026-10-01] 多头三闸不变 (21-23禁/BTC30d涨段/LR共识) — 多头裁判维持BTC (E28隔离变量口径)
 	if sigL != nil {
 		cP, cOK := b.lrConsensus(sigL, lrP, lrPOK) // [P0-7] lr 缺失 → score 自证放行, 不得硬依赖 lr 实例
@@ -661,12 +703,10 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	//   [事故档案] 此处曾有"BTC涨段硬禁空"兜底块(G1时代), 把 U2/E24 的涨段放行整个架空 —— 已删。
 	//   严禁在此层再加方向性拦截; 裁判逻辑改动一律走 pickThr + 单测。
 	// 同币双命中 → 弃单（与旧 multi_strategy 一致）
-	// [10-10 新信息源] 费率空单与 LR 空单同侧竞争: 分数高者上 (双命中不弃单 — 同向不冲突)
+	// [10-10 新信息源] 费率空单与 LR 空单同侧竞争: 同向不冲突, 但优先级固定 lr_short 优先 (见 pickShortSig)。
 	if b.funding != nil {
 		if sigF := b.funding.Evaluate(ctx); sigF != nil {
-			if sigS == nil || sigF.Score > sigS.Score {
-				sigS = sigF
-			}
+			sigS = pickShortSig(sigS, sigF)
 		}
 	}
 	if sigS != nil && sigL != nil {
@@ -734,7 +774,13 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	}
 
 	direction := "buy"
-	strategyName := "LGB_long"
+	// [P2-① 2026-10-21] 真实策略名: 多头来自 lr_long, 旧硬编码 "LGB_long" 是伪造名 —— 它使
+	//   sortSigResults 的币序(Seq)分支对多头恒失效(LGB_long 组内走异常度), 且 "LGB_long" 字典序
+	//   恒小于 "LR_mtf7b" → 多单在满仓竞争时恒抢空床(与"保空单床位"设计相反)。
+	strategyName := cs.Strategy
+	if strategyName == "" {
+		strategyName = lrLongStrategyName
+	}
 	seq := 0
 	// [P1-3] Deviation = 相对已收盘 Close 的原始 % 偏离。
 	// 禁止预先 /AtrPct：normDeviation 排序时会再除一次，预除会破坏候选排序量纲。
@@ -750,9 +796,12 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	if cs.Side == contract.SideSell {
 		direction = "sell"
 		strategyName = signal.LRStrategyName
-		if b.lr != nil {
-			seq = b.lr.SeqOf(symbol)
-		}
+	}
+	// [P2-①] 币序 Seq = pack.SeqOf(sym) (mtf7b 包序): 多空同序 —— sortSigResults 对 lr_long 也走 Seq 分支。
+	//   lr_long 与 lr_short 共用同一 mtf7b 包(lr_long 打分即复用 lr_short 同 bar 缓存), 包序同源。
+	//   lr_short 缺席时无从取包序 → seq 恒 0(排序退回稳定原序), 仅影响极端降级配置。
+	if b.lr != nil {
+		seq = b.lr.SeqOf(symbol)
 	}
 
 	return &signal.Signal{

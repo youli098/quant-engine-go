@@ -4,8 +4,6 @@ import (
 	"math"
 	"strings"
 	"time"
-
-	"quant-engine/okx"
 )
 
 // protect_coverage.go — 保护单覆盖校验 + 缺口自动补挂 [2026-10-12 W-USDT-SWAP 裸奔事故]。
@@ -381,9 +379,10 @@ func (e *Executor) dropProtectOrders(symbol string, algoIDs []string) {
 //
 // 与 placeOCOWithPrice 的差别: 不走"认领旧单/撤孤儿"查重链 —— 那条链按「整仓保护」
 // 口径会把旧单认领复用, 合并语义在这里就是"认领=一副全仓, 旧副全撤"。
-// 触发价不动(铁律): 直接用调用方给的 pos_stops/恢复几何原值; 仅 TP 已越过市价时按
-// 主路径同款降级(贴回市价内侧 0.1%, 仍不合法/取不到现价则只挂 SL)——SL 保护 >>
-// 整单 51277 失败裸奔。
+// 触发价不动(铁律): 直接用调用方给的 pos_stops/恢复几何原值; TP 腿统一走
+// resolveProtectTP(与 placeOCO/placeOCOWithPrice 同款): TP 已越价 / tp=0(占位语义) /
+// 取不到现价 → 极远占位TP 双腿 OCO(PlaceTriggerOrder 单腿 trigger 是 51205 死路, 废止) ——
+// SL 保护 >> 整单 51277 失败裸奔。
 func (e *Executor) mergeProtectFull(symbol, direction string, posSz, sl, tp float64) (string, bool) {
 	if posSz <= 0 || sl <= 0 {
 		return "", false
@@ -421,39 +420,37 @@ func (e *Executor) mergeProtectFull(symbol, direction string, posSz, sl, tp floa
 	if curPx, tErr := e.client.GetTickerPrice(symbol); tErr == nil && curPx > 0 {
 		mkt = curPx
 	}
-	tpAdj := tp
-	if tpAdj > 0 {
-		if mkt <= 0 {
-			logWarn("executor", "[补保护] %s 取不到现价, 放弃TP只挂SL(防51277整单失败)", symbol)
-			tpAdj = 0
-		} else if direction == "sell" && tpAdj >= mkt {
-			tpAdj = mkt * 0.999
-			if tpAdj >= mkt {
-				tpAdj = 0
-			}
-		} else if direction == "buy" && tpAdj <= mkt {
-			tpAdj = mkt * 1.001
-			if tpAdj <= mkt {
-				tpAdj = 0
-			}
-		}
+	// [P2-③/P0-1/P0-2] TP 腿统一走 resolveProtectTP(唯一语义源), 与 placeOCO/
+	//   placeOCOWithPrice 完全同款: tp<=0 / TP越过市价 / 取不到现价 → 极远占位TP双腿OCO。
+	//   原两处旧口径全部废止:
+	//   ① "钳回市价内侧0.1%"(0.1% 贴身TP 即触发) = 第二套语义;
+	//   ② tpAdj==0 走 PlaceTriggerOrder 单腿 trigger = OKX 拒 trigger+reduceOnly(51205)
+	//      必败死路(留档勿用), 补保护永远挂不上 → 本仓裸奔。
+	anchor := mkt
+	if anchor <= 0 {
+		anchor = entryPx
+	}
+	if anchor <= 0 {
+		anchor = sl
+	}
+	tpAdj, realTP := resolveProtectTP(direction, anchor, tp, tickSz, mkt > 0)
+	if tpAdj <= 0 {
+		logError("executor", "[补保护] %s 无可用挂单锚点(mkt=%v entry=%v), 拒挂保留旧副(保护不失), 交看门狗", symbol, mkt, entryPx)
+		return "", false
+	}
+	if !realTP {
+		logInfo("executor", "[补保护] %s 无有效TP(tp=%v), 极远TP占位=%v (trigger+reduceOnly被OKX拒51205, 强制走双腿OCO)", symbol, tp, tpAdj)
 	}
 	szStr := formatSize(posSz, lotSz) // 全仓张数(合并式: 一副罩全仓)
 	slStr := formatPriceTickSz(sl, tickSz)
-	var result *okx.AlgoOrderResult
-	var err error
-	if tpAdj > 0 {
-		tpStr := formatPriceTickSz(tpAdj, tickSz)
-		result, err = e.client.PlaceAlgoOrder(symbol, side, "", szStr, tpStr, tpLimitPx(tpAdj, tickSz), slStr, slOrdPxMarket)
-	} else {
-		result, err = e.client.PlaceTriggerOrder(symbol, side, "", szStr, slStr, slOrdPxMarket)
-	}
+	tpStr := formatPriceTickSz(tpAdj, tickSz)
+	result, err := e.client.PlaceAlgoOrder(symbol, side, "", szStr, tpStr, tpLimitPx(tpAdj, tickSz), slStr, slOrdPxMarket)
 	if err != nil {
 		logError("executor", "[补保护] %s 全仓保护挂单失败(旧副原地保留, 保护不失): %v", symbol, err)
 		return "", false
 	}
-	logWarn("executor", "[补保护] %s 全仓%.4g张 → 一副全仓OCO(algoId=%s) SL=%s TP=%s, 撤旧副%d张",
-		symbol, posSz, result.AlgoID, formatPrice(sl), formatPrice(tpAdj), len(dropIDs))
+	logWarn("executor", "[补保护] %s 全仓%.4g张 → 一副全仓OCO(algoId=%s) SL=%s TP=%s(real=%v), 撤旧副%d张",
+		symbol, posSz, result.AlgoID, formatPrice(sl), formatPrice(tpAdj), realTP, len(dropIDs))
 	// 零裸奔: 新单挂成后再撤旧副; 撤失败不回滚(下一轮三态收敛再撤)
 	e.dropProtectOrders(symbol, dropIDs)
 	return result.AlgoID, true

@@ -65,10 +65,8 @@ func TestSCode51008_外层code0下单必须报错(t *testing.T) {
 			_, err := c.PlaceOrderIOC("BTC-USDT-SWAP", "buy", "long", "limit", "10", "100")
 			return err
 		}},
-		{"PlaceTriggerOrder", func() error {
-			_, err := c.PlaceTriggerOrder("BTC-USDT-SWAP", "sell", "long", "1", "90", "89")
-			return err
-		}},
+		// [P0-3] PlaceTriggerOrder 已硬阻断(51205死路, 请求根本不发出),
+		// sCode 传播断言不再适用, 由 TestPlaceTriggerOrder_硬阻断51205 专测覆盖。
 		{"PlaceAlgoOrder", func() error {
 			_, err := c.PlaceAlgoOrder("BTC-USDT-SWAP", "sell", "long", "1", "110", "111", "90", "89")
 			return err
@@ -253,8 +251,9 @@ func TestProtectOrders_带reduceOnly(t *testing.T) {
 	drainBucket(ch, 10)
 	c.rateLimit = ch
 
-	if _, err := c.PlaceTriggerOrder("BTC-USDT-SWAP", "sell", "long", "1", "90", "89"); err != nil {
-		t.Fatalf("PlaceTriggerOrder: %v", err)
+	// [P0-3 硬阻断] trigger 路径必须直接报错且不发请求(51205死路)
+	if _, err := c.PlaceTriggerOrder("BTC-USDT-SWAP", "sell", "long", "1", "90", "89"); err == nil {
+		t.Fatal("PlaceTriggerOrder 必须被硬阻断返回错误(51205死路禁止调用)")
 	}
 	if _, err := c.PlaceAlgoOrder("BTC-USDT-SWAP", "sell", "long", "1", "110", "111", "90", "89"); err != nil {
 		t.Fatalf("PlaceAlgoOrder: %v", err)
@@ -262,8 +261,8 @@ func TestProtectOrders_带reduceOnly(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if len(bodies) != 2 {
-		t.Fatalf("应有 2 次算法单请求, 实际 %d", len(bodies))
+	if len(bodies) != 1 {
+		t.Fatalf("trigger 被硬阻断后应只有 1 次保护单请求(OCO), 实际 %d", len(bodies))
 	}
 	for i, b := range bodies {
 		if b["reduceOnly"] != "true" {

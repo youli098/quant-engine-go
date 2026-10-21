@@ -100,6 +100,20 @@ func parseFlexStrict(raw json.RawMessage) (float64, error) {
 	return v, nil
 }
 
+// parseFlexLenient [P2-②] 宽松解析+留痕: 垃圾值归 0 但 logWarn, 绝不静默。
+// 用于 Position 的非行级必需字段(liqPx/mgnRatio/avgPx/markPx/availPos) —— 它们
+// 解析失败不该拖垮整行/整批持仓同步(单行坏值致 GetPositions 全瞎 = 裸奔),
+// 归 0 后由调用方按「不可用」消费(>0 校验兜底), logWarn 保证留痕不等于成功。
+// 缺失/空串/null 仍安静归 0(OKX 常态, 不刷屏)。
+func parseFlexLenient(symbol, field string, raw json.RawMessage) float64 {
+	v, err := parseFlexStrict(raw)
+	if err != nil {
+		logWarn("types", "[okx][P2-②] Position %s %s 宽松解析失败, 归0按不可用处理(留痕不拖垮整批): %v", symbol, field, err)
+		return 0
+	}
+	return v
+}
+
 func rawStr(raw json.RawMessage) string {
 	s := strings.Trim(string(raw), `"`)
 	return s
@@ -146,9 +160,14 @@ type Position struct {
 }
 
 // UnmarshalJSON [审计#24] 兼容裸数字与字符串数字，防整包解析失败。
-// [2026-10-11 F组①] pos/posSz/availPos/avgPx/liqPx/markPx/mgnRatio 为风控关键字段，
-// 走严格解析：垃圾值报错拒收（宁可整包失败，不静默归 0 继续算 —— 归 0 会让强平距
-// 高估、活仓被当空仓，实测有仓位强平线算错的事故）；字段缺失/空串按「不可用」处理。
+// [2026-10-11 F组①] pos/posSz 为行级关键字段(仓位有无/张数是保护判定的根基),
+// 走严格解析: 垃圾值报错 → 由 GetPositions 逐行解析丢弃该行(不拖垮整批)。
+// [P2-② 修复] liqPx/mgnRatio/avgPx/markPx/availPos 等非行级必需字段降级宽松解析
+// (参照 lever/upl/margin 现有宽松处理): 垃圾值归 0 + logWarn 留痕, 不再让单行任意
+// 字段垃圾值报错 —— 旧实现整包 []Position Unmarshal, 一行 liqPx 垃圾 → 整批持仓
+// 解析失败 → GetPositions 全瞎 → 裸奔/对账失明。归 0 的字段调用方均按「不可用」
+// 消费(liqPx=0 不当强平价用、avgPx=0 不算成本、markPx=0 走WS缓存兜底、
+// availPos=0 仅影响空仓行过滤), 且有 logWarn 留痕, 不等于静默放行。
 func (p *Position) UnmarshalJSON(b []byte) error {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(b, &raw); err != nil {
@@ -158,6 +177,8 @@ func (p *Position) UnmarshalJSON(b []byte) error {
 	p.Side = rawStr(raw["posSide"])
 	// [P0-A2] Size 改解析真字段 raw["pos"](保留符号)。pos 缺失时退回 posSz 兜底,
 	// 防手工构造/旧 fixture 里只有 posSz 的情形归 0。
+	// [P2-②] pos/posSz 保持严格: 这是「有没有仓/多大仓」的判定根基, 垃圾值宁可
+	// 丢行(GetPositions 逐行丢弃+logError)也不归 0 把活仓当空仓。
 	if posRaw := raw["pos"]; len(posRaw) > 0 {
 		var pf FlexFloat
 		if err := pf.UnmarshalJSON(posRaw); err != nil {
@@ -172,23 +193,12 @@ func (p *Position) UnmarshalJSON(b []byte) error {
 		}
 		p.Size = sz
 	}
-	for _, fs := range []struct {
-		name string
-		raw  json.RawMessage
-		dst  *float64
-	}{
-		{"availPos", raw["availPos"], &p.AvailPos},
-		{"avgPx", raw["avgPx"], &p.AvgPrice},
-		{"liqPx", raw["liqPx"], &p.LiquidPrice},
-		{"markPx", raw["markPx"], &p.MarkPrice},
-		{"mgnRatio", raw["mgnRatio"], &p.MMR},
-	} {
-		v, err := parseFlexStrict(fs.raw)
-		if err != nil {
-			return fmt.Errorf("Position %s %s: %w", p.Symbol, fs.name, err)
-		}
-		*fs.dst = v
-	}
+	// [P2-②] 非行级必需字段宽松解析(垃圾值归0+logWarn, 不拖垮整行/整批)。
+	p.AvailPos = parseFlexLenient(p.Symbol, "availPos", raw["availPos"])
+	p.AvgPrice = parseFlexLenient(p.Symbol, "avgPx", raw["avgPx"])
+	p.LiquidPrice = parseFlexLenient(p.Symbol, "liqPx", raw["liqPx"])
+	p.MarkPrice = parseFlexLenient(p.Symbol, "markPx", raw["markPx"])
+	p.MMR = parseFlexLenient(p.Symbol, "mgnRatio", raw["mgnRatio"])
 	// 非风控字段(不参与强平/止损/仓位判定)保留宽松解析。
 	p.Leverage = parseFlex(raw["lever"])
 	p.UnrealizedPnl = parseFlex(raw["upl"])

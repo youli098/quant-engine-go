@@ -39,7 +39,9 @@ type Engine struct {
 	leverage            int
 	fee                 float64
 	marginPerPosPct     float64 // [P1-5 已弃用] 原每仓目标保证金占总权益比例（config: margin_per_pos_pct）。
-	//   现 sizing 链路显式用 StakePct（margin = 权益 × 10%），本字段不再参与计算，仅为兼容保留。
+	//   [P2-⑥ 2026-10-21 口径修正] 现役真实 sizing 口径 = 权益×0.5×scoreFactor×balanceFactor,
+	//   再被"权益/槽数×0.95"单仓封顶钳制(engine_scan.go maxPerPos) —— **不是** StakePct 0.10
+	//   (account.stake_pct 只是 config 声明值, 未参与现役计算)。本字段不再参与计算, 仅为兼容保留。
 	maxAccountLeverage  float64 // 全账户名义值/权益 上限（config: max_account_leverage）
 	wsCandidateLimit    int     // WS候选订阅上限(config: ws_candidate_limit, 默认120, 单IP推流安全区)
 	paperBalBits        uint64  // 存储float64的bit pattern,用atomic读写(可用余额)

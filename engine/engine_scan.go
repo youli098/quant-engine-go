@@ -26,6 +26,11 @@ type sigResult struct {
 	price  float64
 }
 
+// lrLongStrategyName [P2-① 2026-10-21] lr_long 信号的真实策略名(contract 侧锁名, 见 lr_long.Strategy.Name)。
+// 与 signal.LRStrategyName("LR_mtf7b") 一样走 Seq 币序排序分支 —— 曾被硬编码伪名 "LGB_long" 标注,
+// 致多头候选币序排序失效+字典序恒抢空床(见 sortSigResults 与 v2_bridge.Evaluate)。
+const lrLongStrategyName = "lr_long"
+
 // sortSigResults 候选排序 —— scanCycle 唯一排序入口。测试必须直接调本函数,
 // 禁止在测试里复刻排序逻辑(复刻副本测不出生产变更 = 假证)。
 // 【2026-08-29】O(n²)冒泡→O(n log n) sort.SliceStable(同键保持原序, 确定性)。
@@ -37,17 +42,82 @@ type sigResult struct {
 //   的 goroutine, 混合策略时排序键由完成序随机决定(同一批候选两轮可排出两种顺序)。
 //   现先按 strategy 字典序分组(固定), 组内: LR 按币序 Seq 升序, 其余按标准化
 //   异常度降序。单策略场景(实盘常态: 全 LR 或全非 LR)结果与原实现逐序一致。
+// [P2-① 2026-10-21] lr_long 也走 Seq 分支: 多头真实策略名(旧伪名 "LGB_long")带 Seq 后
+//   与空侧同按币序排, 满仓竞争时多空按设计序而非异常度/字典序。
 func sortSigResults(cands []sigResult) {
 	sort.SliceStable(cands, func(i, j int) bool {
 		si, sj := cands[i].sig, cands[j].sig
 		if si.Strategy != sj.Strategy {
 			return si.Strategy < sj.Strategy // 先 strategy(字典序, 固定分组)
 		}
-		if si.Strategy == signal.LRStrategyName {
-			return si.Seq < sj.Seq // LR: 币序(Seq 升序) — champion 配置
+		if si.Strategy == signal.LRStrategyName || si.Strategy == lrLongStrategyName {
+			return si.Seq < sj.Seq // LR 空/多: 币序(Seq 升序) — champion 配置
 		}
 		return normDeviation(si) > normDeviation(sj) // 其余: 标准化异常度降序
 	})
+}
+
+// dirQuotaCfg [P1-D 2026-10-21] Phase2 方向配额参数(真源 config.flex.json gates.*, 经 V2Bridge.DirQuota 透传)。
+type dirQuotaCfg struct {
+	maxLong            int  // max_long_pos; 0=不限
+	shortOn            bool // short_dyn_on
+	shortCap, shortWin int  // short_dyn_cap / short_dyn_window; 0=不限
+}
+
+// phase2DirQuota [P1-D 2026-10-21] Phase2 逐候选方向配额复查器 —— 修复「单轮方向超配」:
+//
+//	原 Phase2 开仓循环只复查总床位(getDynamicMaxPos), 方向配额(max_long_pos 等)只在 Phase1
+//	快照判一次 —— 同轮 3-4 个多候选可连开, 把空床挤光(Phase1 判时多单还是 0/2)。
+//	现: 进循环时按 GetPositions() 现算 longN/shortN, 每次开仓前按候选方向复查配额
+//	(与床位复检同一时刻), 超配 → **continue 跳过该候选(不 break)**, 其余方向照常竞争;
+//	每开一仓本地计数 +1(与 openedThisCycle 同点维护)。
+//	空单配额 = 动态空闸同口径(short_dyn_on && cap>0 && window>0 且 滚动战绩收紧(最近window笔均值<0))
+//	才生效 —— 与 Phase1 的 shortDynCapGate 逐位同判; short_dyn_on=false(现役批准态)时零行为变化。
+//	行为影响 = 仅在原本会超配的方向上少开仓(正是修复目的), 其余不变。
+type phase2DirQuota struct {
+	dirQuotaCfg
+	longN, shortN int
+	shortTight    bool // 动态空闸收紧态(进循环时按 RecentPnls 现算, 与 shortDynCapGate 同口径)
+}
+
+// newPhase2DirQuota 用进循环时刻的现况组装: longN/shortN = GetPositions() 现算, recentPnls = executor.RecentPnls()。
+func newPhase2DirQuota(cfg dirQuotaCfg, longN, shortN int, recentPnls []float64) *phase2DirQuota {
+	q := &phase2DirQuota{dirQuotaCfg: cfg, longN: longN, shortN: shortN}
+	// 收紧判定镜像 shortDynCapGate: 样本<window 不收紧(fail-open); 最近 window 笔均值>=0 不收紧(边界0放行)。
+	if cfg.shortOn && cfg.shortCap > 0 && cfg.shortWin > 0 {
+		n := len(recentPnls)
+		if n >= cfg.shortWin {
+			sum := 0.0
+			for _, v := range recentPnls[n-cfg.shortWin:] {
+				sum += v
+			}
+			q.shortTight = sum/float64(cfg.shortWin) < 0
+		}
+	}
+	return q
+}
+
+// allow 该候选方向是否有配额余量。超配返回 (false, 原因) —— 调用方 continue 该候选, 不 break 整轮。
+func (q *phase2DirQuota) allow(direction string) (bool, string) {
+	if direction == "buy" {
+		if q.maxLong > 0 && q.longN >= q.maxLong {
+			return false, fmt.Sprintf("多单床位满 %d/%d(Phase2复查)", q.longN, q.maxLong)
+		}
+		return true, ""
+	}
+	if q.shortOn && q.shortCap > 0 && q.shortWin > 0 && q.shortTight && q.shortN >= q.shortCap {
+		return false, fmt.Sprintf("动态空闸收紧: 空单床位满 %d/%d(Phase2复查)", q.shortN, q.shortCap)
+	}
+	return true, ""
+}
+
+// opened 本方向开仓成功 → 本地计数 +1(与 openedThisCycle 同点调用)。
+func (q *phase2DirQuota) opened(direction string) {
+	if direction == "buy" {
+		q.longN++
+	} else {
+		q.shortN++
+	}
 }
 
 func (e *Engine) scanCycle() {
@@ -337,12 +407,12 @@ func (e *Engine) scanCycle() {
 	if numToOpen <= 0 {
 		return
 	}
-	// [P1-5 仓位口径] 每仓目标保证金 = 总权益 × stake_pct(StakePct=0.10, 随余额自动缩放)。
-	//   $113权益 → $11.3/仓   $50权益 → $5/仓   $10权益 → $1/仓
-	// 旧链路用 config margin_per_pos_pct=0.5(名义50%)×强度×余额因子, 再被下方"权益/槽数×0.95"
-	//   封顶压到 ~19% 权益/仓 —— 名义口径与真实口径差 2.6 倍, 审计/对账永远对不上。
-	// 现改为显式口径: margin = 权益 × stake_pct(0.10); 单仓封顶(权益/槽数×0.95)保留在下方 maxPerPos。
-	// 下游 calcPositionSizeFixed 的名义值上限已改成账户总杠杆刹车, 不再压回。
+	// [P1-5 仓位口径 · P2-⑥ 2026-10-21 注释修正] 现役真实口径(2026-10-01 用户拍板, 下方 targetPerPos 起算):
+	//   margin = 总权益 × 0.5 × scoreFactor(信号强度, 基准0.5, 夹取[0.5,2.0]) × balanceFactor(余额因子0.8~1.2),
+	//   再被下方 maxPerPos = 总权益/目标槽数 × 0.95 (MarginSafetyPct) 封顶。
+	//   —— **不是** StakePct 0.10(account.stake_pct 只是 config 声明值, 未参与现役计算)。
+	// 旧注释曾写"margin = 权益 × stake_pct(0.10)"(P1-5 时期短暂口径, 已被 2026-10-01 换回), 以本注释为准。
+	// 下游 calcPositionSizeFixed 的名义值上限是账户总杠杆刹车, 不再压回。
 	totalEquity := e.getTotalEq()
 	if totalEquity <= 0 {
 		totalEquity = e.getPaperBal()
@@ -402,6 +472,10 @@ func (e *Engine) scanCycle() {
 	// [2026-09-12 波动率异常门] BTC当前小时已实现振幅/ATR1H > VOL_GATE_K -> 本轮不开新仓
 	//   动机: 9/11 美东8:30事件脉冲(BTC 21点+3.15%=5.6x ATR), 20:56开的3笔空单全被打止损
 	//   非过滤方向, 是过滤"事件脉冲"(多空都受益); K=0 关闭
+	// [P1-G 2026-10-21 VOL_GATE_K 单源化] 唯一真源 = config.json risk.VOL_GATE_K(启动时 applyRiskConfig
+	//   注入 env, 现役 2.5, 本行 envFloat("VOL_GATE_K") 是唯一读点);
+	//   config.flex.json gates.vol_gate_k 是**已废弃占位**(现役 0), 不参与本门判定 —— 双源并存只留本处一处生效。
+	//   启动日志 [启动][VOL_GATE_K] 打印双方值以便核对; 不改任何数值。
 	volBlocked := false
 	if vk := envFloat("VOL_GATE_K", 0); vk > 0 {
 		if ratio, curR, atr1h, ok := e.btcVolRatio(); ok && ratio > vk {
@@ -410,6 +484,23 @@ func (e *Engine) scanCycle() {
 				curR, ratio, atr1h, vk, len(candidates)))
 		}
 	}
+	// [P1-D 2026-10-21] Phase2 方向配额复查: 进循环时按 GetPositions() 现算方向计数,
+	//   每次开仓前按候选方向复查配额(与床位复检同一时刻), 超配只 continue 跳过该候选不 break。
+	//   修复: 方向配额原先只在 Phase1 快照判一次, 单轮 3-4 个同向候选连开挤掉反向床位。
+	longN, shortN := 0, 0
+	for _, p := range e.executor.GetPositions() {
+		if p.Side == "buy" {
+			longN++
+		} else {
+			shortN++
+		}
+	}
+	qCfg := dirQuotaCfg{}
+	if e.v2Bridge != nil {
+		maxLong, shortOn, shortCap, shortWin := e.v2Bridge.DirQuota()
+		qCfg = dirQuotaCfg{maxLong: maxLong, shortOn: shortOn, shortCap: shortCap, shortWin: shortWin}
+	}
+	quota := newPhase2DirQuota(qCfg, longN, shortN, e.executor.RecentPnls())
 	for _, c := range candidates {
 		if openedThisCycle >= numToOpen || volBlocked {
 			break
@@ -419,6 +510,11 @@ func (e *Engine) scanCycle() {
 		totalActive := len(e.executor.GetPositions())
 		if totalActive >= e.getDynamicMaxPos() {
 			break
+		}
+		// [P1-D] 同一时刻复查方向配额: 超配 → continue 跳过该候选(其余方向照常竞争), 不是 break
+		if ok, why := quota.allow(c.sig.Direction); !ok {
+			e.addLog(fmt.Sprintf("[方向配额] %s %s %s, 跳过该候选", c.symbol, c.sig.Direction, why))
+			continue
 		}
 
 		e.addLog(fmt.Sprintf("[信号] %s %s score=%.2f dev=%.2f%% %s",
@@ -772,6 +868,7 @@ func (e *Engine) scanCycle() {
 				if ok2 && err2 == nil {
 					e.addLog(fmt.Sprintf("[开仓成功] %s 按可用余额重试 张数=%g 杠杆=%dx", c.symbol, out2.Size, out2.Leverage))
 					openedThisCycle++
+					quota.opened(c.sig.Direction) // [P1-D] 方向配额本地计数(与 openedThisCycle 同点维护)
 					e.SyncBalance()
 
 					// 记录启动后开过仓的币种，防止启动goroutine误杀保护单
@@ -807,6 +904,7 @@ func (e *Engine) scanCycle() {
 					if ok2 && err2 == nil {
 						e.addLog(fmt.Sprintf("[开仓成功] %s 减仓重试 张数=%g 杠杆=%dx", c.symbol, out2.Size, out2.Leverage))
 						openedThisCycle++
+						quota.opened(c.sig.Direction) // [P1-D] 方向配额本地计数(与 openedThisCycle 同点维护)
 						e.SyncBalance()
 						break
 					}
@@ -828,6 +926,7 @@ func (e *Engine) scanCycle() {
 				outcome.Leverage, outcome.SLPct, notional,
 				notional/math.Max(float64(outcome.Leverage), 1)))
 			openedThisCycle++
+			quota.opened(c.sig.Direction) // [P1-D] 方向配额本地计数(与 openedThisCycle 同点维护)
 			e.lastOpenTime = time.Now()
 
 			// 记录启动后开过仓的币种，防止启动goroutine误杀保护单

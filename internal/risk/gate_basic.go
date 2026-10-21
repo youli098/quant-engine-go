@@ -78,9 +78,17 @@ type btcUpPauseShortGate struct {
 	pct float64
 }
 
-func (g btcUpPauseShortGate) Name() string  { return "btc_up_pause_short" }
-func (g btcUpPauseShortGate) Enabled() bool { return g.on }
+func (g btcUpPauseShortGate) Name() string { return "btc_up_pause_short" }
+
+// Enabled [P2-3 0=off 惯例] pct<=0 视为闸关(阈值未配/写 0) —— 与 shortTopProx/nightMom24 等
+//
+//	pct 型闸同一惯例。现役 btc_up_pause_pct=2.0 行为不变; 旧实现 on=true+pct=0 会拿 0% 阈值
+//	把所有空单全拦(chg>=0 恒真), 是"缺键即全禁"的事故面。
+func (g btcUpPauseShortGate) Enabled() bool { return g.on && g.pct > 0 }
 func (g btcUpPauseShortGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if g.pct <= 0 {
+		return true, "" // [P2-3] 0=off: 单独调 Allow 也放行(与 Enabled() 语义一致)
+	}
 	if sig.Side != contract.SideSell {
 		return true, ""
 	}
@@ -143,6 +151,10 @@ type lossCooldownGate struct{ on bool }
 func (g lossCooldownGate) Name() string  { return "loss_cooldown" }
 func (g lossCooldownGate) Enabled() bool { return g.on }
 func (g lossCooldownGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	// [P2-7 有意用 bar 时刻, 保守延长] 冷却比较基是 ctx.NowMs(最后【已收盘】5m bar 开盘 ts, 慢墙钟 5-10min),
+	//   不走 gateNowMs(墙钟): bar 慢 → CdUntil > NowMs 更容易成立 → 冷却比设计值多延长那 5-10 分钟,
+	//   属保守方向(多等一会再开), 故保持行为不变并在此钉死 —— 禁止"顺手"改墙钟(会把冷却悄悄缩短)。
+	//   时间窗闸(P0-D1)用墙钟是为修窗口右移; 本闸无窗口右移问题, 语义不同勿照搬。
 	if st.CdUntil[sig.Symbol] > ctx.NowMs {
 		return false, "in cooldown"
 	}
@@ -281,6 +293,11 @@ func ValidateWindowSpecs(c Config) map[string]string {
 		{"gates.us_open_block", c.UsOpenBlock},
 		{"gates.night_mom24_hours", c.NightMom24Hours},
 		{"gates.us_open_stock_block", c.UsOpenStockBlock},
+		// [P2-1] 美股币三窗新键补漏: 原列表只查 us_open_stock_block 旧键,
+		//   summer/winter/weekend 坏串(全角冒号等)静默漏检 → 对应窗 fail-closed 但启动无红字。
+		{"gates.us_open_stock_block_summer", c.UsOpenStockBlockSummer},
+		{"gates.us_open_stock_block_winter", c.UsOpenStockBlockWinter},
+		{"gates.us_open_stock_block_weekend", c.UsOpenStockBlockWeekend},
 		{"gates.us_open_block_summer", c.UsOpenBlockSummer},
 		{"gates.us_open_block_winter", c.UsOpenBlockWinter},
 		{"gates.us_open_block_weekend", c.UsOpenBlockWeekend},
@@ -309,19 +326,49 @@ func ValidateWindowSpecs(c Config) map[string]string {
 //
 //	负值 = 配置笔误(负阈值语义未定义, 闸按 pct<=0 关闭处理): 返回 map[键名]坏值, 调用方红字告警。
 //	0=off 是合法配置, 不报。
+//	[P2-2 补全] 覆盖全部数值键(原只查 3 个 float 键): int 键(max_long_pos/loss_n/loss_bars/
+//	short_dyn_cap/short_dyn_window)负值同样是笔误, 一并红字。
+//	[P2-2 stock_panic 带拒一致性] lowPct>0 必须 lowPct<pct, 否则毒带下沿越过上沿 = 带拒语义自相矛盾:
+//	红字告警 + stockPanicGate 按单点模式(>pct 禁)处理, 不让坏带拒静默放毒带。
 func ValidateGateNums(c Config) map[string]string {
 	bad := map[string]string{}
 	for _, kv := range []struct {
 		name string
 		val  float64
 	}{
+		{"gates.btc_up_pause_pct", c.BtcUpPausePct},
+		{"gates.vol_gate_k", c.VolGateK},
+		{"gates.chase_short_pct", c.ChaseShortPct},
+		{"gates.night_mom24_pct", c.NightMom24Pct},
+		{"gates.stock_panic_breadth_pct", c.StockPanicBreadthPct},
+		{"gates.stock_panic_breadth_low_pct", c.StockPanicBreadthLowPct},
 		{"gates.short_top_prox_pct", c.ShortTopProxPct},
-		{"gates.daily_loss_halt_pct", c.DailyLossHaltPct},
 		{"gates.short_pump_mom24_pct", c.ShortPumpMom24Pct},
+		{"gates.daily_loss_halt_pct", c.DailyLossHaltPct},
 	} {
 		if kv.val < 0 {
 			bad[kv.name] = fmt.Sprintf("%g", kv.val)
 		}
+	}
+	for _, kv := range []struct {
+		name string
+		val  int
+	}{
+		{"gates.max_long_pos", c.MaxLongPos},
+		{"gates.loss_n", c.LossN},
+		{"gates.loss_bars", c.LossBars},
+		{"gates.short_dyn_cap", c.ShortDynCap},
+		{"gates.short_dyn_window", c.ShortDynWindow},
+	} {
+		if kv.val < 0 {
+			bad[kv.name] = fmt.Sprintf("%d", kv.val)
+		}
+	}
+	// [P2-2] stock_panic 带拒一致性: lowPct>0 时必须 lowPct<pct (0=单点模式/闸关, 不在此查)
+	if c.StockPanicBreadthLowPct > 0 && !(c.StockPanicBreadthLowPct < c.StockPanicBreadthPct) {
+		bad["gates.stock_panic_breadth_low_pct(带拒一致性)"] = fmt.Sprintf(
+			"low_pct=%g >= pct=%g (带拒需 low_pct < pct), 闸内已按单点模式处理",
+			c.StockPanicBreadthLowPct, c.StockPanicBreadthPct)
 	}
 	return bad
 }
@@ -526,7 +573,8 @@ func DailyLossHaltBreached(dayPnl, equity, pct float64) bool {
 //	三窗自动: 夏令/冬令按 usDST 切换(美股21:30开→夏21:20收工 / 22:30开→冬22:20收工),
 //	周末=美股休市窗(21:20-23:00可放)。会话日: 0点后属昨晚(周五夜=工作日规则)。
 //	新键(summer/winter/weekend) 优先; 未配时回退旧键 hours(全年单窗, 兼容旧行为)。
-//	坏串一律 fail-closed。
+//	[P2-5 回退语义落地] "未配"=【选中窗】为空(逐窗回退): 如只配 summer → 冬令日/周末日回落 hours;
+//	现役配置三窗全配, 回退永不触发, 行为不变。坏串一律 fail-closed。
 type stockTokenBlockGate struct {
 	hours          string // 旧键: 全年单窗
 	summer, winter string // 夏/冬令禁开窗 (DST 自动)
@@ -609,15 +657,17 @@ func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 	m := t.Hour()*60 + t.Minute()
 	spec, tag := g.hours, "全年"
 	if g.summer != "" || g.winter != "" || g.weekend != "" {
-		sd := t
-		if t.Hour() < 7 { // 美股币 07:00 开门 → 会话日 0 点后属昨晚(周五夜=工作日规则)
-			sd = t.AddDate(0, 0, -1)
-		}
+		sd := sessionDay(t) // [P2-6] 会话日归属统一走共享 helper(原 hour<7 与 usOpenDst 的 hour<6 分裂)
 		spec, tag = g.winter, "冬令"
 		if sd.Weekday() == time.Saturday || sd.Weekday() == time.Sunday {
 			spec, tag = g.weekend, "周末"
 		} else if usDST(nowMs) {
 			spec, tag = g.summer, "夏令"
+		}
+		if spec == "" {
+			// [P2-5 逐窗回退] 选中窗空(如只配夏令) → 回落旧键 hours(全年单窗, 兼容旧行为);
+			//   hours 也空 = 该窗 off(放行)。旧实现在此直接放行 = 注释承诺的回退没落地。
+			spec, tag = g.hours, "全年回退"
 		}
 	}
 	if spec == "" {
@@ -657,7 +707,11 @@ func (g stockPanicGate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 		return true, "" // 空头侧未知 fail-open
 	}
 	b := ctx.StockBreadth24h
-	if g.lowPct > 0 {
+	// [P2-2 带拒一致性] 带拒生效前提: lowPct>0 且 lowPct<pct。lowPct>=pct(下沿越过上沿)=配置自相矛盾,
+	//   启动已红字(ValidateGateNums), 此处按旧单点模式(>pct 禁)兜底 —— 不让坏带拒把 (pct,100%] 之外的
+	//   毒带静默放行。现役 0.6/0.7 合法带拒, 行为不变。
+	band := g.lowPct > 0 && g.lowPct < g.pct
+	if band {
 		if b > g.lowPct && b <= g.pct {
 			return false, fmt.Sprintf("灾难闸 美股板块24h上涨占比%.0f%% 落入毒带(%.0f%%,%.0f%%] 禁空",
 				b*100, g.lowPct*100, g.pct*100)
@@ -699,17 +753,36 @@ func usDST(ms int64) bool {
 	return !t.Before(start) && t.Before(end)
 }
 
-func (g usOpenDstGate) Name() string  { return "us_open_block_dst" }
-func (g usOpenDstGate) Enabled() bool { return g.summer != "" || g.winter != "" }
+// sessionDay [P2-6 会话日归属统一] 交易会话日 = 07:00 前属昨晚(周五夜=工作日规则)。
+//
+//	历史分裂: stockTokenBlockGate 用 hour<7, usOpenDstGate 用 hour<6 —— 两语义唯一分歧区是
+//	周六 06:00-06:59(<7 归周五=工作日窗 / <6 归周六=周末窗; 其余钟点两语义同窗)。
+//	统一取 <7 = 保守方向: 歧义小时一律按【工作日窗】判(美股币窗 20:00/21:00-07:00 收工更晚、拦得更久;
+//	usOpenDst 工作日窗 21:20 起也早于周末窗 23:00 起), 且与"美股币 07:00 开门"的会话日注释同源。
+//	[行为不变钉子] 现役配置下两闸在分歧区结果不变(周六06:30 双闸回归测试钉死:
+//	美股币闸两种语义都拦(工作日窗 20:00-07:00 / 周末窗 00:00-24:00 都含 06:30),
+//	usOpenDst 两种语义都不拦(21:20-06:00 / 23:00-06:00 都不含 06:30) —— 差异只在拦截理由的 tag 文案)。
+//	若未来配置让两语义在分歧区产生拦截差异, 以本 helper(hour<7, 工作日窗)为准, 禁止再各自取阈值。
+func sessionDay(t time.Time) time.Time {
+	if t.Hour() < 7 {
+		return t.AddDate(0, 0, -1)
+	}
+	return t
+}
+
+func (g usOpenDstGate) Name() string { return "us_open_block_dst" }
+
+// Enabled [P2-4] weekend 也算开闸键: 旧实现只看 summer/winter, 只配周末窗时整闸被静默跳过
+//
+//	(周末窗死亡 fail-open)。现役三窗全配, 行为不变。
+func (g usOpenDstGate) Enabled() bool { return g.summer != "" || g.winter != "" || g.weekend != "" }
 func (g usOpenDstGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
-	nowMs := gateNowMs(ctx)                                 // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
+	nowMs := gateNowMs(ctx) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
 	t := time.UnixMilli(nowMs).In(AsiaShanghai)
 	m := t.Hour()*60 + t.Minute()
 	// 会话日: 0点后属昨晚(窗跨午夜); 周六/周日用周末窗(美股休市, 无开盘冲击)
-	sd := t
-	if t.Hour() < 6 {
-		sd = t.AddDate(0, 0, -1)
-	}
+	// [P2-6] 归属阈值统一走 sessionDay(原 hour<6, 与 stockTokenBlockGate 的 hour<7 分裂已并轨)
+	sd := sessionDay(t)
 	spec := g.winter
 	tag := "冬令"
 	if sd.Weekday() == time.Saturday || sd.Weekday() == time.Sunday {

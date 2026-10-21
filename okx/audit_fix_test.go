@@ -675,23 +675,43 @@ func TestFlexFloat_垃圾串必须报错不归0(t *testing.T) {
 	}
 }
 
-// TestPosition_风控关键字段垃圾值必须报错 [2026-10-11 F组①]
-// pos/posSz/availPos/avgPx/liqPx/markPx/mgnRatio 垃圾值一律报错拒收(整包失败),
-// 不许归 0 继续算: 归 0 会让强平距高估、活仓被当空仓。
-func TestPosition_风控关键字段垃圾值必须报错(t *testing.T) {
-	cases := []string{
+// TestPosition_行级关键字段垃圾值必须报错 [2026-10-11 F组①]
+// [P2-② 修订] pos/posSz 是「有没有仓/多大仓」的判定根基, 垃圾值必须报错拒收
+// (由 GetPositions 逐行丢弃该行, 不许归 0 把活仓当空仓);
+// liqPx/mgnRatio/avgPx/markPx/availPos 等非行级必需字段降级宽松解析(参照
+// lever/upl/margin): 垃圾值归 0 + logWarn 留痕 —— 旧语义「整包失败」会让单行
+// 任意字段垃圾值拖垮整批 GetPositions → 全部持仓失明(比单字段不可用危险得多)。
+func TestPosition_行级关键字段垃圾值必须报错(t *testing.T) {
+	// 行级关键字段(pos/posSz)垃圾值 → 报错(逐行解析时该行被丢弃)
+	for _, raw := range []string{
 		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"garbage"}`,
 		`{"instId":"BTC-USDT-SWAP","posSide":"long","posSz":"garbage"}`,
-		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","availPos":"garbage"}`,
-		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","avgPx":"garbage"}`,
-		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","liqPx":"garbage"}`,
-		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","markPx":"garbage"}`,
-		`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","mgnRatio":"garbage"}`,
-	}
-	for _, raw := range cases {
+	} {
 		var p Position
 		if err := json.Unmarshal([]byte(raw), &p); err == nil {
-			t.Fatalf("关键字段垃圾值必须报错拒收(不许归0继续算): %s → %+v", raw, p)
+			t.Fatalf("pos/posSz 垃圾值必须报错拒收(不许归0把活仓当空仓): %s → %+v", raw, p)
+		}
+	}
+	// 非行级必需字段垃圾值 → 归 0 + logWarn 留痕, 不报错不拖垮整行/整批 [P2-②]
+	for _, tc := range []struct {
+		raw string
+		get func(Position) float64
+	}{
+		{`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","availPos":"garbage"}`, func(p Position) float64 { return p.AvailPos }},
+		{`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","avgPx":"garbage"}`, func(p Position) float64 { return p.AvgPrice }},
+		{`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","liqPx":"garbage"}`, func(p Position) float64 { return p.LiquidPrice }},
+		{`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","markPx":"garbage"}`, func(p Position) float64 { return p.MarkPrice }},
+		{`{"instId":"BTC-USDT-SWAP","posSide":"long","pos":"3","mgnRatio":"garbage"}`, func(p Position) float64 { return p.MMR }},
+	} {
+		var p Position
+		if err := json.Unmarshal([]byte(tc.raw), &p); err != nil {
+			t.Fatalf("非行级必需字段垃圾值应宽松归0不报错(P2-② 不拖垮整批): %s → err=%v", tc.raw, err)
+		}
+		if v := tc.get(p); v != 0 {
+			t.Fatalf("非行级必需字段垃圾值应归0(按不可用消费): %s → %v", tc.raw, v)
+		}
+		if p.Size != 3 {
+			t.Fatalf("同行 pos 正常值必须保留: %s → %+v", tc.raw, p)
 		}
 	}
 	// 空串/缺失 = 字段未提供 → 0 且不报错(OKX 常态: 未成交 avgPx=""、无强平价 liqPx="")
@@ -818,11 +838,13 @@ func TestAlgoOrder_带clOrdId(t *testing.T) {
 	drainBucket(ch, 10)
 	c.rateLimit = ch
 
-	if _, err := c.PlaceTriggerOrder("BTC-USDT-SWAP", "sell", "long", "1", "90", "89"); err != nil {
-		t.Fatalf("PlaceTriggerOrder: %v", err)
+	// [P0-3] PlaceTriggerOrder 已硬阻断(51205死路), 不再发算法单请求;
+	// clOrdId 断言改用两笔 PlaceAlgoOrder(两个不同逻辑单)。
+	if _, err := c.PlaceAlgoOrder("BTC-USDT-SWAP", "sell", "long", "1", "105", "106", "88", "87"); err != nil {
+		t.Fatalf("PlaceAlgoOrder#1: %v", err)
 	}
 	if _, err := c.PlaceAlgoOrder("BTC-USDT-SWAP", "sell", "long", "1", "110", "111", "90", "89"); err != nil {
-		t.Fatalf("PlaceAlgoOrder: %v", err)
+		t.Fatalf("PlaceAlgoOrder#2: %v", err)
 	}
 
 	mu.Lock()

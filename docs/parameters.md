@@ -18,24 +18,24 @@
 
 | 参数 | 值 | 位置 | 说明 |
 |---|---|---|---|
-| 入场阈值 `short_p_long` | **0.30** | `model_pack_mtf7b.json` (thresholds.short_p_long, 单行文件); `models/model_pack_mtf7b.json` (thresholds.short_p_long); `configs/config.flex.json:15` (`"thr": 0.3`); 注释 `signal/lr_pack.go:33` | p_long < 0.30 开空 |
+| 入场阈值 `short_p_long` | **0.30** | `model_pack_mtf7b.json` (thresholds.short_p_long, 单行文件); `models/model_pack_mtf7b.json` (thresholds.short_p_long); `configs/config.flex.json:15` (`"thr": 0.3`); 注释 `signal/lr_pack.go:33` | p_long **≤** 0.30 开空 (含边界, 见下方边界口径) |
 | SL 公式 | **SL% = min(sl_atr × ATR14%, sl_cap_pct)** | `signal/lr_router.go:154-157` (`sl := lre.pack.Execution.SLAtr * atrPct`, cap 截断) | 训练端价格单位口径换算回 % |
-| SL 倍数 `sl_atr` | **8** | `model_pack_mtf7b.json` (execution.sl_atr); `models/model_pack_mtf7b.json` (execution.sl_atr); `configs/config.flex.json:19`; 结构体 `signal/lr_pack.go:38` | |
-| 双涨空单门槛 `thr_up` **[S3]** | **0.15** | `configs/config.flex.json`; `lr_short/strategy.go` (`pickThr`) | **裁判=BTC30d 与 本币30d 双涨才收紧** conf>0.85 (E28 OOS: 总利润+103% vs S1+74%, 2.74笔/天; E29: 日线采样保留~90%; 用户理论主张"每币有发言权"落地); 任一未知 fail-open; **须限价maker纪律**(每笔0.069%) |
-| **边界口径 (统一)** | **一律 conf>0.85 严格 > (不含边界)** | `internal/strategies/lr_short/strategy.go` `pickThr` 注释"[边界口径 统一]" | 决策 p<thr ⇔ conf>1−thr, p==thr 拒绝; 回测 conf≥0.85(含边界)与实盘差=浮点零测度。全文档统一写 conf>0.85, 禁止混写 conf≥0.85 |
+| SL 倍数 `sl_atr` | **12** | `model_pack_mtf7b.json` (execution.sl_atr); `models/model_pack_mtf7b.json` (execution.sl_atr); `configs/config.flex.json` (lr_short/funding/lgb_long_r12 exec.sl_atr=12); 结构体 `signal/lr_pack.go:38` | **[P1-H 2026-10-21] 历史判决口径 8 已被 2026-10-07 终审(SL12/TP36)取代**; lr_long X21 另用 16 (见 §1.6) |
+| 双涨空单门槛 `thr_up` **[S3]** | **0.30** | `configs/config.flex.json` (`strategies.lr_short.thr_up`); `lr_short/strategy.go` (`pickThr`); 注释 `internal/config/config.go` (ThrUp) | **[P1-H 2026-10-21 口径刷新] 现役 0.30 = 与基准同(E55 四臂裁决/终审取消涨段收紧), 旧"0.15=conf>0.85"口径作废**; 双涨仅禁急跌放宽(双涨段不走 thr_strong=0.35); thr_up=0 → 双涨全禁(T4); thr_up>thr 会被 New 钳到 thr+logWarn; 裁判=BTC30d 与 本币30d 双涨 (E28 OOS: 总利润+103% vs S1+74%; E29: 日线采样保留~90%); 任一未知 fail-open |
+| **边界口径 (统一)** | **出线 ⇔ p ≤ thr 含边界 ⇔ conf ≥ 1−thr 含边界** | `internal/strategies/lr_short/strategy.go` `pickThr`/`Evaluate` 注释"[边界口径 统一 P2-10]" | **p==thr 出线**(与过线计数 sp≥1−thr 同口径, 10-10 统一, 消 p==thr 计过线却永不出线的缝隙); 旧"严格>不含边界 / conf>0.85"表述是 thr_up=0.15 时代口径, **已作废, 禁止再引用** |
 | 每币30d趋势簿 | 日线35根 | `engine/coin_trend.go` | 启动灌簿(~2min)+每分钟2币轮询; trendFromDaily 已完成日线30天对比(因果) |
-| 急跌段放宽门槛 `thr_strong` | **0.35** | `configs/config.flex.json` (`strategies.lr_short.thr_strong`); `lr_short/strategy.go` (`effThr`) | **[G1]** 池24h<-1% 急跌段 p<0.35 (conf>0.65, 动量延续), 其余 p<0.30; E21 因果回测 (0.80笔/天 +0.132%/笔 PF1.39 6/9段 最差-0.18%) |
-| **[U2] 空头涨段闸** | 仅超高分 | `lr_short/strategy.go` `pickThr` | 涨段 p<0.15(conf>0.85) 才开 (U2 落地 2026-10-01, E22 7/9段+0.115%PF1.32); BTC30d = 已完成日线 vs 30日前 (因果) |
+| 急跌段放宽门槛 `thr_strong` | **0.35** | `configs/config.flex.json` (`strategies.lr_short.thr_strong`); `lr_short/strategy.go` (`effThr`) | **[G1]** 池24h<-1% 急跌段 p≤0.35 (含边界, conf≥0.65, 动量延续), 其余 p≤0.30; **双涨段不放宽**(走 thr_up=0.30); E21 因果回测 (0.80笔/天 +0.132%/笔 PF1.39 6/9段 最差-0.18%) |
+| **[U2] 空头涨段闸** | 双涨(非仅超高分) | `lr_short/strategy.go` `pickThr` | **[P1-H 2026-10-21 口径刷新] 现役 thr_up=0.30=与基准同(E55 终审取消涨段收紧), 涨段不再要求超高分**; 双涨(BTC30d涨 且 本币30d涨)唯一效果=禁急跌放宽; 旧口径"涨段 p<0.15(conf>0.85) 才开(U2 落地 2026-10-01, E22 7/9段+0.115%PF1.32)"已被 E55 取代; BTC30d = 已完成日线 vs 30日前 (因果) |
 | **[G1] 多头三闸** | 0.90 + 共识 + 时段 | `engine/v2_bridge.go` `g1LongBlock` | ①rel12up≥**0.90**(flex thr) ②LR共识 p_up≥**0.6**[E34"必须赞成"] (同bar; 训练段+16→31%/测试+123→130%, 全指标无伤) ③北京21-23禁多 + **BTC30d涨段才开**(未知 fail-closed) |
 | **[G1] BTC30d 因果趋势簿** | 30分钟节流 | `engine/btc_trend.go` | REST 1D×40 (GetCandles 丢未收盘bar=天然因果), trendFromDaily 单测覆盖 |
 | regime 定义 | **全池 24h 收益中位 > 0** | `engine/v2_bridge.go` (`feedRegime`/`poolRegime`/`medianOf`) | trailing 24h 已收盘 5m bar, 无未来函数; 窗口敏感性 6/12/24/48h 结论稳 (plan_robust) |
 | SL 上限 `sl_cap_pct` | **8** | `model_pack_mtf7b.json` (execution.sl_cap_pct); `models/model_pack_mtf7b.json` (execution.sl_cap_pct); `configs/config.flex.json:20`; `signal/lr_pack.go:39` | LEV10 强平距×0.8 |
 | TP 公式 | **TP% = tp_atr × ATR14% (无上限)** | `signal/lr_router.go:159` (`tp := lre.pack.Execution.TPAtr * atrPct`) | |
-| TP 倍数 `tp_atr` | **16** | `model_pack_mtf7b.json` (execution.tp_atr); `models/model_pack_mtf7b.json` (execution.tp_atr); `configs/config.flex.json:21`; `signal/lr_pack.go:40` | root 与 `models/` 副本一致 (deploy_check B3 PASS); exp179 预注册基线口径 (TP12 已否决) |
+| TP 倍数 `tp_atr` | **36** | `model_pack_mtf7b.json` (execution.tp_atr); `models/model_pack_mtf7b.json` (execution.tp_atr); `configs/config.flex.json` (lr_short/funding/lgb_long_r12 exec.tp_atr=36); `signal/lr_pack.go:40` | **[P1-H 2026-10-21] 历史判决口径 16(exp179 预注册)已被 2026-10-07 终审取代(SL12/TP36 宽出场三工具验证)**; lr_long X21 用 24 (见 §1.6); root 与 `models/` 副本一致 (deploy_check B3 PASS) |
 | HOLD `max_hold_min` | **360 min** | `model_pack_mtf7b.json` (execution.max_hold_min); `models/model_pack_mtf7b.json` (execution.max_hold_min); `configs/config.flex.json:22` (`hold_min`); 结构体 `internal/contract/types.go:21`, `signal/lr_pack.go:41` | = 72 × 5m bar (回测 `bt_filters2.py` HOLD_BARS=72) |
-| 杠杆 `lev` | **10** | `model_pack_mtf7b.json` (execution.lev); `models/model_pack_mtf7b.json` (execution.lev); `configs/config.flex.json:4` (`account.leverage`) | |
+| 杠杆 `lev` | **实盘动态 4~15x (conviction 分档)**; `lev=10` 仅回测/旧链口径 | 动态真源 `engine/engine_size.go:83` (`lever := 4.0 + 11.0*conviction`, 硬顶 `maxLeverHard=15.0`, 下限2, 再按合约自身上限截断); pack `execution.lev=10` / `configs/config.flex.json:4` (`account.leverage=10`) | **[P1-I 2026-10-21] 标注**: 开仓杠杆按信号确定性 score 0.5→4x / 1.0→15x 线性映射, 再乘余额/持仓/ATR波动因子; **pack/flex 的 lev=10 只用于回测口径与旧链, 不是实盘杠杆真源**; 强平收窄/保证金兜底见 §2 与 `trade/sl_margin.go` |
 | 成本 `cost_bp` | **21.32 bp/笔** | `model_pack_mtf7b.json` (execution.cost_bp); `models/model_pack_mtf7b.json` (execution.cost_bp); `configs/config.flex.json:6`; 字段定义 `internal/config/config.go:36`, `signal/lr_pack.go:45` | 判赢口径用费后 PF |
-| 仓位 `stake` / `max_pos` | 0.1 / 5 | `model_pack_mtf7b.json` (execution); `configs/config.flex.json:3,5` | 回测不模拟 max_pos (已知近似) |
+| 仓位 `stake` / `max_pos` | 0.1 / 5 | `model_pack_mtf7b.json` (execution); `configs/config.flex.json:3,5` | **`stake` 是死键(§7: 仅透传/日志)**, 实际仓位口径=权益×0.5×强度×余额因子(封顶权益/槽数×0.95); 回测不模拟 max_pos (已知近似) |
 | 同 bar SL/TP 双触发 | **先 SL (保守)** | 回测约定 `scripts/backtest/bt_filters2.py` (bar 内先查 high≥sl_px) | 实盘由单品种单笔出场链决定 |
 
 ## 1.5 空单拦截闸与持仓超时口径 (2026-10-21 落地)
@@ -48,6 +48,17 @@
 | 持仓超时(未声明, 含手动/恢复仓) | **多180min / 空360min**(2026-10-21 用户拍板同口径; HoldFixed 权威值; 重启导入即生效, 已过180的多单会在启动后立刻到点平) | `trade/executor.go` `recoveredHoldMinLong/Short` + 导入路径 `HoldFixed: true` | 修复前恢复仓走旧链(env 360)→手动多单 6h 才平(ISRG/FWDI/IREN 实证) |
 | TP 价可挂单保证(10-21 IRYS事故) | 空单 TP 价钳到 ≥1% 入场价(99% TP); TP=999 保留"不挂止盈"标记但挂单层用极远TP占位(空=1%价/多=2×价)走双腿OCO; **单腿 trigger 路径废止**(OKX 拒 trigger+reduceOnly=51205 必败) | `trade/executor.go` `calcStopsRef` + `placeholderTP`; `okx/client.go` `PlaceTriggerOrder` 留档勿用 | IRYS ATR3.53%→TP=36×ATR=127%→TP价=0→trigger 51205×4→裸奔12s被看门狗强平(开仓58秒被平, -0.6U) |
 
+## 1.6 lr_long X21 出场几何 (2026-10-22 X21 终测落地; [P1-H 2026-10-21] 入档)
+
+| 参数 | 值 | 位置 | 说明 |
+|---|---|---|---|
+| SL 倍数 `sl_atr` | **16** | `configs/config.flex.json` (`strategies.lr_long.exec.sl_atr`); 缺省回填真源 `internal/strategies/lr_long/strategy.go` `x21SLAtr` | SL=min(16×ATR, 8%) 地板 2% (反弹落袋型, 与空侧 12/36 相反) |
+| SL 上限 `sl_cap_pct` | **8** | 同上 (`x21SLCapPct`) | |
+| TP 倍数 `tp_atr` | **24** | 同上 (`x21TPAtr`) | TP=24×ATR 地板 4% |
+| 持仓超时 `hold_min` | **180 min** | 同上 (`x21MaxHoldMin`) | X21 扫参定案 |
+| 带制开多 | 0.65 ≤ p < 0.90 | `internal/strategies/lr_long/strategy.go` `bandOK` (下含上不含) | 746 天 4 仓组合终测 X21=+1651.7% vs 现役 +703.3%; 两时代双正; 0.60 带出局 |
+| **缺省回填 [P2-9]** | exec 缺失/零值 → 上表 16/8/24/180 + logWarn | `internal/strategies/lr_long/strategy.go` `backfillExec` | 防 config 漏键把 TPAtr=0 传下去 = TP 价=入场价(一开仓即"止盈"); 零值=漏键不是"关闭" |
+
 ## 2. 强平收窄 (杠杆定 SL)
 
 | 项 | 值/公式 | 位置 |
@@ -58,18 +69,25 @@
 | 兜底 | `liqDist ≤ 0` 时 SL 压到 0.5% | `trade/executor.go:285-288` |
 | 历史判据 | 20 档汇总: 无条件收窄 -447%, 只在越界时收窄 +976% → 判据是"是否越界", 不是一律打折; 0.95 触发阈值更保守版本已否决 (-523%) | `trade/executor.go:260-278` 注释 |
 
-## 3. 多头策略 (lgb_long / lgb_long_r12, 非本表重点)
+## 3. model pack execution 段真值表 (2026-10-21 刷到实际值)
 
 | pack | sl_atr | sl_cap_pct | tp_atr | max_hold_min | 位置 |
 |---|---|---|---|---|---|
-| `model_pack_mtf7b.json` | 8 | 8 | **16** | **360** | execution 段 (root 与 models/ 副本一致, deploy_check B3 PASS) |
+| `model_pack_mtf7b.json` | **12** | 8 | **36** | **360** | execution 段 (root 与 models/ 副本一致, deploy_check B3 PASS) |
 | `model_pack_lgb_long.json` | 8 | 8 | 24 | 240 | execution 段 (root 与 models/ 副本一致) |
-| `model_pack_lgb_long_rel12.json` | 8 | 8 | 24 | 240 | execution 段 |
+| `model_pack_lgb_long_rel12.json` | **12** | 8 | **36** | **240** | execution 段 (root 与 models/ 副本一致) |
+
+> **[P1-H 2026-10-21 刷表]** 旧表 mtf7b=8/8/16/360、rel12=8/8/24/240 是 exp179/旧多头判决时代值, **已作废**;
+> 现值 = pack `execution` 段实际内容(空侧 2026-10-07 终审 SL12/TP36; rel12 多头回测最优同 12/36)。
+> 策略级覆盖(`configs/config.flex.json` `strategies.*.exec`, 优先于 pack): lr_short/funding_short=12/8/36/360,
+> lgb_long=12/8/36/240, lgb_long_r12=12/8/36/240, **lr_long X21=16/8/24/180(见 §1.6)**。
 
 ## 4. 回测口径与近似
 
-见 `scripts/backtest/README.md`: 21.32bp 成本、SL=min(8×ATR%,8)、TP=16×ATR%、HOLD=72bar、同 bar 先 SL;
+见 `scripts/backtest/README.md`: 21.32bp 成本、HOLD=72bar、同 bar 先 SL;
 已知近似 = 非复利、无 max_pos/冷却/点差、mmr 固定 0.5%。
+**[P1-H 2026-10-21] SL/TP 口径注意**: `bt_filters2.py` 现常量 `SL_ATR=8/TP_ATR=16` 是 **exp179 历史预注册口径(脚本未随终审更新, 不是生产几何)**;
+生产/终审几何 = SL=min(12×ATR%,8)、TP=36×ATR%(lr_short/funding/lgb 相关腿), lr_long X21 = SL=min(16×ATR%,8)、TP=24×ATR%、180min(§1.6)。
 
 ## 5. 已知口径差异 (2026-10-01 盘点)
 
@@ -115,6 +133,87 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 - `frontend/app_v49.js:227` `trade_pnl_pct: '0.00'` 占位初值, 且按百分比消费后端美元口径 (应改用 `trade_pnl_usdt` / `pnl_pct_real`);
 - `/api/trades?limit=100` 的 limit 参数未被后端消费 (`handleTradeHistory` 固定 50);
 - 持仓表 `cost_known` 为假时显示"成本未知"占位分支 (`frontend/index.html` 收益率列)。
+
+## 6. 参数单位表 (2026-10-21 新增 — 每键单位, 单位坑逐个标注)
+
+> **头号坑: `_PCT` 后缀单位不统一** —— 有的键是**小数**(0.12 = 12%), 有的是**百分点**(30 = 30%)。
+> 下表逐键标死单位; 改值/写文档前先看单位列, 禁止按后缀望文生义。键名一律不动, 值不动。
+
+### 6.1 `configs/config.flex.json` `gates.*` (= risk.Config / config.Gates 同键)
+
+| 键 | 现役值 | 单位 | 坑/说明 |
+|---|---|---|---|
+| `side_lock` `conflict_drop` `session` `btc_up_pause_short_on` `loss_cooldown_on` `chase_short_on` `btc_day_long_on` `long_stock_block` `short_dyn_on` | bool | 开关 | false=闸关(跳过放行) |
+| `session_buy` / `session_sell` | "6-23" / "0-24" | **小时窗 "H-H"** | 整点小时(不是 HH:MM); 跨午夜 a>b; ""=off; 坏串 fail-closed |
+| `btc_up_pause_pct` | 2.0 | **百分点** | BTC 日涨 +2% 禁空; **0=off**(P2-3: 旧版 0 会把空单全拦) |
+| `loss_n` | 2 | 笔数 | **死键**(§7) |
+| `loss_bars` | 288 | 根数(5m) | **死键**(§7) |
+| `vol_gate_k` | 0 | 倍数(比率) | BTC 1h 振幅/ATR% > K 停开; 0=off |
+| `chase_short_pct` | 20.0 | **百分点** | 前 6h(72 根 5m)涨幅 > 20% 禁空 |
+| `max_long_pos` | 2 | 个(多单床位) | 0=不限 |
+| `us_open_block` `_summer` `_winter` `_weekend` | 窗口串 | **HH:MM-HH:MM[,..] 北京** | [a,b) 含头不含尾, 可跨午夜; ""=off; 坏串 fail-closed |
+| `us_open_stock_block` `_summer` `_winter` `_weekend` | 窗口串 | 同上 | 同上; weekend 现役 "00:00-24:00"=周末全禁 |
+| `night_mom24_hours` | "23:00-06:00" | 窗口串 | 同上 |
+| `night_mom24_pct` | 3.0 | **百分点** | 24h 涨 3% 夜段禁空; 0=off |
+| `stock_panic_breadth_pct` | 0.7 | **小数(0.7=70%)** | ★ 名字带 _PCT 却是小数; 板块上涨占比上沿; 0=off |
+| `stock_panic_breadth_low_pct` | 0.6 | **小数** | ★ 同上; 毒带下沿; 0=旧单点模式; **必须 < pct**(违者红字+按单点处理) |
+| `short_top_prox_pct` | 0.01 | **小数(0.01=1%)** | ★ 名字带 _PCT 却是小数(距 24h 高点距离); 0=off |
+| `short_pump_mom24_pct` | 45.0 | **百分点** | 24h 涨 45% 禁空; 0=off |
+| `short_block_hours` | "06:00-07:00" | 窗口串 | ""=off |
+| `daily_loss_halt_pct` | 30.0 | **百分点** | 当日亏 ≤ -30%×权益 熔断; 0=off |
+| `short_dyn_cap` | 2 | 个(空单并发) | 0=off |
+| `short_dyn_window` | 10 | 笔数(滚动窗) | 0=off |
+
+### 6.2 `strategies.*` / `account.*` (config.flex.json) 与 pack `execution`
+
+| 键 | 现役值 | 单位 | 坑/说明 |
+|---|---|---|---|
+| `thr` / `thr_hi` / `thr_up` / `thr_strong` | 0.30 / 0.90 / 0.30 / 0.35 | **小数(概率 p_long)** | 出线含边界 p≤thr; `thr_hi` 上限不含 |
+| `funding_short.thr` | 0.001 | **小数(费率)** | 0.001 = 0.1%/8h, 含边界 rate≥thr |
+| `exec.sl_atr` (pack `sl_atr`) | 12 (lr_long=16) | **ATR 倍** | SL=sl_atr×ATR14% |
+| `exec.sl_cap_pct` (pack `sl_cap_pct`) | 8 | **百分点** | SL 上限 8%(价格 %) |
+| `exec.tp_atr` (pack `tp_atr`) | 36 (lr_long=24) | **ATR 倍** | TP=tp_atr×ATR14% |
+| `exec.hold_min` (pack `max_hold_min`) | 360 (lr_long=180, lgb=240) | **分钟** | 360min = 72×5m |
+| `account.stake_pct` / `exec.stake_pct` | 0.1 | 小数 | **死键**(§7) |
+| `account.leverage` / pack `lev` | 10 | 倍 | **仅回测/旧链**; 实盘动态 4~15x(§1) |
+| `account.cost_bp` | 21.32 | **bp/笔** | 回测打包成本(费率+点差+滑点) |
+| `account.max_pos` / pack `max_pos` | 4 / 5 | 个(仓位) | 回测不模拟 max_pos |
+| `account.min_margin` / `min_notional` | 0.1 / 5.0 | **美元** | 保证金/名义下限 |
+
+### 6.3 `config.json` `risk.*` (启动注入 env; 旧链/全局) — MAX_RISK_PCT 坑在此
+
+| 键 | 现役值 | 单位 | 坑/说明 |
+|---|---|---|---|
+| `MAX_RISK_PCT` | 0.12 | **小数(0.12=12%)** | ★ 最大坑: 名字带 _PCT 却是小数; 单笔最坏亏损(含 RISK_SLIP_K 穿仓) ≤ 0.12×权益(`engine/engine_size.go` perTradeRiskGate) |
+| `SL_ABS_CAP` | 6.0 | **百分点** | SL 绝对上限 6%(价格 %; 回测脚本可设 12 还原旧行为) |
+| `ATR_MIN` | 0.05 | **百分点** | ATR%<0.05 不开仓(E37-C3 冻结币禁开) |
+| `MIN_DEV_ATR` | 1.0 | **ATR 倍** | 旧链偏离门槛 |
+| `MAX_DEV_PCT` | 0.5 | **百分点** | |
+| `VETO_H4_MOM_PCT` | 1.0 | **百分点** | |
+| `SHORT_COIN_MOM` | -15.0 | **百分点** | |
+| `SHORT_REGIME_PCT` | -1.5 | **百分点** | |
+| `LONG_GATE_R24` | 999 | **百分点** | 999=off |
+| `LONG_GATE_DD` | 3 | **百分点**(距 30 根高点回撤 %) | |
+| `LONG_GATE_BARS` | 18 | **根数(4H)** | |
+| `TRADE_HOURS` `_BUY` `_SELL` | "6-23" / "6-23" / "0-24" | **小时窗 "H-H"** | 旧链时段 |
+| `ALLOW_SHORT` | true | 开关 | |
+| `HOLD_SCALE` | 0.75 | **倍数** | 半死键(§7) |
+| `TP_ATR` | 1 | **倍数** | v2 链死键(§7) |
+| `VOL_GATE_K` | 2.5 | **倍数** | 与 gates.vol_gate_k 同义(env 通道) |
+
+## 7. 死键/半死键清单 (2026-10-21 盘点 — 改配置前先查这里)
+
+| 键 | 位置 | 状态 | 实际生效口径 |
+|---|---|---|---|
+| `margin_per_pos_pct` (0.5) | `config.json`; `engine/engine_types.go:41` | **死键**([P1-5 已弃用], 仅兼容保留, 代码不读) | 实际 sizing: `targetPerPos = 总权益 × 0.5`(硬编码, `engine/engine_scan.go` 2026-10-01 拍板)×强度×余额因子, 再被"权益/槽数×0.95"封顶 ≈ 19% 权益/仓 |
+| `account.stake_pct` / `exec.stake_pct` (0.1) | `configs/config.flex.json`; `internal/contract/types.go` ExecParams.StakePct | **死键**(仅透传/日志, 全工程无消费方) | 同上行(0.5 硬编码口径)。注意 `engine/engine_scan.go:340`/`engine_size.go:394` 注释仍写"权益×10%"= 旧口径, 以代码 0.5 为准 |
+| `gates.loss_n` / `gates.loss_bars` | `configs/config.flex.json`; `internal/risk/gate.go` | **死键**(闸不读; [P1-D3] 仅文档) | 冷却生效值 = `trade/executor` env `LOSS_STREAK_N`(默认2)/`CD_H`(默认24h) 写入 st.CdUntil/st.Held |
+| `risk.TP_ATR` (env, 1) | `config.json` risk 段; 读点 `signal/multi_strategy.go:554` | **v2 链死键**(仅旧链 mr/multi_strategy 读) | v2 链 TP = `exec.tp_atr`×ATR14% (`signal/lr_router.go:159`) |
+| `risk.HOLD_SCALE` (0.75) | `config.json` risk 段; `trade/executor.go` holdMaxMinFor | **半死键**: 策略声明值(HoldFixed=true, lr_long/lr_short/funding)不吃它; 仅旧链/未声明仓走 ATR分桶→HOLD_SCALE→MAX_HOLD_MIN env | v2 链超时 = 策略 `exec.hold_min`(HoldFixed 权威, §1.5) |
+| `MinMarginUsd` (3.0) | `engine/constants.go:22` | **死键**(仅文档参考值, 全工程无代码引用) | 真实下限 = portfolio.Config.MinMargin/MinNotional (`account.min_margin`/`min_notional`) |
+| `TP_ATR_MULT_SHORT` | `signal/signal.go:299` env | 旧链 env(死键于 v2) | 同 `risk.TP_ATR` |
+| `config.symbols` (117 币) | `config.json` | **死键**(LR 模式无条件被 pack.CoinList() 覆盖) | §0 币池真源 |
+| `sym_pool_150.json` | 仓库根 | **死键**(运行时无 .go 引用) | deploy_check 降 INFO |
 
 ## 维护规则
 

@@ -133,6 +133,18 @@ type instEntry struct {
 var clOrdIDSeq int64
 
 // newClOrdID 生成单调唯一幂等键（纯数字 ≤32 位，符合 OKX 约束）。
+//
+// ⚠️ [P0-3 存疑项·幂等键不覆盖调用方级重试] 本函数只保证「同一次 placeOrder 调用内
+// doRequest 的网络级重试复用同一 id」(body 构造时生成一次)。但 trade/executor.go 的
+// 51004 降级路径在【调用方级】失败重试时会换新 clOrdId 重新下单 —— 若那次"失败"其实
+// 是超时假失败(请求已到 OKX 且已成交, 只是响应丢了), 换新 id 再下一笔 = 幂等去重失效
+// → 同一逻辑单双开双倍仓位。本文件不改 executor(归另一路), 此处留档风险与建议方案:
+//
+//	建议A(推荐): 调用方级重试必须复用同一 clOrdId —— 重试前把首次生成的 id 传回来,
+//	  同 id 重发时 OKX 幂等去重, 不会双开;
+//	建议B: 换新 id 前先 GetOrder(clOrdId=旧id) 查实首单状态(live/filled/canceled),
+//	  已成交/挂中则不再重下, 只对确无记录的单换新 id;
+//	建议C: 超时假失败一律先查 fills/GetOrder 再决定重下, 不以"超时=没成交"为前提。
 func newClOrdID() string {
 	n := atomic.AddInt64(&clOrdIDSeq, 1)
 	return fmt.Sprintf("%d%06d", time.Now().UnixNano(), n%1000000)
@@ -1366,6 +1378,10 @@ func (c *Client) GetBalance() (*Balance, error) {
 }
 
 // GetPositions 获取持仓
+// [P2-② 修复] 逐行解析: 单行字段垃圾值不再拖垮整批(旧实现 Data []Position 整包
+// Unmarshal, 任一行解析失败 → 整个 GetPositions 报错 → 全部持仓"看不见"→ 裸奔/对账失明)。
+// 新契约: 单行失败丢弃该行 + logError 留痕, 保留其余行; 仅【全部行都失败】才返回错误
+// (全失败还返回空列表 = 谎报"无持仓", 比报错更危险)。
 func (c *Client) GetPositions(instType string) ([]Position, error) {
 	path := fmt.Sprintf("/api/v5/account/positions?instType=%s", instType)
 	data, err := c.doSyncRequest("GET", path)
@@ -1373,8 +1389,8 @@ func (c *Client) GetPositions(instType string) ([]Position, error) {
 		return nil, err
 	}
 	var resp struct {
-		Code string     `json:"code"`
-		Data []Position `json:"data"`
+		Code string            `json:"code"`
+		Data []json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return nil, err
@@ -1385,11 +1401,21 @@ func (c *Client) GetPositions(instType string) ([]Position, error) {
 	// [P2-⑤] 过滤空仓行: OKX 对刚平掉的仓位仍返回 pos=0&availPos=0 的残留行,
 	// 调用方拿它当"有仓"会反复对账/尝试平仓。pos/availPos 双 0 才丢(任一非 0 保留)。
 	out := make([]Position, 0, len(resp.Data))
-	for _, ps := range resp.Data {
+	failed := 0
+	for i, raw := range resp.Data {
+		var ps Position
+		if err := json.Unmarshal(raw, &ps); err != nil {
+			failed++
+			logError("client", "[okx][P2-②] GetPositions 第%d/%d行解析失败, 丢弃该行保留其余行: %v (raw=%s)", i+1, len(resp.Data), err, string(raw))
+			continue
+		}
 		if ps.Size == 0 && ps.AvailPos == 0 {
 			continue
 		}
 		out = append(out, ps)
+	}
+	if len(resp.Data) > 0 && failed == len(resp.Data) {
+		return nil, fmt.Errorf("GetPositions 全部 %d 行解析失败(响应格式异常), 拒绝谎报空持仓: %s", failed, string(data))
 	}
 	return out, nil
 }
@@ -1452,8 +1478,18 @@ func (c *Client) checkMinNotional(instID, sz, px string) error {
 //	strings.Contains(err, "59102"/"51008"/"51115"/"51400"/"51121"/"51004"...) 分支
 //	降档/拉黑/拆单/查 fills; 外层 code 非 "0" 保持旧格式 "OKX API error: <raw>"。
 //
-// idemCodes: 视为【幂等成功】的 sCode(如撤单 51603=单不存在、51169=无仓可减/已了结),
-// 命中返回 nil。注意 51400(已成交/已撤/不存在 —— 可能其实已成交!)不在白名单:
+// idemCodes: 视为【幂等成功】的 sCode(如撤单 51603=单不存在、51169=无仓可减/已了结)。
+// 【P0-3 修复】幂等白名单必须扫完 resp.Data 全部行才能判成功:
+// 旧实现在第一行命中白名单时就 return nil, 把同批后续行的真实拒单一起吞掉
+// (批量撤单 [51603,51008] → 被当全成功, 51008 保证金不足的真实拒单消失);
+// 且旧实现把空 sCode 当成功放行(响应格式异常被当已成交)。新契约:
+//
+//	① 逐行扫完整个 data: 仅当【全部】非零 sCode 都命中幂等白名单才返回 nil;
+//	② 任一行出现非幂等 sCode → 返回含该行 sCode/sMsg 的错误(串格式不变,
+//	   调用方 strings.Contains(err,"51008"/"51400"...) 契约不破坏);
+//	③ 任一行 sCode 为空 → 判为响应格式异常返回错误(留痕, 绝不等于成功)。
+//
+// 注意 51400(已成交/已撤/不存在 —— 可能其实已成交!)不在白名单:
 // 必须保留错误串让调用方 strings.Contains(err, "51400") 查 fills 确认(见 executor
 // KAITO 8/19 实证: 当"已撤"吞掉 → 幽灵删除 → 看门狗误杀/裸奔)。
 func checkOrderResp(data []byte, ctx string, idemCodes ...string) error {
@@ -1471,17 +1507,35 @@ func checkOrderResp(data []byte, ctx string, idemCodes ...string) error {
 	if resp.Code != "0" || len(resp.Data) == 0 {
 		return fmt.Errorf("OKX API error: %s", string(data))
 	}
+	// [P0-3] 先扫完所有行收集结果, 不允许命中白名单就提前 return 吞掉后面的拒单。
+	badSCode, badSMsg := "", ""
 	for _, d := range resp.Data {
-		if d.SCode == "" || d.SCode == "0" {
+		if d.SCode == "0" {
 			continue
 		}
-		for _, idem := range idemCodes {
-			if d.SCode == idem {
-				logInfo("client", "[okx][P0-A1] %s sCode=%s 命中幂等白名单, 视为成功: %s", ctx, d.SCode, d.SMsg)
-				return nil
+		if d.SCode == "" {
+			// 空 sCode = 双层错误码结构缺失(格式异常), 不能当成功放行。
+			logError("client", "[okx][P0-3] %s 响应行缺 sCode(格式异常), 拒绝按成功放行: %s", ctx, string(data))
+			return fmt.Errorf("%s响应格式异常: data行缺sCode, 不当成功 (raw=%s)", ctx, string(data))
+		}
+		idem := false
+		for _, code := range idemCodes {
+			if d.SCode == code {
+				idem = true
+				break
 			}
 		}
-		return fmt.Errorf("%s失败: sCode=%s sMsg=%s (raw=%s)", ctx, d.SCode, d.SMsg, string(data))
+		if idem {
+			logInfo("client", "[okx][P0-A1] %s sCode=%s 命中幂等白名单, 视为成功: %s", ctx, d.SCode, d.SMsg)
+			continue
+		}
+		// 记住第一处真实拒单, 继续扫完剩余行(留痕完整), 扫完统一报错。
+		if badSCode == "" {
+			badSCode, badSMsg = d.SCode, d.SMsg
+		}
+	}
+	if badSCode != "" {
+		return fmt.Errorf("%s失败: sCode=%s sMsg=%s (raw=%s)", ctx, badSCode, badSMsg, string(data))
 	}
 	return nil
 }
@@ -1686,50 +1740,20 @@ func (c *Client) GetOrderState(instID, ordID string) (string, float64, float64, 
 //	若将来必须用: 先实弹验证该账户/模式下 trigger 是否收 reduceOnly, 再决定去掉 reduceOnly 的残余风险
 //	(净仓模式下仓位消失后触发会反向开仓, 比裸奔更糟, 不接受)。
 //
-// 【2026-08-19 Fix】OKX API 字段名修正：
+// 【2026-10-21 P0-3 硬阻断】警示注释挡不住调用: 本函数开头直接返回错误, 不发任何请求。
+// 任何再踩此路径的调用都会立刻拿到 "51205死路禁止调用" 错误并留痕 logError,
+// 而不是又一次 51205 拒单后裸奔。函数保留(不删)以容忍仍引用它的代码编译通过;
+// 保护单一律走 PlaceAlgoOrder(双腿 OCO + 极远TP占位)。
+//
+// 【2026-08-19 Fix】OKX API 字段名修正（历史留档, 已被硬阻断不再生效）：
 // trigger 单的正确字段名是 triggerPx / orderPx，不是 slTriggerPx / slOrdPx。
 // slTriggerPx / slOrdPx 只用于 oco (ordType=oco)。
 // 旧代码传错字段名 → OKX 找不到 triggerPx → 返回 51000 "Parameter triggerPx error"。
 func (c *Client) PlaceTriggerOrder(instID, side, posSide, sz, slTriggerPx, slOrdPx string) (*AlgoOrderResult, error) {
-	body := map[string]string{
-		"instId":    instID,
-		"tdMode":    "isolated",
-		"side":      side,
-		"posSide":   posSide,
-		"ordType":   "trigger",
-		"sz":        sz,
-		"triggerPx": slTriggerPx,
-		"orderPx":   slOrdPx,
-		// [2026-10-11 防扫针] SL 触发基准=标记价(原默认 latest=最新价)。
-		//   薄盘口单交易所扎针(实证 CHIP 10-11: 最新价0.07199针尖扫掉SL, 标记价根本没动,
-		//   砸回0.069后仓位已没了, 白亏10.9U)。强平本身按标记价判 -> SL与强平同一把尺,
-		//   SL又挂在0.85x保守强平距内侧 -> 标记价真砸时先触SL后强平, 语义不变。
-		//   真行情标记价慢半拍, 晚出场成本待全历史复核(回滚点: 本行)。
-		"triggerPxType": "mark",
-		"stpMode":       "cancel_taker",
-		// [P1-②] 保护单必须 reduce-only: 触发时只减仓绝不开新仓。
-		// 净仓模式下若仓位已被 OCO/强平/手动平掉, 普通 trigger 触发会【反向开仓】,
-		// reduceOnly=true 时 OKX 拒绝此类挂单(51169)或触发即弃, 消灭反向裸仓。
-		"reduceOnly": "true",
-		// [审计#45] 算法单同样带幂等键
-		"clOrdId": newClOrdID(),
-	}
-	data, err := c.doRequest("POST", "/api/v5/trade/order-algo", body)
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Code string            `json:"code"`
-		Data []AlgoOrderResult `json:"data"`
-	}
-	if err := json.Unmarshal(data, &resp); err != nil {
-		return nil, err
-	}
-	// [P0-A1] 双层错误码: code=0 只是受理, 拒单成败看 data[0].sCode
-	if err := checkOrderResp(data, "保护单(trigger)"); err != nil {
-		return nil, err
-	}
-	return &resp.Data[0], nil
+	// [2026-10-21 P0-3 硬阻断] 51205 死路: trigger+reduceOnly 必被 OKX 拒(实测4/4),
+	// 留档函数禁止再被调用。返回错误而非 panic: 调用方按失败路径处理即可, 不得带崩引擎。
+	logError("client", "[okx][P0-3] PlaceTriggerOrder 被硬阻断(51205死路禁止调用): %s %s %s sz=%s", instID, side, posSide, sz)
+	return nil, fmt.Errorf("51205死路禁止调用: PlaceTriggerOrder(trigger+reduceOnly) 必被OKX拒(sCode 51205), 保护单走 PlaceAlgoOrder 双腿OCO(极远TP占位); 本函数仅留档")
 }
 
 // PlaceAlgoOrder OCO止损止盈单

@@ -76,6 +76,11 @@ func (e *Engine) RunDual(g Grid) Report {
 	heldMap := map[string]bool{}
 	cdMap := map[string]int64{}
 	longCnt := 0 // [F3] 多单在仓数 (max_long_pos 闸读)
+	// [P2-③ 2026-10-21 回测快照灌数] 旧快照不灌 ShortCount/RecentPnls/DayPnl/SymTopDist24h
+	//	→ 动态空闸/日亏熔断/贴顶禁空在回测里恒 fail-open。以下簿记补齐(见各喂点注释)。
+	shortCnt := 0                     // 空单在仓数 (short_dyn_cap 闸读)
+	recentPnls := []float64{}         // 最近已实现盈亏(≤16笔, 旧→新; short_dyn_cap 滚动窗读)
+	dayPnlU := map[int64]float64{}    // 当日(CST自然日)已实现盈亏 (daily_loss_halt 闸读)
 	var curDay int64 = -1
 	var btcOpen, btcPx float64
 
@@ -112,6 +117,17 @@ func (e *Engine) RunDual(g Grid) Report {
 		cdMap[sym] = cd[p.ci] // [F3] 闸可见
 		if p.side == contract.SideBuy {
 			longCnt--
+		} else {
+			shortCnt-- // [P2-③] 动态空闸 ShortCount
+		}
+		// [P2-③] 日亏熔断/动态空闸喂点: pnlU = pnl×权益 = 实盘 U 的同义量(sim 归一化基数)。
+		//	日亏熔断比较 DayPnl <= -pct/100×Equity 两边同尺度; 动态空闸只判均值符号 —— 均与实盘同判。
+		//	日界 = CST 自然日(与 dailyLossHaltGate 的 AsiaShanghai "2006-01-02" 同边界)。
+		pnlU := pnl * rep.Equity
+		dayPnlU[cstDayMs(g.TL[ti])] += pnlU
+		recentPnls = append(recentPnls, pnlU)
+		if len(recentPnls) > 16 { // 实盘 executor 同款: 只留最近 16 笔(旧→新)
+			recentPnls = append([]float64(nil), recentPnls[len(recentPnls)-16:]...)
 		}
 	}
 
@@ -216,7 +232,17 @@ func (e *Engine) RunDual(g Grid) Report {
 				Held: heldMap, CdUntil: cdMap, // [F3] 闸可见(按币名, 原恒空=loss_cooldown 恒死)
 				BtcDayOpen: btcOpen, BtcPrice: btcPx, Equity: rep.Equity,
 				LongCount: longCnt, // [F3] max_long_pos 闸
-				SymChg24h:          map[string]float64{},
+				// [P2-③ 2026-10-21 回测快照灌数] 以下三项原缺 → 动态空闸/日亏熔断回测恒 fail-open:
+				ShortCount: shortCnt,                    // 空单在仓数 (short_dyn_cap 闸)
+				RecentPnls: recentPnls,                  // 滚动战绩(≤16笔, 旧→新; short_dyn_cap 窗口)
+				DayPnl:     dayPnlU[cstDayMs(g.TL[ti])], // 当日(CST)已实现盈亏 (daily_loss_halt 闸)
+				// HaltDay [P2-③] sim 无状态落盘, 恒 "" —— 熔断仍被闸的活体越线分支(②DayPnl<=-pct%×Equity)
+				//   逐 bar 拦住; 与实盘唯一差异 = 当日亏回补到线上方后 sim 恢复开仓、实盘(HaltDay 落盘)继续
+				//   熔断至次日 —— 已知偏差, fail-open 方向(回测略宽于实盘), 不新增拦截。
+				SymChg24h: map[string]float64{},
+				// SymTopDist24h [P2-③] 贴顶禁空供数: 只在空头候选按需填(闸只读 sell, 多头恒放行),
+				//   缺币=无数据 fail-open, 与实盘 topDist24hSnapshot 同语义。
+				SymTopDist24h: map[string]float64{},
 			}
 			if ti >= 288 { // [F3] night_mom24 闸: 因果 24h 涨幅(当前 vs 288 根 5m 前, 无未来函数)
 				if ref, cur := g.GV[ti-288][ci], g.GV[ti][ci]; ref > 0 && cur > 0 {
@@ -236,6 +262,11 @@ func (e *Engine) RunDual(g Grid) Report {
 				}
 			}
 			if !btcPause && g.ShortPV[ti][ci] <= e.ThrS {
+				// [P2-③] 贴顶禁空供数: dist=(high24-px)/px, 与 engine.topDist24hSnapshot 同口径
+				//   (288 根滚动高点 vs 当前价); 数据不足不入表 → 闸 fail-open(与实盘缺数据同语义)。
+				if d, ok := topDist24h(g, ci, ti); ok {
+					st.SymTopDist24h[symOf(g, ci)] = d
+				}
 				sig := &contract.Signal{Strategy: "lr_short", Side: contract.SideSell, Symbol: symOf(g, ci), Score: 1 - g.ShortPV[ti][ci], Ts: g.TL[ti]}
 				var ok bool
 				if e.Pipe != nil {
@@ -269,6 +300,8 @@ func (e *Engine) RunDual(g Grid) Report {
 			heldMap[symOf(g, c.ci)] = true // [F3] 闸可见
 			if c.side == contract.SideBuy {
 				longCnt++
+			} else {
+				shortCnt++ // [P2-③] 动态空闸 ShortCount
 			}
 			dayCnt[dk]++
 		}
@@ -285,6 +318,36 @@ func symOf(g Grid, ci int) string {
 		return g.Symbols[ci]
 	}
 	return fmt.Sprintf("c%d", ci)
+}
+
+// cstDayMs [P2-③ 2026-10-21] CST(UTC+8) 自然日键 —— 与 dailyLossHaltGate 的 AsiaShanghai
+//	"2006-01-02" 同边界(DayPnl 按 CST 自然日累计, 不能用 UTC 日界, 差 6 小时会切错熔断日)。
+func cstDayMs(ms int64) int64 {
+	return (ms + 8*3600*1000) / 86400000
+}
+
+// topDist24h [P2-③ 2026-10-21] 距 24h 高点距离 dist=(high24-px)/px, 与 engine.topDist24hSnapshot
+//	同口径: high24 = 近 288 根(含当前, 24h=288×5m)最高 High, px = 当前 Close。
+//	数据不足(px<=0 或 hi<=0)返回 ok=false → 闸按缺数据 fail-open(与实盘同语义)。
+func topDist24h(g Grid, ci, ti int) (float64, bool) {
+	px := g.GV[ti][ci]
+	if px <= 0 {
+		return 0, false
+	}
+	start := ti + 1 - 288
+	if start < 0 {
+		start = 0
+	}
+	hi := 0.0
+	for i := start; i <= ti; i++ {
+		if g.GH[i][ci] > hi {
+			hi = g.GH[i][ci]
+		}
+	}
+	if hi <= 0 {
+		return 0, false
+	}
+	return (hi - px) / px, true
 }
 
 // barsOf [F3/F4 2026-10-10] 给闸合成 C5m: 截至 ti 的【因果】近 lookback 根(含 ti, 不含其后任何 bar)。

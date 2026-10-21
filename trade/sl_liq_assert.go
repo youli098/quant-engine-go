@@ -94,6 +94,7 @@ func (e *Executor) clampSLConservative(symbol string, leverage int, slPct float6
 //   - 第一段:   min(slPct, 0.95×liqDist)            (= clampSLTarget, 其 minSL 抬升分支恒不触发)
 //   - 第二段:   min(·, max(0.2, 0.85×保守强平距))     (= clampSLConservative → slSafetyCap)
 //   - liqDist<=0: 实仓返回 0.5 (clampSLToLiquidation 兜底), 这里同值
+//
 // mmr<=0(查不到): 实仓跳过杠杆封顶并按 mmr=0 走钳制, 这里逐位同款。
 func previewFinalSLFrom(mmr float64, leverage int, slPct float64) (int, float64) {
 	if leverage <= 0 || slPct <= 0 {
@@ -282,7 +283,7 @@ func (e *Executor) retightenSLAgainstLiq(sym string, pos *Position, liqPx float6
 			logWarn("executor", "[SL越界] %s 撤旧OCO失败(algoId=%s): %v, 仍尝试挂新OCO(PlaceOCOWithPrice含查重)", sym, algoID, cerr)
 		}
 	}
-	newAlgo, reused := e.placeOCOWithPrice(sym, side, sz, newSL, tp)
+	newAlgo, reused, placedTP := e.placeOCOWithPrice(sym, side, sz, newSL, tp)
 	e.mu.Lock()
 	if cur2, ok2 := e.positions[sym]; ok2 && cur2 == pos {
 		switch {
@@ -296,6 +297,9 @@ func (e *Executor) retightenSLAgainstLiq(sym string, pos *Position, liqPx float6
 		case newAlgo != "":
 			pos.AlgoID = newAlgo
 			pos.StopLoss = newSL
+			// [P0-2 占位TP语义] 换挂的是"本次实际挂单"的TP腿: 占位腿 placedTP=0 = 不挂止盈,
+			// 本地记录必须同步存 0, 否则占位价/旧TP 冒充真实止盈(读回路径全失真)。
+			pos.TakeProfit = placedTP
 		default:
 			// 没换成(限流/查重失败/被撤) → 标记交看门狗确认真实保护状态
 			pos.NeedsStopGuard = true

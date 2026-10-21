@@ -23,10 +23,16 @@ import (
 	"net/url"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"quant-engine/internal/contract"
 )
+
+// newSignal 信号构建入口(可注入, 测试用): 与 contract.NewSignal 同签名。
+//
+//	[P2-8] 注入失败实现即可验证 fired 回滚路径(与 FetchFn 注入同一测试惯例)。
+var newSignal = contract.NewSignal
 
 // FetchFn 拉取某合约最近一次已结算费率 (可注入假实现做行为级测试)
 type FetchFn func(instId string) (rate float64, fundingTime int64, err error)
@@ -45,9 +51,11 @@ type Strategy struct {
 
 	mu    sync.Mutex
 	cache map[string]fundInfo
-	fired map[string]int64 // symbol -> 已触发的 fundingTime
+	fired map[string]int64 // symbol -> 已触发的 fundingTime (确认=NewSignal 成功后生效, 见 Evaluate)
 	seen  map[string]bool  // 队列去重
 	queue chan string
+
+	sigFail atomic.Int64 // [P2-8] 信号构建失败计数(计数告警; 回滚不烧周期, 但持续失败必须可见)
 }
 
 // New thr=费率阈值(小数, 0.001=0.1%/8h, 含边界); fetch=nil 时用 DefaultFetch
@@ -90,22 +98,30 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	if !(info.Rate >= s.thr) {
 		return nil
 	}
-	// ② 每费率周期只触发一次
+	// ② 每费率周期只触发一次: fired 的【生效】写入以 NewSignal 成功为准(失败 delete 回滚+计数告警),
+	//   本结算周期不因一次信号构建失败被烧掉(下轮可重试)。此处先置占位仅防并发扫描同周期双发。
 	s.mu.Lock()
 	if s.fired[ctx.Symbol] == info.Ft {
 		s.mu.Unlock()
 		return nil
 	}
-	s.fired[ctx.Symbol] = info.Ft
+	s.fired[ctx.Symbol] = info.Ft // 占位(P2-8: 成功即生效, 失败回滚)
 	s.mu.Unlock()
 
 	score := math.Min(info.Rate/(2*s.thr), 1.0)
 	reason := fmt.Sprintf("费率=%.4f%%/8h >= %.3f%% (fundingTime=%d)", info.Rate*100, s.thr*100, info.Ft)
 	logInfo("funding_short", "[费率信号] %s %s score=%.3f", ctx.Symbol, reason, score)
-	sig, err := contract.NewSignal(s.Name(), contract.SideSell, ctx.Symbol, contract.SideSell,
+	sig, err := newSignal(s.Name(), contract.SideSell, ctx.Symbol, contract.SideSell,
 		score, s.exec, reason, ctx.NowMs, ctx.Price)
 	if err != nil {
-		logWarn("funding_short", "[费率信号] %s 信号构建失败: %v", ctx.Symbol, err)
+		// [P2-8] fired 回滚: 信号没真正出 = 本周期不算已触发, 撤销占位让下轮可重试; 计数告警留痕。
+		s.mu.Lock()
+		if s.fired[ctx.Symbol] == info.Ft {
+			delete(s.fired, ctx.Symbol)
+		}
+		s.mu.Unlock()
+		n := s.sigFail.Add(1)
+		logWarn("funding_short", "[费率信号] %s 信号构建失败(累计%d次, fired已回滚不烧周期): %v", ctx.Symbol, n, err)
 		return nil
 	}
 	return sig

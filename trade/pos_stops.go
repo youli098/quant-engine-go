@@ -62,6 +62,12 @@ func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
 
 // LoadPosStopsAt 按开仓时刻读回原止损止盈。
 // filledAt 与记录时刻差 >30min 视为串仓(同币旧记录), 返回 false 由调用方走默认值。
+// [P2-① 修复] filledAt 零值(开仓时刻未知)不再整体旁路串仓防线:
+//   旧实现在 filledAt.IsZero() 时直接跳过偏差校验 → 任意陈旧同币记录(几天前的仓)
+//   都能套到新仓头上 = 30min 串仓防线整体失效。新行为: 零值降级为保守校验 ——
+//   仅认【记录落盘时刻距今 ≤30min】的记录(OCO 挂单落盘≈开仓时刻, 新记录才可能是
+//   这个仓的), 超期一律拒绝走默认值; 并 logWarn 留痕。
+//   (调用方在 trade/executor.go 与 engine/, 本路禁改, 零值告警在此函数内发出。)
 func (e *Executor) LoadPosStopsAt(symbol string, filledAt time.Time) (float64, float64, bool) {
 	if e == nil || symbol == "" {
 		return 0, 0, false
@@ -72,7 +78,16 @@ func (e *Executor) LoadPosStopsAt(symbol string, filledAt time.Time) (float64, f
 	if !ok || r.SL <= 0 {
 		return 0, 0, false
 	}
-	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+	if filledAt.IsZero() {
+		logWarn("executor", "[止损原值] %s filledAt零值(开仓时刻未知), 降级保守校验: 仅认落盘距今≤%dmin的记录(ts=%d)",
+			symbol, posStopsMaxSkewSec/60, r.Ts)
+		if math.Abs(float64(r.Ts-time.Now().Unix())) > posStopsMaxSkewSec {
+			logWarn("executor", "[止损原值] %s 记录落盘距今超%dmin且开仓时刻未知, 按串仓拒绝(走默认值)", symbol, posStopsMaxSkewSec/60)
+			return 0, 0, false
+		}
+		return r.SL, r.TP, true
+	}
+	if math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
 		return 0, 0, false
 	}
 	return r.SL, r.TP, true

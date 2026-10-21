@@ -46,6 +46,7 @@ func New(short *lr_short.Strategy, packPath string, lo, hi float64, exec contrac
 		logWarn("lr_long", "[lr_long] thr_hi=%.4f <= thr=%.4f 会永不开单, 钳制为不封顶 —— 请修 config", hi, lo)
 		hi = 0
 	}
+	exec = backfillExec(exec)
 	s := &Strategy{short: short, exec: exec, lo: lo, hi: hi}
 	if short == nil {
 		// 回退路径需要自己的 pack (lr_short 未启用时)
@@ -56,6 +57,41 @@ func New(short *lr_short.Strategy, packPath string, lo, hi float64, exec contrac
 		s.pack = p
 	}
 	return s, nil
+}
+
+// X21 审定出场几何(扫参定案, config 漏键/写 0 时的缺省回填真源):
+//
+//	SL=min(16×ATR, 8%) 地板 2% / TP=24×ATR 地板 4% / 180min 超时(反弹落袋型, 与空侧相反)。
+const (
+	x21SLAtr      = 16.0
+	x21SLCapPct   = 8.0
+	x21TPAtr      = 24.0
+	x21MaxHoldMin = 180
+)
+
+// backfillExec [P2-9 缺省回填] exec 字段缺失/零值逐字段回填 X21 审定几何并 logWarn 留痕。
+//
+//	why: config 漏写 tp_atr 时旧实现直接把 TPAtr=0 传下去 → TP=0×ATR=0 = TP 价=入场价, 一开仓即"止盈"
+//	(或走极远占位), 出场几何整个失真。零值=漏键, 不是合法配置(0 无"关闭"语义), 一律回填。
+//	StakePct/MaxPosHint 不在此回填: 仓位口径走全局(engine sizing), 0 有"用全局槽"语义。
+func backfillExec(exec contract.ExecParams) contract.ExecParams {
+	if exec.SLAtr <= 0 {
+		logWarn("lr_long", "[lr_long] exec.sl_atr 缺失/为0, 回填 X21 审定值 %.0f —— 请补 config", x21SLAtr)
+		exec.SLAtr = x21SLAtr
+	}
+	if exec.SLCapPct <= 0 {
+		logWarn("lr_long", "[lr_long] exec.sl_cap_pct 缺失/为0, 回填 X21 审定值 %.0f —— 请补 config", x21SLCapPct)
+		exec.SLCapPct = x21SLCapPct
+	}
+	if exec.TPAtr <= 0 {
+		logWarn("lr_long", "[lr_long] exec.tp_atr 缺失/为0, 回填 X21 审定值 %.0f (防 TP=入场价) —— 请补 config", x21TPAtr)
+		exec.TPAtr = x21TPAtr
+	}
+	if exec.MaxHoldMin <= 0 {
+		logWarn("lr_long", "[lr_long] exec.hold_min 缺失/为0, 回填 X21 审定值 %d —— 请补 config", x21MaxHoldMin)
+		exec.MaxHoldMin = x21MaxHoldMin
+	}
+	return exec
 }
 
 func (s *Strategy) Name() string              { return "lr_long" } // 侧锁: _long 后缀 → SideBuy (contract.strategySideOf)

@@ -18,10 +18,12 @@ func logWarn(module, format string, args ...interface{}) {
 type Strategy struct {
 	pack      *LRPack
 	exec      contract.ExecParams
-	thr       float64 // p_long < thr → sell (基准: 平稳/弱跌)
+	thr       float64 // p_long <= thr → sell (含边界; 基准: 平稳/弱跌)
 	thrStrong float64 // [G1] 急跌段(池24h<-1%)放宽门槛; 0=关闭
-	thrUp     float64 // [S3] 双涨(BTC30d涨 且 本币30d涨)空单门槛(超高分); 0=双涨全禁(T4)。
+	thrUp     float64 // [S3] 双涨(BTC30d涨 且 本币30d涨)空单门槛; 0=双涨全禁(T4)。
 	//   [真话] 不是"BTC涨段禁空": 涨段硬禁已删, 空头方向性裁判唯一入口=pickThr 双涨收紧。
+	//   [P2-11 口径刷新] 现役 thr_up=0.30 = 与基准同(E55 终审取消涨段收紧), 双涨仅禁急跌放宽;
+	//   旧注释"现役0.15=conf>0.85"是 0.15 时代口径, 已作废。
 
 	lastPMu sync.Mutex
 	lastP   map[string]lastPRec
@@ -34,13 +36,16 @@ type lastPRec struct {
 }
 
 // pickThr [S3 2026-10-01] 空单门槛三态 (裁判=BTC30d 与 本币30d 双涨才收紧):
-//   upBoth=true: thrUp<=0 → 全禁(T4); thrUp>0 → 收紧到 thrUp (现役0.15=conf>0.85 严格>, 不得放宽于基准)。
-//   upBoth=false/未知: 基准 effThr (急跌 thrStrong=0.35, 其余 0.30)。
-//   E28: 该"每币有发言权"设计是用户理论主张, OOS总利润+103% vs S1 +74%; E29: 日线采样保留~90%效果。
-//   非涨段/趋势未知: effThr (急跌 thrStrong=0.35, 其余 thr=0.30; 未知 fail-open)。
-//   [边界口径 统一] 决策严格 >: p<thr ⇔ conf>1-thr, 现役双涨 conf>0.85 (不含边界), p==thr 拒绝。
-//     回测口径 conf>=0.85(含边界)与本实现的边界差=浮点零测度。
-//   [参数名] upBoth = BTC30d涨 且 本币30d涨 (双涨), 不是单看 BTC。
+//
+//	upBoth=true: thrUp<=0 → 全禁(T4); thrUp>0 → 门槛取 thrUp
+//	  [P2-11 口径刷新] 现役 thr_up=0.30 = 与基准同(E55 终审取消涨段收紧): 双涨不再比基准更严,
+//	  双涨段的唯一效果 = 禁急跌放宽(不走 thrStrong=0.35); thr_up 不得放宽于基准(见 New 钳制)。
+//	upBoth=false/未知: 基准 effThr (急跌 thrStrong=0.35, 其余 0.30)。
+//	E28: 该"每币有发言权"设计是用户理论主张, OOS总利润+103% vs S1 +74%; E29: 日线采样保留~90%效果。
+//	非涨段/趋势未知: effThr (急跌 thrStrong=0.35, 其余 thr=0.30; 未知 fail-open)。
+//	[边界口径 统一 P2-10] 出线含边界: p<=thr ⇔ conf>=1-thr 含边界, p==thr 出线(与过线计数同口径)。
+//	  旧注释"严格 >, p==thr 拒绝"与实现(:174 p>thr 才拒)矛盾, 以实现为准, 该表述作废。
+//	[参数名] upBoth = BTC30d涨 且 本币30d涨 (双涨), 不是单看 BTC。
 func pickThr(thr, thrStrong, thrUp, poolRet24h float64, upBoth bool) (float64, bool) {
 	if upBoth {
 		if thrUp <= 0 {
@@ -167,10 +172,13 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	//   E28/29 OOS: 日线口径 2.74笔/天 +0.069%/笔, 总利润+103% (S1对照+74%); 必须限价maker纪律。
 	upBoth := ctx.Btc30dOK && ctx.Btc30dChg > 0 && ctx.Coin30dOK && ctx.Coin30dChg > 0
 	thr, allow := pickThr(s.thr, s.thrStrong, s.thrUp, ctx.PoolRet24h, upBoth)
-	if p <= thr+0.05 && (!allow || p >= thr) {
+	// [P2-10] 近线拒绝日志条件改 p>thr(原 p>=thr): p==thr 现在是出线(含边界),
+	//   旧条件会让 p==thr 同 bar 既打[LR空·出线]又打[LR空·近线拒绝] = 同bar双日志。
+	if p <= thr+0.05 && (!allow || p > thr) {
 		logWarn("lr_short", "[LR空·近线拒绝] %s p=%.4f thr=%.4f allow=%v upBoth=%v", ctx.Symbol, p, thr, allow, upBoth)
 	}
-	// [边界口径 统一] 严格 >: 放行 ⇔ p<thr ⇔ conf>1-thr (现役双涨 conf>0.85 不含边界)。p==thr 拒绝。
+	// [边界口径 统一 P2-10] 出线含边界: 放行 ⇔ p<=thr ⇔ conf>=1-thr, p==thr 出线。
+	//   旧注释"严格>, p==thr 拒绝"与实现矛盾, 以实现为准(见 pickThr 注释)。
 	if !allow || p > thr { // [口径统一 10-10] 出线与过线计数同含边界(过线=sp>=1-thr 含边界), 消灭 p==thr 整被计过线却永不出线的测度缝隙
 		return nil
 	}
