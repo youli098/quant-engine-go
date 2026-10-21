@@ -344,6 +344,13 @@ REGISTRY = [
     ('flex lr_long sl_cap_pct', '8', 'json', 'configs/config.flex.json', 'strategies.lr_long.exec.sl_cap_pct=8'),
     ('flex lr_long tp_atr(扫参定案=24 反弹落袋)', '24', 'json', 'configs/config.flex.json', 'strategies.lr_long.exec.tp_atr=24'),
     ('flex lr_long hold_min(扫参定案=180)', '180', 'json', 'configs/config.flex.json', 'strategies.lr_long.exec.hold_min=180'),
+    ('lr_long 180min超时落地(策略声明值进持仓)', 'trade/executor.go', 'grep', 'trade/executor.go', r'pos\.HoldFixed = true'),
+    ('超时解析HoldFixed优先(不吃env360碾压)', 'trade/executor.go', 'grep', 'trade/executor.go', r'if pos\.HoldFixed && pos\.HoldMaxMin > 0'),
+    ('lr_long声明值接线(桥→信号)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'HoldMin:\s+ex\.MaxHoldMin'),
+    ('flex 拉盘禁空阈值(short_pump_mom24_pct)', '45.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=45.0'),
+    ('拉盘禁空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortPumpMom24Gate\{pct: cfg\.ShortPumpMom24Pct'),
+    ('flex 空单时段禁开(short_block_hours)', '06:00-07:00', 'json', 'configs/config.flex.json', 'gates.short_block_hours=06:00-07:00'),
+    ('空单时段闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortHourBlockGate\{spec: cfg\.ShortBlockHours'),
     ('lr_long bandOK 边界(下含上不含)在岗', 'internal/strategies/lr_long/strategy.go', 'grep', 'internal/strategies/lr_long/strategy.go', r'func bandOK\('),
     ('lr_long 复用lr同bar打分(零重复推理)在岗', 'internal/strategies/lr_long/strategy.go', 'grep', 'internal/strategies/lr_long/strategy.go', r'LastP\(ctx\.Symbol, ctx\.NowMs\)'),
     ('X25豁免BTC30d仅限lr_long在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'g1LongBlock\(nowMs, cP, cOK, sigL\.Strategy == "lr_long"\)'),
@@ -462,6 +469,8 @@ FLEX_GATES_EXPECTED = {
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
+    'short_pump_mom24_pct': 45.0,  # [拉盘禁空 2026-10-21] 全天24h涨幅>45%禁空(只拦空; C45组合连乘1176→4583)
+    'short_block_hours': '06:00-07:00',  # [空单时段禁开 2026-10-21] 06时真账-112U最毒档(33%胜率); 延到08点反噬(B2 646<1176)
     'daily_loss_halt_pct': 30,  # [日亏熔断 2026-10-15 上线] 当日已实现亏损<=-30%×权益 → 多空禁开新仓至次日0点(CST)
     'long_stock_block': True,     # [多单禁美股 2026-10-12] 美股代币禁开多(3年283笔每笔-0.86%合计-242%); 空单零影响
     'short_dyn_on': False,  # [动态空闸 2026-10-15] 已关闭(用户 2026-10-19): 均值刹车对单笔巨亏(TIA-15.67U)过度敏感

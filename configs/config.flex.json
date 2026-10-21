@@ -99,6 +99,8 @@
     "night_mom24_hours": "23:00-06:00",
     "night_mom24_pct": 3.0,
     "short_top_prox_pct": 0.01,
+    "short_pump_mom24_pct": 45.0,
+    "short_block_hours": "06:00-07:00",
     "daily_loss_halt_pct": 30.0,
     "long_stock_block": true,
     "short_dyn_on": false,

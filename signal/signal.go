@@ -27,6 +27,7 @@ type Signal struct {
 	Strategy  string  // 回测标记: "TREND"(趋势跟随) / ""(MR均值回归), 出场逻辑据此区分
 	Seq       int     // [2026-09-21 LR接线] LR 模式币序排序键 (pack 内序号; 其余路径不设置)
 	RefPx     float64 // 最后已收盘 Close；0=未知。calcStops 用 max(Price,RefPx) 加宽保护距离
+	HoldMin   int     // [2026-10-21 超时口径修复] 策略声明持仓上限分钟(lr_long=180/lr_short=360); 0=未声明走全局兜底链(分桶+HOLD_SCALE+MAX_HOLD_MIN env)
 }
 
 // Engine 信号引擎（MR做空+MR做多RSI过滤）

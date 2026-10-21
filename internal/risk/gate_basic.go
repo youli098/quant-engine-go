@@ -284,6 +284,7 @@ func ValidateWindowSpecs(c Config) map[string]string {
 		{"gates.us_open_block_summer", c.UsOpenBlockSummer},
 		{"gates.us_open_block_winter", c.UsOpenBlockWinter},
 		{"gates.us_open_block_weekend", c.UsOpenBlockWeekend},
+		{"gates.short_block_hours", c.ShortBlockHours},
 	} {
 		if kv[1] != "" && !parseWindowSpec(kv[1]) {
 			bad[kv[0]] = kv[1]
@@ -316,6 +317,7 @@ func ValidateGateNums(c Config) map[string]string {
 	}{
 		{"gates.short_top_prox_pct", c.ShortTopProxPct},
 		{"gates.daily_loss_halt_pct", c.DailyLossHaltPct},
+		{"gates.short_pump_mom24_pct", c.ShortPumpMom24Pct},
 	} {
 		if kv.val < 0 {
 			bad[kv.name] = fmt.Sprintf("%g", kv.val)
@@ -391,6 +393,64 @@ func (g shortTopProxGate) Allow(sig *contract.Signal, st *PortfolioState, ctx co
 	}
 	if dist < g.pct { // 含 dist<0(现价破24h新高, 贴顶极限态) → 禁
 		return false, fmt.Sprintf("[贴顶禁空] %s dist=%.2f%% < %.2f%% — 贴24h高点不开空", sig.Symbol, dist*100, g.pct*100)
+	}
+	return true, ""
+}
+
+// shortPumpMom24Gate [拉盘禁空 2026-10-21] 全天: 本币 24h 涨幅 > pct(%) → 禁开空(只拦空, 做多零影响)。
+//
+//	证据(12窗两时代+真实返佣/标准费双口径, 生产对齐几何SL12/TP36+地板+穿仓1.5x):
+//	组合"mom24>45%禁空 + 空单06-07点禁开" 连乘 1176→4583(40/45档打平取45保守档);
+//	单臂阈值邻域 35/40/45/50 全胜基线(30 档反噬=拦过头, 35-50 是安全带)。
+//	实账画像: DOOD 2026-10-21 三连空损 -119.2U(mom24 +12%/+76%/+87%), 12h暴涨+115%币做空被轧。
+//	fail-open: SymChg24h nil / 缺币 = 无数据放行(与 night_mom24 同语义)。
+//	[10-01 S3 铁律] 本闸是"拉盘币禁空"语义的唯一裁判层, v2_bridge/策略层禁止再加第二道拦截。
+type shortPumpMom24Gate struct{ pct float64 }
+
+func (g shortPumpMom24Gate) Name() string  { return "short_pump_mom24" }
+func (g shortPumpMom24Gate) Enabled() bool { return g.pct > 0 }
+func (g shortPumpMom24Gate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if sig.Side != contract.SideSell || g.pct <= 0 {
+		return true, ""
+	}
+	if st == nil || st.SymChg24h == nil {
+		return true, "" // 无数据 fail-open
+	}
+	chg, ok := st.SymChg24h[sig.Symbol]
+	if !ok {
+		return true, "" // 该币无24h数据 fail-open
+	}
+	if chg > g.pct { // 严格大于(回测口径 mom*100 > thr); 恰等于放行
+		return false, fmt.Sprintf("[拉盘禁空] %s 24h涨%.2f%%>%.0f%% — 拉盘币禁开空", sig.Symbol, chg, g.pct)
+	}
+	return true, ""
+}
+
+// shortHourBlockGate [空单时段禁开 2026-10-21] spec="HH:MM-HH:MM[,..]" 该窗口禁开空(只拦空, 做多零影响)。
+//
+//	证据(45天真账781笔方向切分): 06时空单 24笔/33%胜率/-112.5U = 全天最毒时段;
+//	同期06时多单 20笔/65%/+0.54U 无毒 → 只拦空, 不许波及多单。
+//	12窗回测 B1(06-07禁空)连乘1176→3875(3.3x, 仅砍3%单量); B2(延到08点)646<1176 反噬 ——
+//	毒只在6点档(夜闸21:20-06:00放行后信号集中开闸), 严禁延长到7点后。
+//	[10-01 S3 铁律] 本闸是"空单时段禁开"语义的唯一裁判层。
+type shortHourBlockGate struct{ spec string }
+
+func (g shortHourBlockGate) Name() string  { return "short_block_hours" }
+func (g shortHourBlockGate) Enabled() bool { return g.spec != "" }
+func (g shortHourBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if sig.Side != contract.SideSell || g.spec == "" {
+		return true, ""
+	}
+	t := time.UnixMilli(gateNowMs(ctx)).In(AsiaShanghai) // [P0-D1] 实盘墙钟判窗; 回测 ctx.NowMs
+	m := t.Hour()*60 + t.Minute()
+	for _, seg := range strings.Split(g.spec, ",") {
+		a, b, ok := parseHHMMRange(seg)
+		if !ok {
+			return false, fmt.Sprintf("short_block_hours 窗口串解析失败(禁开): %q", seg) // [P1-D2] 坏串 fail-closed
+		}
+		if inWindow(a, b, m) {
+			return false, fmt.Sprintf("[空单时段禁开] 北京%d:%02d 落在%s禁开窗", t.Hour(), t.Minute(), seg)
+		}
 	}
 	return true, ""
 }

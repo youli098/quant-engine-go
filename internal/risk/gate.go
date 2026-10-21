@@ -77,6 +77,8 @@ type Config struct {
 	StockPanicBreadthPct    float64 `json:"stock_panic_breadth_pct"`     // [灾难闸 2026-10-11] 带拒模式=毒带上沿; 单点模式(无low)= >该值禁空; 0=off
 	StockPanicBreadthLowPct float64 `json:"stock_panic_breadth_low_pct"` // [灾难闸 2026-10-19 带拒] 毒带下沿: 只禁(low,pct]带, 两头放行; 0=旧单点模式
 	ShortTopProxPct         float64 `json:"short_top_prox_pct"`          // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
+	ShortPumpMom24Pct       float64 `json:"short_pump_mom24_pct"`        // [拉盘禁空 2026-10-21] 全天: 24h涨幅>(%)禁开空(只拦空); 0=off
+	ShortBlockHours         string  `json:"short_block_hours"`           // [空单时段禁开 2026-10-21] "HH:MM-HH:MM[,..]"该窗禁开空(只拦空); ""=off
 	DailyLossHaltPct        float64 `json:"daily_loss_halt_pct"`         // [日亏熔断 2026-10-12] 当日已实现亏损<=-该%×权益 → 多空禁开新仓至次日0点(CST); 0=off
 	ShortDynOn              bool    `json:"short_dyn_on"`                // [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至 ShortDynCap; false=off
 	ShortDynCap             int     `json:"short_dyn_cap"`               // 收紧时空单并发上限; 0=off
@@ -120,6 +122,8 @@ func NewPipeline(cfg Config) *Pipeline {
 		usOpenBlockGate{spec: cfg.UsOpenBlock},                             // [2026-10-06 美盘开盘闸] 21:20-23:00 多空全禁
 		nightMom24Gate{hours: cfg.NightMom24Hours, pct: cfg.NightMom24Pct}, // [10-07] 夜段拉盘币禁空
 		shortTopProxGate{pct: cfg.ShortTopProxPct},                         // [贴顶禁空 2026-10-12] 贴24h高点<1%禁空(只拦空)
+		shortPumpMom24Gate{pct: cfg.ShortPumpMom24Pct},                     // [拉盘禁空 2026-10-21] 全天24h涨幅>45%禁空(只拦空; DOOD 3连损-119U画像)
+		shortHourBlockGate{spec: cfg.ShortBlockHours},                      // [空单时段禁开 2026-10-21] 06:00-07:00禁开空(45天真账06时空单-112U; 只拦空)
 		longStockBlockGate{on: cfg.LongStockBlock},                         // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
 		stockPanicGate{pct: cfg.StockPanicBreadthPct, lowPct: cfg.StockPanicBreadthLowPct},                    // [灾难闸 2026-10-11] 美股币板块普涨禁空 [10-19 带拒60-70%]

@@ -70,7 +70,9 @@ type Gates struct {
 	UsOpenStockBlockWeekend string  `json:"us_open_stock_block_weekend"`
 	StockPanicBreadthPct    float64 `json:"stock_panic_breadth_pct"`     // [灾难闸] 带拒模式=毒带上沿(60-70%带禁); 0=off
 	StockPanicBreadthLowPct float64 `json:"stock_panic_breadth_low_pct"` // [灾难闸 10-19 带拒] 毒带下沿; 0=旧单点模式
-	ShortTopProxPct         float64 `json:"short_top_prox_pct"`  // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
+	ShortTopProxPct         float64 `json:"short_top_prox_pct"`          // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
+	ShortPumpMom24Pct       float64 `json:"short_pump_mom24_pct"`        // [拉盘禁空 2026-10-21] 全天24h涨幅>(%)禁开空(只拦空); 0=off
+	ShortBlockHours         string  `json:"short_block_hours"`           // [空单时段禁开 2026-10-21] "HH:MM-HH:MM"该窗禁开空(只拦空); ""=off
 	DailyLossHaltPct        float64 `json:"daily_loss_halt_pct"` // [日亏熔断 2026-10-12] 当日亏损<=-该%×权益熔断开新仓至次日0点; 0=off
 	ShortDynOn              bool    `json:"short_dyn_on"`        // [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至 ShortDynCap
 	ShortDynCap             int     `json:"short_dyn_cap"`       // 收紧时空单并发上限; 0=off
@@ -149,6 +151,8 @@ func (f *Flex) Risk() risk.Config {
 		UsOpenStockBlockWeekend: f.Gates.UsOpenStockBlockWeekend,
 		StockPanicBreadthPct:    f.Gates.StockPanicBreadthPct, StockPanicBreadthLowPct: f.Gates.StockPanicBreadthLowPct,
 		ShortTopProxPct:         f.Gates.ShortTopProxPct,
+		ShortPumpMom24Pct:       f.Gates.ShortPumpMom24Pct,
+		ShortBlockHours:         f.Gates.ShortBlockHours,
 		DailyLossHaltPct:        f.Gates.DailyLossHaltPct,
 		ShortDynOn:              f.Gates.ShortDynOn, ShortDynCap: f.Gates.ShortDynCap, ShortDynWindow: f.Gates.ShortDynWindow,
 		LongStockBlock:     f.Gates.LongStockBlock,

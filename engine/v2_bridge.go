@@ -769,6 +769,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		Strategy:  strategyName,
 		Seq:       seq,
 		RefPx:     refPx,
+		HoldMin:   ex.MaxHoldMin, // [2026-10-21 超时口径修复] 策略声明值进持仓记录(lr_long=180), 不再被全局env 360碾压
 	}
 }
 

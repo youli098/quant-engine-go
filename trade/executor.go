@@ -100,6 +100,7 @@ type Position struct {
 	AlgoID            string // OCO单ID
 	EntryTime         time.Time
 	HoldMaxMin        int       // 最大持仓分钟
+	HoldFixed         bool      // [2026-10-21 超时口径修复] true=HoldMaxMin 是策略声明值(lr_long180/lr_short360), 超时检查不吃ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env碾压
 	EntryATR          float64   // 入场时ATR%（动态持仓用）
 	HighestPnl        float64   // 最高盈利%
 	PinProtectedCount int       // 插针保护暂停计数（>0时暂停止损）
@@ -1176,6 +1177,14 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	}
 	if sig.Direction == "sell" {
 		pos.HoldMaxMin = e.maxHoldMinShort // 做空硬超时上限(config mr_max_hold_min_short=120分钟); 持仓达此值即触发超时平仓(无×2); 平时由评分器timeTerm动态决定提前平
+	}
+	// [2026-10-21 超时口径修复] 策略声明的持仓上限权威: 原链路 HoldMaxMin 只写 config mr_* 值,
+	//   超时检查又被 MAX_HOLD_MIN env(lr_short pack=360)无条件覆盖 → lr_long 的 180min 从未生效
+	//   (X21判决的出场几何没落地, 实盘多单360min才平)。HoldMin>0 直接进位并置 HoldFixed,
+	//   超时检查不再吃 ATR分桶/HOLD_SCALE/env(见 holdMaxMinFor)。
+	if sig.HoldMin > 0 {
+		pos.HoldMaxMin = sig.HoldMin
+		pos.HoldFixed = true
 	}
 	// === Phase 3: 记录持仓（短锁） ===
 	e.mu.Lock()
@@ -3839,6 +3848,45 @@ func shouldExtendLoss(extMult, pnlPct float64) bool {
 	return extMult > 0 && !(pnlPct >= 3.0)
 }
 
+// holdMaxMinFor [2026-10-21 超时口径修复] 解析持仓硬超时分钟, 优先级:
+//
+//  1. HoldFixed(策略声明值: lr_long=180 / lr_short=360 / funding_short=360)—— 权威, 不吃
+//     ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env 碾压。修复前超时检查被 env(lr_short pack=360)
+//     无条件覆盖, config.lr_long.hold_min=180 从未生效(X21 判决的出场几何没落地)。
+//  2. 旧链(未声明值, 含同步导入的恢复仓): ATR分桶(多单)→HOLD_SCALE→MAX_HOLD_MIN env 兜底。
+//
+// 注意: 同步导入的恢复仓(手动开仓)不置 HoldFixed, 维持既有语义(env 360), 不受本修复影响。
+func (e *Executor) holdMaxMinFor(pos *Position) int {
+	if pos.HoldFixed && pos.HoldMaxMin > 0 {
+		return pos.HoldMaxMin
+	}
+	holdMaxMin := pos.HoldMaxMin
+	if pos.EntryATR > 0 && pos.Side != "sell" {
+		if pos.EntryATR > 3.0 {
+			holdMaxMin = 30
+		} else if pos.EntryATR > 2.0 {
+			holdMaxMin = 50
+		} else if pos.EntryATR > 1.0 {
+			holdMaxMin = 90
+		} else {
+			holdMaxMin = 150
+		}
+	}
+	// [zbt60 2026-09-07] HOLD_SCALE: 出场时长缩放(对齐回测 HOLD_SCALE env)
+	// [2026-09-11] 默认 0.5 -> 0.75: 三窗(08-31/08-21/08-12)严格回放 PF 1.28/0.99/1.35 -> 1.38/1.05/1.53
+	//   胜率 61.4/57.6/61.5% -> 63.9/62.4/65.4%; 超时平仓占比 63% -> 47%(更多单靠盈利回撤兑付)
+	if hs := envFloat("HOLD_SCALE", 0.75); hs > 0 && hs != 1.0 {
+		holdMaxMin = int(float64(holdMaxMin) * hs)
+	}
+	// [2026-09-21] MAX_HOLD_MIN env 显式覆盖(LR 模式 main.go 注入 240):
+	//   原评分器路径读它而兜底不读 => LR 240min 持有到期会被 config 90/120min 兜底提前砍掉
+	//   (口径错位)。评分器已删, 超时统一走本路径, 以 env 为准(仅限未声明值的旧路径)。
+	if v := envFloat("MAX_HOLD_MIN", 0); v > 0 {
+		holdMaxMin = int(v)
+	}
+	return holdMaxMin
+}
+
 // CheckPositions 检查持仓超时
 func (e *Executor) CheckPositions() {
 	// [2026-08-19 修复P1-4] 原代码在 e.mu.Lock() 内循环调 GetTickerPrice（网络请求），
@@ -3872,30 +3920,7 @@ func (e *Executor) CheckPositions() {
 		// [2026-09-17 P0 口径修复] 空单不做 ATR 分桶: 回测 aligned_rigid.py:571-574
 		//   对空单是【固定 90 * HOLD_SCALE】(不分桶), 而此处原先对空单也按 ATR 分桶,
 		//   导致高ATR空单兜底上限 30/50/90*0.75 与回测规格不符。
-		holdMaxMin := pos.HoldMaxMin
-		if pos.EntryATR > 0 && pos.Side != "sell" {
-			if pos.EntryATR > 3.0 {
-				holdMaxMin = 30
-			} else if pos.EntryATR > 2.0 {
-				holdMaxMin = 50
-			} else if pos.EntryATR > 1.0 {
-				holdMaxMin = 90
-			} else {
-				holdMaxMin = 150
-			}
-		}
-		// [zbt60 2026-09-07] HOLD_SCALE: 出场时长缩放(对齐回测 HOLD_SCALE env)
-		// [2026-09-11] 默认 0.5 -> 0.75: 三窗(08-31/08-21/08-12)严格回放 PF 1.28/0.99/1.35 -> 1.38/1.05/1.53
-		//   胜率 61.4/57.6/61.5% -> 63.9/62.4/65.4%; 超时平仓占比 63% -> 47%(更多单靠盈利回撤兑付)
-		if hs := envFloat("HOLD_SCALE", 0.75); hs > 0 && hs != 1.0 {
-			holdMaxMin = int(float64(holdMaxMin) * hs)
-		}
-		// [2026-09-21] MAX_HOLD_MIN env 显式覆盖(LR 模式 main.go 注入 240):
-		//   原评分器路径读它而兜底不读 => LR 240min 持有到期会被 config 90/120min 兜底提前砍掉
-		//   (口径错位)。评分器已删, 超时统一走本路径, 以 env 为准。
-		if v := envFloat("MAX_HOLD_MIN", 0); v > 0 {
-			holdMaxMin = int(v)
-		}
+		holdMaxMin := e.holdMaxMinFor(pos) // [2026-10-21] HoldFixed(策略声明值)优先, 否则旧链(分桶→HOLD_SCALE→env)
 		if holdMin >= float64(holdMaxMin) {
 			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: holdMaxMin})
 		}
