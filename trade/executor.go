@@ -2015,16 +2015,16 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		return "", fillPrice, 0, 0
 	}
 	slStr := formatPriceTickSz(slAdj, tickSz)
+	// [2026-10-21 IRYS事故] TP=0 原走"单腿trigger"备用路径, 而 OKX 拒 trigger+reduceOnly
+	//   (51205 "Reduce Only is not available") → 保护单永远挂不上 → 裸奔12s被看门狗强平。
+	//   改为极远TP占位(placeholderTP)后仍走双腿OCO(全天已验证路径), trigger路径废止。
+	if tpAdj <= 0 {
+		tpAdj = alignTriggerAway(placeholderTP(direction, mkt), mkt, tickSz, !slAbove)
+		logInfo("executor", "[OCO] %s 无有效TP, 极远TP占位=%v (trigger+reduceOnly被OKX拒51205, 强制走OCO)", symbol, tpAdj)
+	}
 	tpStr := formatPriceTickSz(tpAdj, tickSz)
 
-	// 区分 TP=0 场景：tp<=0 表示不挂止盈，必须走 trigger order（PlaceAlgoOrder 要求 tpTriggerPx>0）
-	var result *okx.AlgoOrderResult
-	var err error
-	if tpAdj > 0 {
-		result, err = e.client.PlaceAlgoOrder(symbol, side, "", szStr, tpStr, tpLimitPx(tpAdj, tickSz), slStr, slOrdPxMarket)
-	} else {
-		result, err = e.client.PlaceTriggerOrder(symbol, side, "", szStr, slStr, slOrdPxMarket)
-	}
+	result, err := e.client.PlaceAlgoOrder(symbol, side, "", szStr, tpStr, tpLimitPx(tpAdj, tickSz), slStr, slOrdPxMarket)
 	if err != nil {
 		logError("executor", "[OCO] 挂单失败 %s: %v", symbol, err)
 		return "", fillPrice, 0, 0
@@ -2219,15 +2219,14 @@ func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl,
 	}
 	slStr := formatPriceTickSz(slAdj, tickSz)
 
-	// TP=0 表示不挂止盈，用 trigger order 只挂止损
-	var result *okx.AlgoOrderResult
-	var err error
-	if tpAdj > 0 {
-		tpStr := formatPriceTickSz(tpAdj, tickSz)
-		result, err = e.client.PlaceAlgoOrder(symbol, side, "", szStr, tpStr, tpLimitPx(tpAdj, tickSz), slStr, slOrdPxMarket)
-	} else {
-		result, err = e.client.PlaceTriggerOrder(symbol, side, "", szStr, slStr, slOrdPxMarket)
+	// [2026-10-21 IRYS事故] TP=0 原走"单腿trigger"(OKX 拒 trigger+reduceOnly 51205, 死路):
+	//   极远TP占位后仍走双腿OCO, 与 placeOCOWithPrice 同款处理。
+	if tpAdj <= 0 {
+		tpAdj = alignTriggerAway(placeholderTP(direction, mkt), mkt, tickSz, !slAbove)
+		logInfo("executor", "[OCO重试] %s 无有效TP, 极远TP占位=%v (trigger+reduceOnly被OKX拒51205, 强制走OCO)", symbol, tpAdj)
 	}
+	tpStr := formatPriceTickSz(tpAdj, tickSz)
+	result, err := e.client.PlaceAlgoOrder(symbol, side, "", szStr, tpStr, tpLimitPx(tpAdj, tickSz), slStr, slOrdPxMarket)
 	if err != nil {
 		logError("executor", "[OCO重试] 挂单失败 %s: %v", symbol, err)
 		return "", false
@@ -5057,8 +5056,11 @@ func calcStopsRef(price, refClosed float64, direction string, slPct, tpPct float
 		basis = refClosed
 	}
 	slDist := basis * slPct / 100
-	// TP=999 表示不挂止盈，返回 0
-	if tpPct > 100 {
+	// TP=999 是显式"不挂止盈"标记(返回 0, 挂单层用极远TP占位走OCO)。
+	// [2026-10-21 IRYS事故] 原 tpPct>100 一律返回 0: 高ATR币(lr_short TP=36×ATR, ATR>2.78% 即 >100%)
+	//   落入"单腿trigger"备用路径, 而 OKX 拒 trigger+reduceOnly(51205) → 保护单永远挂不上 →
+	//   裸奔12s被看门狗强平(17:47 IRYS 开仓58秒被平)。>100% 的 TP 数学上不可达, 照常算价(空单钳到99%)。
+	if tpPct >= 999 {
 		if direction == "buy" {
 			return price - slDist, 0
 		}
@@ -5068,7 +5070,22 @@ func calcStopsRef(price, refClosed float64, direction string, slPct, tpPct float
 	if direction == "buy" {
 		return price - slDist, price + tpDist
 	}
-	return price + slDist, price - tpDist
+	tp = price - tpDist
+	// 空单TP价≥1%入场价(99% TP): TP价≤0 不可挂单(OKX拒)。99% 与 127% 经济等价(都不可达)。
+	if tp < price*0.01 {
+		tp = price * 0.01
+	}
+	return price + slDist, tp
+}
+
+// placeholderTP [2026-10-21 IRYS事故] 无有效TP时的极远占位TP价(空=1%价, 多=2×价)。
+//	OCO 必须双腿同挂; 单腿 trigger 备用路径因 OKX 拒 trigger+reduceOnly(51205)是死路, 禁止再走。
+//	占位TP 实际不可达, 语义=不挂止盈, 出场由 SL/超时接管。
+func placeholderTP(direction string, mkt float64) float64 {
+	if direction == "sell" {
+		return mkt * 0.01
+	}
+	return mkt * 1.99
 }
 
 // minNotionalUSD 与 okx.checkMinNotional 同阈值（USDT 永续名义下限）。

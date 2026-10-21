@@ -348,6 +348,8 @@ REGISTRY = [
     ('超时解析HoldFixed优先(不吃env360碾压)', 'trade/executor.go', 'grep', 'trade/executor.go', r'if pos\.HoldFixed && pos\.HoldMaxMin > 0'),
     ('lr_long声明值接线(桥→信号)', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'HoldMin:\s+ex\.MaxHoldMin'),
     ('恢复仓超时同口径(多180/空360, 10-21用户拍板)', 'trade/executor.go', 'grep', 'trade/executor.go', r'recoveredHoldMinLong'),
+    ('空单TP钳到1%价(TP>100%不吐0, 防trigger死路)', 'trade/executor.go', 'grep', 'trade/executor.go', r'tp < price\*0\.01'),
+    ('OCO无TP极远占位双腿(trigger+reduceOnly被OKX拒51205废止)', 'trade/executor.go', 'grep', 'trade/executor.go', r'placeholderTP\(direction, mkt\)'),
     ('flex 拉盘禁空阈值(short_pump_mom24_pct)', '45.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=45.0'),
     ('拉盘禁空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortPumpMom24Gate\{pct: cfg\.ShortPumpMom24Pct'),
     ('flex 空单时段禁开(short_block_hours)', '06:00-07:00', 'json', 'configs/config.flex.json', 'gates.short_block_hours=06:00-07:00'),

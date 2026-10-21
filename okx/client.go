@@ -1680,6 +1680,12 @@ func (c *Client) GetOrderState(instID, ordID string) (string, float64, float64, 
 
 // PlaceTriggerOrder 单向止损单（不含止盈）
 //
+//	[2026-10-21 IRYS事故·勿再直连] OKX 拒 trigger+reduceOnly: sCode 51205 "Reduce Only is not available"
+//	(实测4/4必败; 同端点 ordType=oco 带 reduceOnly 正常)。保护单场景禁止走本路径 ——
+//	trade 层已改为极远TP占位+双腿OCO(placeholderTP), 本函数仅留档。
+//	若将来必须用: 先实弹验证该账户/模式下 trigger 是否收 reduceOnly, 再决定去掉 reduceOnly 的残余风险
+//	(净仓模式下仓位消失后触发会反向开仓, 比裸奔更糟, 不接受)。
+//
 // 【2026-08-19 Fix】OKX API 字段名修正：
 // trigger 单的正确字段名是 triggerPx / orderPx，不是 slTriggerPx / slOrdPx。
 // slTriggerPx / slOrdPx 只用于 oco (ordType=oco)。
