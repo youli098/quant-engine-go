@@ -528,8 +528,17 @@ var clOrdIDSeq int64
 
 // newClOrdID [必修④] 逻辑单唯一ID。一个逻辑单(含51004缩张重试/超时重下)只生成一次,
 // 任何重试都复用同一 clOrdID —— OKX 按 clOrdID 幂等去重, 同ID重发被拒=原单已收到的信号。
+// [2026-10-22 事故修复] 旧格式 "qe-<nanos>-<seq>" 含连字符 → OKX 每单回
+//
+//	sCode=51000 "Parameter clOrdId error"。OKX clOrdId 只接受 1-32 位【大小写字母/数字】,
+//	'-' '_' '.' 等一律非法。旧码 06:00 开盘后首两轮 4/4 开仓全灭(单测全程用 mock 注入
+//	placeIOCWithID, 从未实弹发过一单 → 交易所侧格式校验完全没被覆盖)。
+//
+// 现格式 = "qe" + 19 位 UnixNano + 6 位序号 = 27 位纯字母数字; 单调唯一语义不变
+// (同纳秒并发靠序号区分)。改动本格式前必须跑 trade/clordid_format_test.go(长度/字符集/
+// 唯一性)与 okx/clordid_format_test.go(非法 ID 本地 fail-fast)。
 func newClOrdID() string {
-	return fmt.Sprintf("qe-%d-%d", time.Now().UnixNano(), atomic.AddInt64(&clOrdIDSeq, 1))
+	return fmt.Sprintf("qe%d%06d", time.Now().UnixNano(), atomic.AddInt64(&clOrdIDSeq, 1)%1000000)
 }
 
 type placeWithIDFn func(instID, side, posSide, ordType, sz, px, clOrdID string) (*okx.OrderResult, error)

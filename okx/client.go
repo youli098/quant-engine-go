@@ -150,6 +150,33 @@ func newClOrdID() string {
 	return fmt.Sprintf("%d%06d", time.Now().UnixNano(), n%1000000)
 }
 
+// validClOrdID [OKX 硬约束 · 2026-10-22 事故] clOrdId 只接受 1-32 位大小写字母或数字。
+//
+//	事故: trade 层曾生成 "qe-<nanos>-<seq>"(带两个连字符) → OKX 稳定回
+//	sCode=51000 "Parameter clOrdId error", 06:00 开盘后 4/4 开仓静默全灭。
+//	(mock 单测只验"ID 透传/重试稳定", 交易所侧字符集校验本地无从暴露。)
+//	本函数只做判定, 调用方失败即 errBadClOrdID fail-fast。
+//	⚠️ 绝不在此静默重生成 ID: 那会破坏调用方级幂等 —— 调用方按旧 ID 查单会查不到,
+//	误判"没成交"换新 ID 重下 = 双开(见 newClOrdID 注释 P0-3)。
+func validClOrdID(s string) bool {
+	if len(s) == 0 || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// errBadClOrdID [fail-fast] 非法 clOrdID 本地拒单(不发请求, 不白吃限流桶)。
+func errBadClOrdID(s string) error {
+	return fmt.Errorf("clOrdID 非法, 未发单(OKX 只接受 1-32 位字母/数字, 不含 '-' '_' '.' 等): %q", s)
+}
+
 // Client OKX API客户端
 type Client struct {
 	apiKey      string
@@ -1591,6 +1618,9 @@ func (c *Client) PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px
 		logWarn("client", "[okx][幂等键] PlaceOrderPostOnlyWithID %s 调用方传空 clOrdID, 回退自动生成(调用方级重试幂等失效, 契约违例)", instID)
 		clOrdID = newClOrdID()
 	}
+	if !validClOrdID(clOrdID) {
+		return nil, errBadClOrdID(clOrdID)
+	}
 	body := map[string]string{
 		"instId":   instID,
 		"tdMode":   "isolated",
@@ -1714,6 +1744,9 @@ func (c *Client) PlaceOrderIOCWithID(instID, side, posSide, ordType, sz, px, clO
 		logWarn("client", "[okx][幂等键] PlaceOrderIOCWithID %s 调用方传空 clOrdID, 回退自动生成(调用方级重试幂等失效, 契约违例)", instID)
 		clOrdID = newClOrdID()
 	}
+	if !validClOrdID(clOrdID) {
+		return nil, errBadClOrdID(clOrdID)
+	}
 	return c.placeOrderTif(instID, side, posSide, ordType, sz, px, false, "ioc", clOrdID)
 }
 
@@ -1757,6 +1790,9 @@ func IsDupClOrdID(err error) bool {
 func (c *Client) GetOrderByClOrdID(instID, clOrdID string) (exists bool, filled bool, accFillSz string, err error) {
 	if instID == "" || clOrdID == "" {
 		return false, false, "", fmt.Errorf("GetOrderByClOrdID 参数为空: instId=%q clOrdId=%q", instID, clOrdID)
+	}
+	if !validClOrdID(clOrdID) {
+		return false, false, "", errBadClOrdID(clOrdID)
 	}
 	path := fmt.Sprintf("/api/v5/trade/order?instId=%s&clOrdId=%s",
 		url.QueryEscape(instID), url.QueryEscape(clOrdID))

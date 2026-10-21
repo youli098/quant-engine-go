@@ -221,7 +221,7 @@ func TestGetOrderByClOrdID_三态映射(t *testing.T) {
 	for _, tc := range cases {
 		s := newIdemOrderServer(0, postOK, tc.resp, 0)
 		c := newIdemClient(t, s)
-		exists, filled, sz, err := c.GetOrderByClOrdID("BTC-USDT-SWAP", "idem-1")
+		exists, filled, sz, err := c.GetOrderByClOrdID("BTC-USDT-SWAP", "idem1")
 		s.close()
 		if tc.wantErr {
 			if err == nil {
@@ -249,14 +249,14 @@ func TestGetOrderByClOrdID_查询参数instId与clOrdId(t *testing.T) {
 	defer s.close()
 	c := newIdemClient(t, s)
 
-	if _, _, _, err := c.GetOrderByClOrdID("BTC-USDT-SWAP", "idem-xyz"); err != nil {
+	if _, _, _, err := c.GetOrderByClOrdID("BTC-USDT-SWAP", "idemxyz"); err != nil {
 		t.Fatalf("GetOrderByClOrdID: %v", err)
 	}
 	qs := s.getQueries()
 	if len(qs) != 1 {
 		t.Fatalf("应恰好 1 次查询, 实际 %d", len(qs))
 	}
-	if qs[0]["instId"] != "BTC-USDT-SWAP" || qs[0]["clOrdId"] != "idem-xyz" {
+	if qs[0]["instId"] != "BTC-USDT-SWAP" || qs[0]["clOrdId"] != "idemxyz" {
 		t.Fatalf("查询参数错误: %+v", qs[0])
 	}
 }
@@ -269,7 +269,7 @@ func TestGetOrderByClOrdID_查询失败为未知态不冒充不存在(t *testing
 	defer s.close()
 	c := newIdemClient(t, s)
 
-	exists, filled, sz, err := c.GetOrderByClOrdID("BTC-USDT-SWAP", "idem-1")
+	exists, filled, sz, err := c.GetOrderByClOrdID("BTC-USDT-SWAP", "idem1")
 	if err == nil {
 		t.Fatalf("查询失败必须 err(未知态), 实际 (exists=%v filled=%v sz=%q)", exists, filled, sz)
 	}
