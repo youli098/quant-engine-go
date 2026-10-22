@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-
 func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPos int) int {
 	// 余额因子：钱越少杠杆越低(防小资金归零); 大资金更敢玩(本金厚, 单笔亏1%伤不筋骨)
 	balFactor := 1.0
@@ -290,6 +289,33 @@ func (e *Engine) perTradeRiskGate(symbol string, slPct, price float64, lever int
 		e.addLog(fmt.Sprintf("[风险限额] %s 通过 最坏风险$%.2f ≤ 阈值$%.2f (止损%.2f%%×穿仓%.1f, 保证金$%.2f)",
 			symbol, notionalRiskReal, maxDollarRisk, finalSL, slipK, dynamicMargin))
 	}
+	// [2026-10-22 ④] 单笔名义硬顶 = 权益 × MAX_NOTIONAL_X_EQUITY (默认 1.0; <=0 关闭)。
+	// 依据(2年×419币×三种穿仓口径扫描): k=1.0 对多腿 ±2pp/2年、空腿 -1%/年 ≈ 零成本保险;
+	// k<=0.8 多腿 -20%(=全面降仓, 用户明确反对) → 默认 1.0, 严禁下调到 0.8 以下。
+	// 触发面: 仅 SL<8%(≈ATR<0.5%) 的低波动币 —— 风险闸按"等风险"配仓把它们名义放到 1.67~4 倍权益;
+	//         SL>=8% 的币名义恰好 <=1.0 倍 → 零影响。削是等比缩张, 不拒单(除非跌破 minSz/min_notional)。
+	if capX := envFloat("MAX_NOTIONAL_X_EQUITY", 1.0); capX > 0 && totalEquity > 0 && price > 0 {
+		fillSize := size
+		if effLev > 0 && effLev != lever {
+			fillSize = size * float64(effLev) / float64(lever) // 与上方 sizeAtFill 同口径(杠杆封顶换算)
+		}
+		if notional := fillSize * price * ctVal; notional > totalEquity*capX {
+			lotSz := e.lotSzOf(symbol)
+			origSize := size
+			size = alignOrderSize(size*(totalEquity*capX)/notional, lotSz)
+			// fail-closed: 削到低于 minSz / 跌破 min_notional 一律拒开(不硬开碎片单)
+			if minSz := e.minSzOf(symbol); size < minSz {
+				e.addLog(fmt.Sprintf("[跳过] %s 名义硬顶削后 %g < minSz %g", symbol, size, minSz))
+				return size, false
+			}
+			if na := size * price * ctVal; na < minNotional {
+				e.addLog(fmt.Sprintf("[跳过] %s 名义硬顶削后名义$%.0f < 下限$%.0f, 跳过（碎片化保护）", symbol, na, minNotional))
+				return size, false
+			}
+			e.addLog(fmt.Sprintf("[名义硬顶] %s 名义$%.0f(权益×%.2f)>上限$%.0f(权益×%.2f), 缩减 %g→%g张",
+				symbol, notional, notional/totalEquity, totalEquity*capX, capX, origSize, size))
+		}
+	}
 	return size, true
 }
 
@@ -475,9 +501,9 @@ func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage in
 // checkPositionPrice 见 Count>0 即 return —— 止损被永久豁免，一路涨到强平。
 // 保护的本意是别让影线打掉盈利仓，不是让亏损仓免于止损。
 const (
-	pinPauseCycles    = 3   // 每次授予暂停几个检查周期
-	pinMaxGrants      = 3   // 单仓累计授予上限，防连续急变把计数器反复续期
-	pinMinStopDistPct = 1.0 // 距止损线不足此比例时不再授予（ACH 当时只差 0.34%）
+	pinPauseCycles    = 3         // 每次授予暂停几个检查周期
+	pinMaxGrants      = 3         // 单仓累计授予上限，防连续急变把计数器反复续期
+	pinMinStopDistPct = 1.0       // 距止损线不足此比例时不再授予（ACH 当时只差 0.34%）
 	pinSpikePct       = ScoreBase // 急变判定：与上一次报价相差超过此比例
 )
 
