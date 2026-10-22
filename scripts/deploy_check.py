@@ -318,7 +318,7 @@ REGISTRY = [
     ('flex lr_short 入场 thr', '0.3', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.3'),
     ('flex lr_short thr_strong(G1急跌)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
     ('flex lr_short thr_up(234版门槛:与基同=不收紧, E55四臂裁决)', '0.3', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.3'),
-    ('risk ATR_MIN(E37-C3冻结币禁开)', '0.05', 'json', 'config.json', 'risk.ATR_MIN=0.05'),
+    ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(部署钉值)', '0.12', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.12'),  # [10-13 用户拍板] 0.07->0.12 恢复满仓分配,止损几何不动
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
