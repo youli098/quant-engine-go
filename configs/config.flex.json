@@ -23,9 +23,9 @@
       "enabled": true,
       "model": "model_pack_mtf7b.json",
       "side": "sell",
-      "thr": 0.3,
-      "thr_strong": 0.35,
-      "thr_up": 0.3,
+      "thr": 0.27,
+      "thr_strong": 0.32,
+      "thr_up": 0.27,
       "exec": {
         "sl_atr": 16,
         "sl_cap_pct": 12,
@@ -62,8 +62,8 @@
       "enabled": true,
       "model": "model_pack_mtf7b.json",
       "side": "buy",
-      "thr": 0.65,
-            "thr_hi": 0.84,
+      "thr": 0.72,
+      "thr_hi": 0.8,
       "exec": {
         "sl_atr": 16,
         "sl_cap_pct": 8,

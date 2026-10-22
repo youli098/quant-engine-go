@@ -3630,7 +3630,8 @@ func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64, side strin
 		e.lossStreak[symbol]++
 		n := int(envFloat("LOSS_STREAK_N", 2))
 		if n > 0 && e.lossStreak[symbol] >= n {
-			cdH := envFloat("LOSS_STREAK_CD_H", 6) // [10-10 逐窗验证] 24h->6h: 12窗两半同涨(前45->89/后110->431), 邻域288->144->72单调
+			cdH := envFloat("LOSS_STREAK_CD_H", 24) // [10-23 canonical 复测] 默认回 24h: C方案(0.27/0.72-0.80) 24h +1603.2% vs 关冷却 +1717.2% vs 6h(旧口径)+566.4%;
+			//   6h 只买到"多28%利润"却把最长连亏从9拉到11笔(宽止损下单笔-4.8%), 24h 是能睡着的档
 			cooldown = time.Duration(cdH * float64(time.Hour))
 			e.lossStreak[symbol] = 0
 			logWarn("executor", "[连亏冷却] %s 连亏 %d 笔 -> 该币冷却 %.1f 小时", symbol, n, cdH)
