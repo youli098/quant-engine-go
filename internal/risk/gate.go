@@ -89,6 +89,10 @@ type Config struct {
 	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"`       // [10-09] 周末窗 "23:00-06:00"(美股休市)
 	// [做多追高四闸 2026-10-22] 只拦多单(IOST 事故画像), 空单零影响
 	LongMomOn      bool    `json:"long_mom_on"`      // 总开关
+	// [10-22 山寨阴跌闸] 只拦多: 本币6h跌>LongCrashPct 且 |BTC6h|<LongBtcCalmPct (BTC横盘=山寨阴跌)
+	LongCrashOn    bool    `json:"long_crash_on"`
+	LongCrashPct   float64 `json:"long_crash_pct"`
+	LongBtcCalmPct float64 `json:"long_btc_calm_pct"`
 	LongM5dMaxPct  float64 `json:"long_m5d_max_pct"` // 5日(1440根5m)涨幅>该%禁多; 0=off
 	LongAtrMaxPct  float64 `json:"long_atr_max_pct"` // ATR14%>该值禁多; 0=off
 	LongM1dLoPct   float64 `json:"long_m1d_band_lo"` // 24h涨幅落在[lo,hi)禁多; lo<=0=off
@@ -134,6 +138,8 @@ func NewPipeline(cfg Config) *Pipeline {
 		longStockBlockGate{on: cfg.LongStockBlock},                         // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
 		longMomGate{on: cfg.LongMomOn, m5dMax: cfg.LongM5dMaxPct, atrMax: cfg.LongAtrMaxPct,
 			m1dLo: cfg.LongM1dLoPct, m1dHi: cfg.LongM1dHiPct, m6hMax: cfg.LongM6hMaxPct}, // [做多追高四闸 2026-10-22] 只拦多(IOST 单币瀑布画像)
+		// [10-22] 山寨阴跌闸: 本币6h跌>阈值 且 BTC6h横盘 -> 禁多(回测 +197.2%->+332.1%, 拦单均笔-18.6bp)
+		longCrashGate{on: cfg.LongCrashOn, crashPct: cfg.LongCrashPct, btcCalmPct: cfg.LongBtcCalmPct}, // 只拦 SideBuy
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
 		stockPanicGate{pct: cfg.StockPanicBreadthPct, lowPct: cfg.StockPanicBreadthLowPct},                    // [灾难闸 2026-10-11] 美股币板块普涨禁空 [10-19 带拒60-70%]
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸

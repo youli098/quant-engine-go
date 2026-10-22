@@ -55,6 +55,11 @@ type V2Bridge struct {
 	btcMu  sync.RWMutex
 	btcChg float64
 	btcOK  bool
+	// [10-22 山寨阴跌闸] BTC 6h 涨跌幅(百分点, engine/btc_trend.go refreshBtc6h 灌入)。
+	//   ok=false(预热/拉取失败) → longCrashGate fail-open(不拦), 与 StockBreadthOK 同惯例。
+	btc6Mu  sync.RWMutex
+	btc6Pct float64
+	btc6OK  bool
 
 	// [S3 2026-10-01] 每币30d趋势供给器 (engine.coinTrendBook 注入)。
 	coinTrendFn func(sym string) (float64, bool)
@@ -105,6 +110,16 @@ func (b *V2Bridge) SetBtcTrend(chg float64, ok bool) {
 	b.btcMu.Lock()
 	b.btcChg, b.btcOK = chg, ok
 	b.btcMu.Unlock()
+}
+
+// SetBtc6h [10-22] 引擎侧 6h 簿灌入 (refreshBtc6h 成功后调用)。
+func (b *V2Bridge) SetBtc6h(pct float64, ok bool) {
+	if b == nil {
+		return
+	}
+	b.btc6Mu.Lock()
+	b.btc6Pct, b.btc6OK = pct, ok
+	b.btc6Mu.Unlock()
 }
 
 // g1ConsensusMin [E34] LR 共识门槛: 副模型 p_up 必须 >= 此值才放多单 ("必须赞成", 非"不反对")。
@@ -590,6 +605,7 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 	b.feedRegime(symbol, eval)
 	b.btcMu.RLock()
 	btcChg, btcOK := b.btcChg, b.btcOK
+	btc6Pct, btc6OKv := b.btc6Pct, b.btc6OK // [10-22] 山寨阴跌闸输入
 	b.btcMu.RUnlock()
 	coinChg, coinOK := 0.0, false
 	if b.coinTrendFn != nil {
@@ -609,6 +625,8 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 		PoolRet24h:      b.poolRegime(),
 		Btc30dChg:       btcChg,
 		Btc30dOK:        btcOK,
+		Btc6hPct:        btc6Pct,
+		Btc6hOK:         btc6OKv,
 		StockBreadth24h: sbVal,
 		StockBreadthOK:  sbOK,
 		Coin30dChg:      coinChg,

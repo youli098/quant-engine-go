@@ -409,6 +409,16 @@ REGISTRY = [
     ('flex lr_short sl_atr(10-22放宽:被扫率14%->3%,盈亏比0.81->1.06)', '16', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_atr=16'),
     ('flex lr_short sl_cap_pct(10-22放宽)', '12', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=12'),
     ('多单重开冷却4h(代码钉:空单不受影响)', 'trade/executor.go', 'grep', 'trade/executor.go', r'LONG_REENTRY_CD_H\", 4'),
+    ('flex long_crash_on(山寨阴跌闸)', 'true', 'json', 'configs/config.flex.json', 'gates.long_crash_on=true'),
+    ('flex long_crash_pct(本币6h跌阈值)', '5.0', 'json', 'configs/config.flex.json', 'gates.long_crash_pct=5.0'),
+    ('flex long_btc_calm_pct(BTC6h横盘上限)', '1.0', 'json', 'configs/config.flex.json', 'gates.long_btc_calm_pct=1.0'),
+    ('long_crash 只拦多单(空单零影响)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'if !g\.on \|\| sig\.Side != contract\.SideBuy'),
+    ('long_crash BTC横盘判定(严格小于)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'math\.Abs\(ctx\.Btc6hPct\) >= g\.btcCalmPct'),
+    ('long_crash 已注册进 Pipeline', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'longCrashGate\{on: cfg\.LongCrashOn'),
+    ('BTC6h 簿刷新已接主循环', 'engine/engine_core.go', 'grep', 'engine/engine_core.go', r'e\.refreshBtc6h\(\)'),
+    ('BTC6h 灌入 v2 桥(SetBtc6h)', 'engine/btc_trend.go', 'grep', 'engine/btc_trend.go', r'e\.v2Bridge\.SetBtc6h\('),
+    ('BTC6h 填进 MarketCtx', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'Btc6hPct:        btc6Pct'),
+    ('空单镜像已证伪(注释钉, 防后人照抄)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'空单侧镜像\*\*已证伪'),
     ('flex lr_short tp_atr(真源)', '36', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=36'),
     ('flex lr_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=360'),
     ('flex 贴顶禁空阈值(short_top_prox_pct, 值+存在性)', '0.01', 'json', 'configs/config.flex.json', 'gates.short_top_prox_pct=0.01'),
@@ -517,6 +527,12 @@ FLEX_GATES_EXPECTED = {
     'long_m1d_band_lo': 5.0,
     'long_m1d_band_hi': 15.0,
     'long_m6h_max_pct': 3.0,
+    # [山寨阴跌闸 2026-10-22] 本币6h跌>5% 且 |BTC6h|<1% 禁多: 基线+197.2% -> 留5182笔+332.1%,
+    #   拦726笔均笔-18.6bp; 两时代同向(早+5.3/晚+10.7). 对照组: 只按本币跌拦=砍赚钱单(+21.3~+74.4bp);
+    #   空单镜像已证伪(全部档-15%~-33%, 拦单均笔+231.7bp是空单的饭) -> 只拦多
+    'long_crash_on': True,
+    'long_crash_pct': 5.0,
+    'long_btc_calm_pct': 1.0,
 }
 
 

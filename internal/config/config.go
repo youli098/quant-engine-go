@@ -85,6 +85,10 @@ type Gates struct {
 	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"` // 周末窗
 	// [做多追高四闸 2026-10-22] 只拦多单(IOST 事故画像), 空单零影响
 	LongMomOn     bool    `json:"long_mom_on"`
+	// [10-22 山寨阴跌闸] 本币 6h 跌 > LongCrashPct 且 |BTC 6h| < LongBtcCalmPct → 禁多
+	LongCrashOn     bool    `json:"long_crash_on"`
+	LongCrashPct    float64 `json:"long_crash_pct"`
+	LongBtcCalmPct  float64 `json:"long_btc_calm_pct"`
 	LongM5dMaxPct float64 `json:"long_m5d_max_pct"`
 	LongAtrMaxPct float64 `json:"long_atr_max_pct"`
 	LongM1dLoPct  float64 `json:"long_m1d_band_lo"`
@@ -170,6 +174,9 @@ func (f *Flex) Risk() risk.Config {
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,
 		// [做多追高四闸 2026-10-22] 双结构体同键映射(dualdecode_test 钉死逐字段一致)
 		LongMomOn:     f.Gates.LongMomOn,
+		LongCrashOn:    f.Gates.LongCrashOn,
+		LongCrashPct:   f.Gates.LongCrashPct,
+		LongBtcCalmPct: f.Gates.LongBtcCalmPct,
 		LongM5dMaxPct: f.Gates.LongM5dMaxPct,
 		LongAtrMaxPct: f.Gates.LongAtrMaxPct,
 		LongM1dLoPct:  f.Gates.LongM1dLoPct,

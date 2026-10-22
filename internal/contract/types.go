@@ -100,6 +100,11 @@ type MarketCtx struct {
 	// Btc30dOK=false = 未知(预热/API失败): 多头 fail-closed, 空头 fail-open。
 	Btc30dChg float64
 	Btc30dOK  bool
+	// Btc6hPct BTC 6h 涨跌幅(百分点, 最近已收盘 5m bar 对 72 根前) [10-22 山寨阴跌闸]。
+	//   与 momPct(C5m,72) 同口径(百分点), 由 engine/btc_trend.go refreshBtc6h 灌入。
+	//   Btc6hOK=false = 未知(预热/拉取失败) → longCrashGate fail-open(不拦), 与 StockBreadthOK 同惯例。
+	Btc6hPct float64
+	Btc6hOK  bool
 	// StockBreadth24h 美股币板块24h上涨占比 [灾难闸 2026-10-11] (engine/stock_breadth.go 灌入,
 	//   口径=有效对中 close[t]>close[t-288] 的美股币占比)。>阈值=板块集体拉爆,美股币空单禁开。
 	// StockBreadthOK=false=未知(预热): 空头侧 fail-open(与 Btc30dOK 同惯例)。

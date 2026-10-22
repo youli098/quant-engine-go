@@ -111,6 +111,9 @@
     "long_atr_max_pct": 4.0,
     "long_m1d_band_lo": 5.0,
     "long_m1d_band_hi": 15.0,
-    "long_m6h_max_pct": 3.0
+    "long_m6h_max_pct": 3.0,
+    "long_crash_on": true,
+    "long_crash_pct": 5.0,
+    "long_btc_calm_pct": 1.0
   }
 }

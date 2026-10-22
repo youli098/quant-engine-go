@@ -73,3 +73,70 @@ func (e *Engine) refreshBtcTrend() {
 	}
 	logInfo("engine", "[btc30d] 趋势更新: %+.2f%% (涨段=%v, 日线%d根)", chg*100, ok && chg > 0, len(cs))
 }
+
+// ===== BTC 6h 涨跌幅簿 [10-22 山寨阴跌闸 longCrashGate] =====
+// 口径: 最近【已收盘】5m bar 收盘 vs 72 根前 (6 小时), 单位=百分点, 与 risk.momPct(C5m,72) 完全同构。
+// 用途: longCrashGate = 本币 6h 跌 > X% 且 |BTC 6h| < Y% → 禁多 (山寨阴跌, 无大盘支撑)。
+//   回测(5908 笔, 真实成本-10bp, ATR_MIN 0.3): 基线 +197.2%/5908笔 -> 跌>5%且|BTC|<1% 留 5182 笔 +332.1%,
+//   拦下 726 笔均笔 -18.6bp; 两时代同向(早 +5.3 / 晚 +10.7bp)。
+//   对照组: 只按本币跌拦 = 拦单均笔 +21.3~+74.4bp(砍利润) -> 必须带 BTC 横盘条件才成立。
+// 未知语义: fail-open(不拦) —— 与 StockBreadthOK/Btc30dOK 空头侧同惯例, 避免预热期把多单全灭。
+
+// btc6hFrom5m 由 5m K线(已收盘)算 6h 涨跌幅(百分点)。纯函数, 单测覆盖。
+func btc6hFrom5m(cs []okx.Candle) (float64, bool) {
+	if len(cs) < 73 {
+		return 0, false
+	}
+	last := cs[len(cs)-1].Close
+	ref := cs[len(cs)-1-72].Close
+	if last <= 0 || ref <= 0 {
+		return 0, false
+	}
+	return (last/ref - 1) * 100, true
+}
+
+// btc6hBook 6h 涨跌幅簿 (Engine 持有; 1分钟节流 = 5m bar 内至多变一次值)。
+type btc6hBook struct {
+	mu   sync.RWMutex
+	pct  float64
+	ok   bool
+	set  bool
+	last int64
+}
+
+func (t *btc6hBook) get() (float64, bool) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.pct, t.ok && t.set
+}
+
+func (t *btc6hBook) update(pct float64, ok bool) {
+	t.mu.Lock()
+	t.pct, t.ok, t.set, t.last = pct, ok, true, time.Now().UnixMilli()
+	t.mu.Unlock()
+}
+
+const btc6hRefreshMs = 60 * 1000 // 1分钟拉一次 BTC 5m (80根, 单请求)
+
+// refreshBtc6h 拉 BTC 5m 更新 6h 簿并推给 v2 桥。失败保留旧值(下轮立即重试)。
+func (e *Engine) refreshBtc6h() {
+	e.btc6h.mu.RLock()
+	last := e.btc6h.last
+	e.btc6h.mu.RUnlock()
+	if last > 0 && time.Now().UnixMilli()-last < btc6hRefreshMs {
+		return
+	}
+	cs, err := e.client.GetCandles("BTC-USDT-SWAP", "5m", 80)
+	if err != nil || len(cs) == 0 {
+		logError("engine", "[btc6h] 5m拉取失败(保留旧值): err=%v n=%d", err, len(cs))
+		return
+	}
+	pct, ok := btc6hFrom5m(cs)
+	e.btc6h.update(pct, ok)
+	if e.v2Bridge != nil {
+		e.v2Bridge.SetBtc6h(pct, ok)
+	}
+	if ok {
+		logInfo("engine", "[btc6h] 更新: %+.2f%% (5m %d根)", pct, len(cs))
+	}
+}

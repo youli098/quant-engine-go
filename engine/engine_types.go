@@ -61,6 +61,7 @@ type Engine struct {
 	_cache5mTs          int64
 	cache1H             map[string][]okx.Candle // 1H K线缓存（方向判断用, 与回测器 cDir=c1 同源: recentUp/Down 走1H闭合）
 	btcTrend            btcTrendBook            // [G1] BTC 30天因果趋势簿 (btc_trend.go)
+	btc6h               btc6hBook              // [10-22] BTC 6h 涨跌幅簿 (longCrashGate 用)
 	coinTrend           coinTrendBook           // [S3] 每币30天因果趋势簿 (coin_trend.go)
 	_cache1HMu          sync.RWMutex
 	_cache1HTs          int64

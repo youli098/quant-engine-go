@@ -152,3 +152,61 @@ func TestG1LongBlock(t *testing.T) {
 	}
 	_ = risk.AsiaShanghai // 时区口径锚定(与 risk sessionGate 同源)
 }
+
+// TestBtc6hFrom5m [10-22 山寨阴跌闸] BTC 6h 涨跌幅纯函数: 单位=百分点, 边界=73根, 与 risk.momPct(C5m,72) 同构。
+func TestBtc6hFrom5m(t *testing.T) {
+	mk := func(closes ...float64) []okx.Candle {
+		out := make([]okx.Candle, len(closes))
+		for i, c := range closes {
+			out[i] = okx.Candle{Ts: int64(i) * 300000, Close: c}
+		}
+		return out
+	}
+	// 边界: 72 根不够(需 73 根才够 lag=72)
+	if _, ok := btc6hFrom5m(mk(make([]float64, 72)...)); ok {
+		t.Fatalf("72 根必须 ok=false (需要 73)")
+	}
+	if _, ok := btc6hFrom5m(nil); ok {
+		t.Fatalf("nil 必须 ok=false")
+	}
+	// 73 根: 第 0 根是参照, 最后一根 = 2 倍 -> +100.00 个百分点
+	c := make([]float64, 73)
+	for i := range c {
+		c[i] = 100
+	}
+	c[0] = 100
+	c[72] = 200
+	v, ok := btc6hFrom5m(mk(c...))
+	if !ok || v < 99.99 || v > 100.01 {
+		t.Fatalf("涨100%%: v=%.4f ok=%v (单位必须是百分点)", v, ok)
+	}
+	// 跌 10%: +0.90x
+	c2 := make([]float64, 73)
+	for i := range c2 {
+		c2[i] = 100
+	}
+	c2[0] = 100
+	c2[72] = 90
+	v2, ok := btc6hFrom5m(mk(c2...))
+	if !ok || v2 < -10.01 || v2 > -9.99 {
+		t.Fatalf("跌10%%: v=%.4f ok=%v", v2, ok)
+	}
+	// 平盘 = 0
+	c3 := make([]float64, 73)
+	for i := range c3 {
+		c3[i] = 50
+	}
+	v3, ok := btc6hFrom5m(mk(c3...))
+	if !ok || v3 != 0 {
+		t.Fatalf("平盘: v=%.6f ok=%v", v3, ok)
+	}
+	// 参照价非正 -> ok=false (防除零/坏数据)
+	c4 := make([]float64, 73)
+	for i := range c4 {
+		c4[i] = 100
+	}
+	c4[0] = 0
+	if _, ok := btc6hFrom5m(mk(c4...)); ok {
+		t.Fatalf("参照收盘=0 必须 ok=false")
+	}
+}

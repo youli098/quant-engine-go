@@ -844,6 +844,8 @@ func (e *Engine) mainLoop() {
 			// [G1 2026-10-01] BTC30d 因果趋势簿 (内部30分钟节流, 单请求)。
 			// 首轮立即拉: 拉到前多头 fail-closed / 空头 fail-open。
 			e.refreshBtcTrend()
+			// [10-22 山寨阴跌闸] BTC 6h 涨跌幅簿 (内部1分钟节流, 单请求)
+			e.refreshBtc6h()
 			// [S3 2026-10-01] 每币30d趋势簿轮询 (每分钟2币, 全池≈3.5h一轮)
 			e.refreshCoinTrends()
 		}

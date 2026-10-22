@@ -544,6 +544,54 @@ func (g longStockBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx 
 	return false, fmt.Sprintf("[多单禁美股] %s — 美股代币不开多", sym)
 }
 
+// longCrashGate [10-22 山寨阴跌闸] 只拦多单(SideBuy), 空单零影响。
+//
+//	事故画像: 10-22 多单 10 笔 -76.59U(胜率30%), 其中 IOST×2/GRVT×2 四笔合计 -98.83U。
+//	  GRVT 09:14 开多时本币 6h -13.31% 而 BTC 6h 仅 -0.09%; 09:32 那笔 -15.43% / BTC -0.55%
+//	  = 大盘横盘、纯山寨自己阴跌(买一次套一次)。IOST 06:13 是 +8.63% 追高, 归 longMomGate 管。
+//	回测(5908 笔, 真实成本往返 -10bp, ATR_MIN 0.3, lr_long 现役几何 SL16/8% TP24 H36):
+//	  基线 +197.2%/5908 笔(每笔 +3.34bp) → 本币跌>5% 且 |BTC6h|<1% 留 5182 笔 **+332.1%(+68%)**,
+//	  拦下 726 笔均笔 **-18.6bp**; 两时代同向(早 +5.3 / 晚 +10.7bp)。
+//	对照组(两条件必须成对, 缺一不成立):
+//	  · 只按本币跌拦(不看 BTC): 拦单均笔 +21.3~+74.4bp = 砍的全是赚钱单(3年"跌后抄底" +74.4bp/笔);
+//	  · 只按 BTC 横盘拦: 拦单均笔 -10.3bp 但单量从 5908 掉到 2366(丢 60%)。
+//	空单侧镜像**已证伪(勿再试)**: "本币涨 + |BTC6h| 稳 → 禁空" 全部档 -15%~-33%, 两时代同向变差
+//	  (拦单均笔 +231.7bp 正是空单的饭)。机制: BTC 横盘时山寨"自己涨"=抽拉(空它收回归),
+//	  "自己跌"=阴跌(买它被套) —— 多空在 BTC 横盘下是不对称的, 绝不能镜像套用。
+//	未知语义: C5m 不足 73 根 或 Btc6hOK=false → fail-open(不拦), 避免预热期把多单全灭。
+type longCrashGate struct {
+	on         bool
+	crashPct   float64 // 本币 6h 跌幅阈值(百分点), 回测最优 5.0
+	btcCalmPct float64 // |BTC 6h| 上限(百分点), 回测最优 1.0
+}
+
+func (g longCrashGate) Name() string  { return "long_crash" }
+func (g longCrashGate) Enabled() bool { return g.on }
+
+func (g longCrashGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if !g.on || sig.Side != contract.SideBuy {
+		return true, "" // 空单零影响
+	}
+	if g.crashPct <= 0 || g.btcCalmPct <= 0 {
+		return true, "" // 参数缺失 = 实质 off
+	}
+	m, ok := momPct(ctx.C5m, 72)
+	if !ok {
+		return true, "" // 本币数据不足: fail-open
+	}
+	if m >= -g.crashPct {
+		return true, "" // 未跌够(严格小于才拦, 与回测 `M6 < -X` 一致)
+	}
+	if !ctx.Btc6hOK {
+		return true, "" // BTC 未知: fail-open
+	}
+	if math.Abs(ctx.Btc6hPct) >= g.btcCalmPct {
+		return true, "" // BTC 不横盘(严格小于才拦, 与回测 `|BTC6| < Y` 一致)
+	}
+	return false, fmt.Sprintf("long_crash 本币6h跌%.2f%%(>%.0f%%)且BTC6h仅%+.2f%%(|.|<%.0f%%) 山寨阴跌禁多",
+		m, g.crashPct, ctx.Btc6hPct, g.btcCalmPct)
+}
+
 // longMomGate [做多追高四闸 2026-10-22] 只拦多单(SideBuy), 空单零影响。
 //
 //	事故: IOST-USDT-SWAP 2026-10-22 06:13:50 开多 0.00145001 → 06:30:58 止损 0.00133386, -8.12%/-36.32U。
