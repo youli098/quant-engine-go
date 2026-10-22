@@ -2837,7 +2837,7 @@ func (e *Executor) recordGhostCloseUnlocked(pos *Position, reason string) {
 				pos.Symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 		}
 		e.recordTrade(pos, exitPrice, pnl, reason+"(OKX已平,补记)", withExitTs(exitTs))
-		e.setCooldownByPnl(pos.Symbol, pnl)
+		e.setCooldownByPnl(pos.Symbol, pnl, pos.Side)
 	} else {
 		logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录（盈亏以OKX账单为准）", pos.Symbol)
 		if e.onCloseLog != nil {
@@ -2879,7 +2879,7 @@ func (e *Executor) settleVanishedPosLocked(lp *Position, exitPx float64, exitTs 
 		//   OKX端止损(OCO触发)平仓后无冷却无连亏计数, MAGIC 22:32亏平22:41重开再挨刀(-15U/h)。
 		//   连亏冷却对止损路径失效=最常见亏损路径裸奔。改调持锁版(本函数持 e.mu 调用, 免死锁)。
 		//   setCooldownByPnlLocked 内部已含 recentCloses 登记(防幽灵重导)。
-		e.setCooldownByPnlLocked(lp.Symbol, pnl)
+		e.setCooldownByPnlLocked(lp.Symbol, pnl, lp.Side)
 		return
 	}
 	e.recordPendingLocked(lp, reason, append([]recordOpt{withExitTs(exitTs)}, opts...)...)
@@ -3024,7 +3024,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 			}
 			// 写入交易记录
 			e.recordTrade(pos, exitPrice, pnl, "OCO/强平(51023)", withExitTs(exitTs))
-			e.setCooldownByPnl(symbol, pnl)
+			e.setCooldownByPnl(symbol, pnl, pos.Side)
 			e.mu.Lock()
 			delete(e.positions, symbol)
 			e.setBlacklistLocked(symbol, 30*time.Minute)
@@ -3132,7 +3132,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 								symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 						}
 						e.recordTrade(pos, exitPrice, pnl, reason+"(超时已成交)", withExitTs(exitTs))
-						e.setCooldownByPnl(symbol, pnl)
+						e.setCooldownByPnl(symbol, pnl, pos.Side)
 					} else {
 						// 没有真实成交价就不编造盈亏（对齐正常平仓路径exitPrice<=0的处理）
 						// [2026-09-28 记账漏洞修复] 但不能零写库: 写 PENDING_RECONCILE 占位行。
@@ -3255,7 +3255,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 
 	// 写入交易记录
 	e.recordTrade(pos, exitPrice, pnl, reason, withExitTs(exitTs))
-	e.setCooldownByPnl(symbol, pnl)
+	e.setCooldownByPnl(symbol, pnl, pos.Side)
 
 	return nil
 }
@@ -3568,7 +3568,7 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 			symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 	}
 	e.recordTrade(pos, exitPrice, pnl, reason, withExitTs(exitTs))
-	e.setCooldownByPnl(symbol, pnl)
+	e.setCooldownByPnl(symbol, pnl, pos.Side)
 	e.mu.Lock()
 	delete(e.positions, symbol)
 	e.mu.Unlock()
@@ -3587,17 +3587,17 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 // 51023（OCO/强平已成交）那条路径只 delete 持仓不设冷却 ——
 // 实测 BEAT 19:20:46 止损平掉，19:20:54 隔 8 秒就反手又开一笔，
 // 30 秒后信号反转再亏一次，两笔合计 -$2.26。
-// setCooldownByPnl 按盈亏设开仓冷却: 盈利 3 分钟(=1根5m), 亏损 15 分钟, 并计逐币连亏。
+// setCooldownByPnl 按盈亏设开仓冷却: 盈利 3 分钟(=1根5m), 亏损 15 分钟(多单 4h), 并计逐币连亏。
 // ★ [2026-09-22 逐币连亏冷却] 同一币连续亏损 N 笔 -> 该币单独冷却 CD 小时。
 //
 //	依据: exp192 独立段验证(前70%挑参->后30%验证, 两段同向):
 //	  全期权益 91.79->229.34, 最大回撤 79.4%->58.4%, 成交仅 -1.5%, PF 1.28->1.34
 //	机制: 连亏=该币当前状态不适合本模型 -> 避开它, 其余 418 币照常交易(非全局停机)
 //	参数: LOSS_STREAK_N(默认2, 0=关闭) / LOSS_STREAK_CD_H(默认24小时)
-func (e *Executor) setCooldownByPnl(symbol string, pnl float64) {
+func (e *Executor) setCooldownByPnl(symbol string, pnl float64, side string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.setCooldownByPnlLocked(symbol, pnl)
+	e.setCooldownByPnlLocked(symbol, pnl, side)
 }
 
 // setCooldownByPnlLocked 同 setCooldownByPnl, 但调用方必须已持有 e.mu。
@@ -3605,10 +3605,18 @@ func (e *Executor) setCooldownByPnl(symbol string, pnl float64) {
 //
 //	OKX端止损(OCO触发)平仓后 无冷却无连亏计数, MAGIC 22:32亏平 22:41 就重开再挨一刀(-15U/h)。
 //	连亏冷却对止损路径失效 = 最常见的亏损路径全裸奔, 必须补记。
-func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64) {
+func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64, side string) {
 	cooldown := 15 * time.Minute
 	if pnl >= 0 {
 		cooldown = 3 * time.Minute // 盈利 3 分钟（=1根5m）
+	} else if side == "buy" {
+		// [10-22 多单重开冷却] 回测(真实成本, lr_long 现役几何):
+		//   同币平仓后 30分-2h 内重开 -> 胜率仅 6%(上次止损)/8%(上次盈利), 合计 -563U;
+		//   4h 冷却(禁全部重开)使多单 -477.3 -> +72.2U; 8h 又回落。
+		//   实盘 GRVT: 09:13 止损 -16.59 后 10:47 重开再亏 -33.14(间隔 1.5h, 4h 冷却可拦)。
+		//   空单反向证据: 止损后 4-8h 重开每笔 +544bp(胜率76%)是最好的一档,
+		//   任何冷却都使空单 -10.6%~-27.8%, 故冷却只对多单生效。
+		cooldown = time.Duration(envFloat("LONG_REENTRY_CD_H", 4) * float64(time.Hour))
 	}
 	if e.lossStreak == nil { // 防御: 不经 NewExecutor 构造的实例(含单测)也安全
 		e.lossStreak = make(map[string]int)
