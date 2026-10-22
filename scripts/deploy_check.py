@@ -359,7 +359,7 @@ REGISTRY = [
     ('checkOrderResp全行扫描不提前return(P0-3)', 'okx/client.go', 'grep', 'okx/client.go', '先扫完所有行收集结果'),
     ('flex 拉盘禁空阈值(short_pump_mom24_pct)', '45.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=45.0'),
     ('拉盘禁空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortPumpMom24Gate\{pct: cfg\.ShortPumpMom24Pct'),
-    ('flex 空单时段禁开(short_block_hours)', '06:00-07:00', 'json', 'configs/config.flex.json', 'gates.short_block_hours=06:00-07:00'),
+    ('flex 空单时段禁开已解禁(10-23 放开6点档)', '', 'json', 'configs/config.flex.json', 'gates.short_block_hours='),
     ('空单时段闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortHourBlockGate\{spec: cfg\.ShortBlockHours'),
     ('lr_long bandOK 边界(下含上不含)在岗', 'internal/strategies/lr_long/strategy.go', 'grep', 'internal/strategies/lr_long/strategy.go', r'func bandOK\('),
     ('lr_long 复用lr同bar打分(零重复推理)在岗', 'internal/strategies/lr_long/strategy.go', 'grep', 'internal/strategies/lr_long/strategy.go', r'LastP\(ctx\.Symbol, ctx\.NowMs\)'),
@@ -384,13 +384,13 @@ REGISTRY = [
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
     ('美股币全天禁已摘', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": ""'),
-    ('美股币夏令窗20:00-07:00(10-19收工提前: 20-21:20入场扛穿美盘开盘绞肉机)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "20:00-07:00"'),
-    ('美股币冬令窗21:00-07:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "21:00-07:00"'),
+    ('美股币夏令窗22:00-07:00(10-23 收工统一22:00)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "22:00-07:00"'),
+    ('美股币冬令窗22:00-07:00(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "22:00-07:00"'),
     ('美股币周末全禁', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "00:00-24:00"'),
     ('灾难闸带拒60-70%(10-19重判: 毒带两臂皆负, 80%+带被误拦)', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.7,\s*"stock_panic_breadth_low_pct": 0.6'),
-    ('晚间闸21:20收工(10-11回撤23:00统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "21:20-06:00"'),
-    ('冬令晚间闸22:20收工', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "22:20-06:00"'),
-    ('周末窗23:00-06:00', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "23:00-06:00"'),
+    ('晚间闸22:00收工(10-23 邻域高原最优)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "22:00-06:00"'),
+    ('冬令晚间闸22:00收工(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "22:00-06:00"'),
+    ('周末窗22:00-06:00(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "22:00-06:00"'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('chase_short门已开(6h>20%禁空)', 'true', 'grep', 'configs/config.flex.json', r'"chase_short_on": true'),
@@ -516,12 +516,12 @@ FLEX_GATES_EXPECTED = {
     'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
     'us_open_block': '',
-    'us_open_block_summer': '21:20-06:00',  # [10-11 回撤] 撤67fb9b4"23:00统一": 该窗开放首晚实亏-25.2U
-    'us_open_block_winter': '22:20-06:00',  # 恢复盈利日(10/5-8白天+45U时期)的收工时刻
-    'us_open_block_weekend': '23:00-06:00',
+    'us_open_block_summer': '22:00-06:00',  # [10-11 回撤] 撤67fb9b4"23:00统一": 该窗开放首晚实亏-25.2U
+    'us_open_block_winter': '22:00-06:00',  # 恢复盈利日(10/5-8白天+45U时期)的收工时刻
+    'us_open_block_weekend': '22:00-06:00',
     'us_open_stock_block': '',  # [2026-10-11 美股放开] 全天禁已摘, 改三窗自动
-    'us_open_stock_block_summer': '20:00-07:00',   # 夏令窗(07:00-20:00可开), DST自动 [10-19 收工提前: 21点入场10月-1.98U/笔+SHAZ 21:15进场21:33开盘针扫死-42U]
-    'us_open_stock_block_winter': '21:00-07:00',   # 冬令窗(07:00-21:00可开) [10-19 同步提前]
+    'us_open_stock_block_summer': '22:00-07:00',   # 夏令窗(07:00-20:00可开), DST自动 [10-19 收工提前: 21点入场10月-1.98U/笔+SHAZ 21:15进场21:33开盘针扫死-42U]
+    'us_open_stock_block_winter': '22:00-07:00',   # 冬令窗(07:00-21:00可开) [10-19 同步提前]
     'us_open_stock_block_weekend': '00:00-24:00',  # [10-11 判决] 周末美股停开(薄盘口尾部风险>机器薄利)
     'stock_panic_breadth_pct': 0.7,                # [灾难闸 10-19 带拒] 毒带上沿: 只禁(0.6,0.7]带, 两头放行
     'stock_panic_breadth_low_pct': 0.6,           # [灾难闸 10-19 带拒] 毒带下沿(重判表60-70%两臂皆负)
@@ -529,7 +529,7 @@ FLEX_GATES_EXPECTED = {
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
     'short_pump_mom24_pct': 45.0,  # [拉盘禁空 2026-10-21] 全天24h涨幅>45%禁空(只拦空; C45组合连乘1176→4583)
-    'short_block_hours': '06:00-07:00',  # [空单时段禁开 2026-10-21] 06时真账-112U最毒档(33%胜率); 延到08点反噬(B2 646<1176)
+    'short_block_hours': '',  # [10-23 解禁] C门槛(0.27)回测: 放开6点档 全期+19%/MDD改善27%; 旧0.30口径"-112U"结论作废
     'daily_loss_halt_pct': 30,  # [日亏熔断 2026-10-15 上线] 当日已实现亏损<=-30%×权益 → 多空禁开新仓至次日0点(CST)
     'long_stock_block': True,     # [多单禁美股 2026-10-12] 美股代币禁开多(3年283笔每笔-0.86%合计-242%); 空单零影响
     'short_dyn_on': False,  # [动态空闸 2026-10-15] 已关闭(用户 2026-10-19): 均值刹车对单笔巨亏(TIA-15.67U)过度敏感
