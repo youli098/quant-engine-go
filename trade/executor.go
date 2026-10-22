@@ -65,6 +65,11 @@ type Executor struct {
 	cooldowns       map[string]time.Time // 冷却计时
 	lossStreak      map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
 	recentPnl       []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
+	// [10-22 招二形态闸] 各币当日(CST自然日)累计已实现亏损(U, 只累负, 盈利不清零)。
+	//   longRegimeGate 用 SymDayLossU[sym]/Equity 判"该币今天已经亏掉多少个点权益"。
+	//   日期按 CST 切换时整表重置; nil = 当日无平仓。
+	coinDayLoss    map[string]float64
+	coinDayLossDay string
 	blacklist       map[string]time.Time // 黑名单
 	dailyHaltDay    string               // [日亏熔断 2026-10-12] 熔断触发日 "2006-01-02"(CST, ""=未熔断), 随 risk_state.json 落盘
 	_cooldownSnap   atomic.Value         // [2026-08-18 Fix] 冷却/黑名单快照（atomic无锁读取，消除data race）
@@ -3637,6 +3642,8 @@ func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64, side strin
 
 	// [动态空闸 2026-10-15] 滚动战绩入环(纯内存, 无IO): 失败模式=刹车失灵退回现状, 不影响平仓主流程。
 	e.noteRecentPnlLocked(pnl)
+	// [10-22 招二形态闸] 单币当日累计亏损(只累负): longRegimeGate 的输入源。
+	e.noteCoinDayLossLocked(symbol, pnl)
 	// 记录平仓时间（防幽灵仓重新导入）
 	e.recentClosesMu.Lock()
 	e.recentCloses[symbol] = time.Now().Unix()
@@ -4047,6 +4054,43 @@ func (e *Executor) RecentPnls() []float64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return append([]float64(nil), e.recentPnl...)
+}
+
+// execCST 执行器侧自然日时区(北京, 固定 UTC+8 无 DST)。[10-22 招二形态闸]
+var execCST = time.FixedZone("CST", 8*3600)
+
+// noteCoinDayLossLocked [10-22 招二形态闸] 记录本币当日累计已实现亏损(U)。
+//   只累负: 盈利不清零 —— 语义是"这个币今天已经亏过多少钱", 不是净盈亏。
+//   北京自然日切换时整表重置(与 DayPnl/HaltDay 同口径)。
+//   纯内存无 IO, 裸实例(不经 NewExecutor)安全; 调用方持 e.mu。
+func (e *Executor) noteCoinDayLossLocked(symbol string, pnl float64) {
+	day := time.Now().In(execCST).Format("2006-01-02")
+	if e.coinDayLossDay != day {
+		e.coinDayLoss = make(map[string]float64, 8)
+		e.coinDayLossDay = day
+	}
+	if e.coinDayLoss == nil {
+		e.coinDayLoss = make(map[string]float64, 8)
+	}
+	if pnl < 0 {
+		e.coinDayLoss[symbol] += -pnl
+	}
+}
+
+// CoinDayLossU 返回各币当日累计已实现亏损(U)快照。[10-22 招二形态闸]
+//   供 engine 组 risk.PortfolioState.SymDayLossU; 拷贝返回, 无锁外引用。
+//   跨日未写时视为空(下一次 noteCoinDayLossLocked 会重置整表), 不必在此清状态。
+func (e *Executor) CoinDayLossU() map[string]float64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make(map[string]float64, len(e.coinDayLoss))
+	if e.coinDayLossDay != time.Now().In(execCST).Format("2006-01-02") {
+		return out // 跨日: 空表
+	}
+	for k, v := range e.coinDayLoss {
+		out[k] = v
+	}
+	return out
 }
 
 // nakedSuspect 一个疑似裸奔（无 OCO 保护）的持仓

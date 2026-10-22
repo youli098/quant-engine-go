@@ -55,6 +55,10 @@ type V2Bridge struct {
 	btcMu  sync.RWMutex
 	btcChg float64
 	btcOK  bool
+	// [10-22 招二形态闸] BTC 日线 Kaufman ER(3日): 高=单边趋势, 低=来回震荡。
+	//   由 refreshBtcTrend 同一次日线拉取顺带算出并灌入, 无额外请求。
+	btcER3   float64
+	btcER3OK bool
 	// [10-22 山寨阴跌闸] BTC 6h 涨跌幅(百分点, engine/btc_trend.go refreshBtc6h 灌入)。
 	//   ok=false(预热/拉取失败) → longCrashGate fail-open(不拦), 与 StockBreadthOK 同惯例。
 	btc6Mu  sync.RWMutex
@@ -109,6 +113,16 @@ func (b *V2Bridge) SetBtcTrend(chg float64, ok bool) {
 	}
 	b.btcMu.Lock()
 	b.btcChg, b.btcOK = chg, ok
+	b.btcMu.Unlock()
+}
+
+// SetBtcER3 [10-22 招二形态闸] 引擎侧 BTC 日线 ER(3日) 灌入 (refreshBtcTrend 成功后调用)。
+func (b *V2Bridge) SetBtcER3(er float64, ok bool) {
+	if b == nil {
+		return
+	}
+	b.btcMu.Lock()
+	b.btcER3, b.btcER3OK = er, ok
 	b.btcMu.Unlock()
 }
 
@@ -386,6 +400,7 @@ func (e *Engine) portfolioStateForGates() risk.PortfolioState {
 			}
 		}
 		st.RecentPnls = e.executor.RecentPnls()
+		st.SymDayLossU = e.executor.CoinDayLossU() // [10-22 招二形态闸] 各币当日累计已实现亏损(U)
 	}
 	st.MaxPos = e.getDynamicMaxPos()
 	st.Equity = e.getTotalEq()
@@ -606,6 +621,7 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 	b.btcMu.RLock()
 	btcChg, btcOK := b.btcChg, b.btcOK
 	btc6Pct, btc6OKv := b.btc6Pct, b.btc6OK // [10-22] 山寨阴跌闸输入
+	btcER3v, btcER3OKv := b.btcER3, b.btcER3OK // [10-22 招二形态闸] 市场形态输入
 	b.btcMu.RUnlock()
 	coinChg, coinOK := 0.0, false
 	if b.coinTrendFn != nil {
@@ -627,6 +643,8 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 		Btc30dOK:        btcOK,
 		Btc6hPct:        btc6Pct,
 		Btc6hOK:         btc6OKv,
+		BtcER3:          btcER3v,
+		BtcER3OK:        btcER3OKv,
 		StockBreadth24h: sbVal,
 		StockBreadthOK:  sbOK,
 		Coin30dChg:      coinChg,

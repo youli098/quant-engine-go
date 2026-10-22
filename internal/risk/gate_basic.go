@@ -559,6 +559,66 @@ func (g longStockBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx 
 //	  (拦单均笔 +231.7bp 正是空单的饭)。机制: BTC 横盘时山寨"自己涨"=抽拉(空它收回归),
 //	  "自己跌"=阴跌(买它被套) —— 多空在 BTC 横盘下是不对称的, 绝不能镜像套用。
 //	未知语义: C5m 不足 73 根 或 Btc6hOK=false → fail-open(不拦), 避免预热期把多单全灭。
+// ===== [10-22 招二形态闸] longRegimeGate: 市场形态识别 + 单币日累计亏损禁开(只作用于 lr_long) =====
+//
+// 问题: 同一套"单币日累计禁开"规则在两种市场形态下结果相反 ——
+//   趋势市(早段)同币止损后重开还能吃趋势 = 规则有害(-22%);
+//   震荡市(晚段)同币在同一位置被反复抽打 = 规则有用(+209%)。
+//   固定规则只能适配其中一种, 所以必须先识别形态, 再决定是否启用。
+//
+// 形态指标: BTC 日线 Kaufman 趋势效率比 ER(3日) = |C_t - C_{t-3}| / Σ|日间变动|
+//   高 = 单边趋势(价格走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
+//   ER(1日) 数学恒等=1、ER(2日)≈0.99 —— 3 日是能用的最短窗口, 滞后 3 天是指标下限而非调参选择。
+//   实测今天(10-22): BTC 连涨3天(81136→84502)后一天跌回81898, ER=0.003 = 典型来回抽形态。
+//
+// 回测(多单 lr_long, 3675 笔, 真实成本-10bp, ATR_MIN 0.3, 06-23窗, 禁美股):
+//   固定off(现役) +785.0% / +21.36bp;  固定on +633.9% / +20.38bp
+//   ER3<=0.35 + 日限4%  = +892.2% / +25.10bp  (早段 +23.24->+26.32, 晚段 +10.59->+18.15, 两时代同向)
+//   阈值邻域 2%~6% 全在 +862~+904 (平线, 非尖刺); ER 阈值邻域 0.28~0.42 全 +835~+901 (单峰)。
+//   空单侧反证: 固定off +2223.8 最好, 任何切换版 -12% 以上 → 故本闸只作用于 lr_long。
+//
+// 语义: 震荡市(ctx.BtcER3 <= erThr) 且 本币当日累计亏损 >= 权益的 lossPct% → 该币当日禁开多。
+// fail-open: BtcER3OK=false / Equity<=0 / SymDayLossU 缺币 一律放行(与全仓惯例一致)。
+type longRegimeGate struct {
+	on      bool
+	erThr   float64 // 形态阈值: ER <= 此值判为震荡市(回测 0.35)
+	lossPct float64 // 单币日累计亏损占权益%的上限(回测 4.0)
+}
+
+func (g longRegimeGate) Name() string  { return "long_regime" }
+func (g longRegimeGate) Enabled() bool { return g.on }
+
+func (g longRegimeGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if !g.on || sig.Side != contract.SideBuy {
+		return true, ""
+	}
+	if sig.Strategy != "lr_long" { // 只作用于 lr_long 腿; 空单侧回测已证伪
+		return true, ""
+	}
+	if g.erThr <= 0 || g.lossPct <= 0 { // 参数缺失=视为未配置
+		return true, ""
+	}
+	if !ctx.BtcER3OK { // 未知 fail-open
+		return true, ""
+	}
+	if ctx.BtcER3 > g.erThr { // 趋势市: 不启用(趋势市里同币重开是赚钱的)
+		return true, ""
+	}
+	if st == nil || st.Equity <= 0 || st.SymDayLossU == nil {
+		return true, ""
+	}
+	loss, ok := st.SymDayLossU[sig.Symbol]
+	if !ok || loss <= 0 {
+		return true, ""
+	}
+	pct := loss / st.Equity * 100.0
+	if pct >= g.lossPct {
+		return false, fmt.Sprintf("long_regime 震荡市(ER(3日)=%.3f<=%.2f)且本币当日已亏$%.2f(%.1f%%权益)>=%.1f%% 禁多",
+			ctx.BtcER3, g.erThr, loss, pct, g.lossPct)
+	}
+	return true, ""
+}
+
 type longCrashGate struct {
 	on         bool
 	crashPct   float64 // 本币 6h 跌幅阈值(百分点), 回测最优 5.0

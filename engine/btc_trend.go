@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"sync"
 	"time"
 
@@ -23,6 +24,32 @@ func trendFromDaily(ds []okx.Candle) (float64, bool) {
 		return 0, false
 	}
 	return last/ref - 1, true
+}
+
+// btcERFromDaily [10-22 招二形态闸] 由日线算 Kaufman 趋势效率比 ER(n日)。纯函数, 无 IO。
+//   口径: |C_last - C_{last-n}| / Σ|C_i - C_{i-1}|, 只用 GetCandles 返回的【已收盘】日线
+//   (okx 客户端丢弃未收盘 bar, 与 trendFromDaily 同源同口径)。
+//   高 = 单边趋势(价格走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
+//   ER(1日) 数学恒等=1、ER(2日)≈1, 故 n 应 >=3 (3 日是滞后最小的可用窗口)。
+func btcERFromDaily(ds []okx.Candle, n int) (float64, bool) {
+	if n < 2 || len(ds) < n+1 {
+		return 0, false
+	}
+	seg := ds[len(ds)-1-n:]
+	for _, c := range seg {
+		if !(c.Close > 0) {
+			return 0, false
+		}
+	}
+	net := math.Abs(seg[len(seg)-1].Close - seg[0].Close)
+	var path float64
+	for i := 1; i < len(seg); i++ {
+		path += math.Abs(seg[i].Close - seg[i-1].Close)
+	}
+	if path <= 0 {
+		return 0, false
+	}
+	return net / path, true
 }
 
 // btcTrendBook 趋势簿 (Engine 持有; 30分钟节流)。
@@ -68,10 +95,13 @@ func (e *Engine) refreshBtcTrend() {
 	}
 	chg, ok := trendFromDaily(cs)
 	e.btcTrend.update(chg, ok)
+	// [10-22 招二形态闸] 同一次日线拉取顺带算 ER(3日), 不新增 API 请求。
+	er3, erOK := btcERFromDaily(cs, 3)
 	if e.v2Bridge != nil {
 		e.v2Bridge.SetBtcTrend(chg, ok)
+		e.v2Bridge.SetBtcER3(er3, erOK)
 	}
-	logInfo("engine", "[btc30d] 趋势更新: %+.2f%% (涨段=%v, 日线%d根)", chg*100, ok && chg > 0, len(cs))
+	logInfo("engine", "[btc30d] 趋势更新: %+.2f%% (涨段=%v, 日线%d根) ER(3日)=%.3f ok=%v", chg*100, ok && chg > 0, len(cs), er3, erOK)
 }
 
 // ===== BTC 6h 涨跌幅簿 [10-22 山寨阴跌闸 longCrashGate] =====

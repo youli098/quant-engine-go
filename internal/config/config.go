@@ -89,6 +89,10 @@ type Gates struct {
 	LongCrashOn     bool    `json:"long_crash_on"`
 	LongCrashPct    float64 `json:"long_crash_pct"`
 	LongBtcCalmPct  float64 `json:"long_btc_calm_pct"`
+	// [10-22 招二形态闸] 市场形态识别(BTC 日线 ER(3日)) + 单币日累计亏损禁开(只 lr_long)
+	LongRegimeOn   bool    `json:"long_regime_on"`
+	LongERThr      float64 `json:"long_er_thr"`
+	LongDayLossPct float64 `json:"long_day_loss_pct"`
 	LongM5dMaxPct float64 `json:"long_m5d_max_pct"`
 	LongAtrMaxPct float64 `json:"long_atr_max_pct"`
 	LongM1dLoPct  float64 `json:"long_m1d_band_lo"`
@@ -177,6 +181,9 @@ func (f *Flex) Risk() risk.Config {
 		LongCrashOn:    f.Gates.LongCrashOn,
 		LongCrashPct:   f.Gates.LongCrashPct,
 		LongBtcCalmPct: f.Gates.LongBtcCalmPct,
+		LongRegimeOn:   f.Gates.LongRegimeOn,
+		LongERThr:      f.Gates.LongERThr,
+		LongDayLossPct: f.Gates.LongDayLossPct,
 		LongM5dMaxPct: f.Gates.LongM5dMaxPct,
 		LongAtrMaxPct: f.Gates.LongAtrMaxPct,
 		LongM1dLoPct:  f.Gates.LongM1dLoPct,

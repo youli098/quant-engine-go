@@ -415,6 +415,19 @@ REGISTRY = [
     ('long_crash 只拦多单(空单零影响)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'if !g\.on \|\| sig\.Side != contract\.SideBuy'),
     ('long_crash BTC横盘判定(严格小于)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'math\.Abs\(ctx\.Btc6hPct\) >= g\.btcCalmPct'),
     ('long_crash 已注册进 Pipeline', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'longCrashGate\{on: cfg\.LongCrashOn'),
+    # ===== [10-22 招二形态闸 longRegimeGate] 形态识别 + 单币日累计禁开(只 lr_long) =====
+    ('flex long_regime_on(招二形态闸)', 'True', 'json', 'configs/config.flex.json', 'gates.long_regime_on=true'),
+    ('flex long_er_thr(形态阈值)', '0.35', 'json', 'configs/config.flex.json', 'gates.long_er_thr=0.35'),
+    ('flex long_day_loss_pct(日亏上限)', '4.0', 'json', 'configs/config.flex.json', 'gates.long_day_loss_pct=4.0'),
+    ('long_regime 只拦多单', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'if !g\.on \|\| sig\.Side != contract\.SideBuy'),
+    ('long_regime 只作用于lr_long腿', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'sig\.Strategy != "lr_long"'),
+    ('long_regime ER未知fail-open', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'if !ctx\.BtcER3OK'),
+    ('long_regime 趋势市不启用', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'if ctx\.BtcER3 > g\.erThr'),
+    ('long_regime 已注册进Pipeline', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'longRegimeGate\{on: cfg\.LongRegimeOn'),
+    ('btcERFromDaily 纯函数在岗', 'engine/btc_trend.go', 'grep', 'engine/btc_trend.go', r'func btcERFromDaily'),
+    ('btcER3 灌入v2桥', 'engine/btc_trend.go', 'grep', 'engine/btc_trend.go', r'SetBtcER3'),
+    ('SymDayLossU 已接线到PortfolioState', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'st\.SymDayLossU = e\.executor\.CoinDayLossU'),
+    ('CoinDayLossU 源头在岗', 'trade/executor.go', 'grep', 'trade/executor.go', r'func \(e \*Executor\) CoinDayLossU'),
     ('BTC6h 簿刷新已接主循环', 'engine/engine_core.go', 'grep', 'engine/engine_core.go', r'e\.refreshBtc6h\(\)'),
     ('BTC6h 灌入 v2 桥(SetBtc6h)', 'engine/btc_trend.go', 'grep', 'engine/btc_trend.go', r'e\.v2Bridge\.SetBtc6h\('),
     ('BTC6h 填进 MarketCtx', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'Btc6hPct:        btc6Pct'),
@@ -533,6 +546,14 @@ FLEX_GATES_EXPECTED = {
     'long_crash_on': True,
     'long_crash_pct': 5.0,
     'long_btc_calm_pct': 1.0,
+    # [招二形态闸 2026-10-22] 震荡市(BTC日线ER(3日)<=0.35) + 本币当日累计亏损>=4%权益 -> 禁开多(只lr_long)
+    #   依据: 同一"单币日累计禁开"规则在趋势市 -22%、震荡市 +209% (两时代反向), 故必须先识别形态。
+    #   回测(多单3675笔, 真实成本-10bp): 固定off +785.0%/+21.36bp -> ER3<=0.35+日限4% +892.2%/+25.10bp
+    #   早段 +23.24->+26.32 / 晚段 +10.59->+18.15 两时代同向; 阈值邻域 2%~6% 全 +862~+904(平线非尖刺)
+    #   空单侧反证: 固定off +2223.8 最好, 任何切换版 -12% 以上 -> 只作用于 lr_long
+    'long_regime_on': True,
+    'long_er_thr': 0.35,
+    'long_day_loss_pct': 4.0,
 }
 
 

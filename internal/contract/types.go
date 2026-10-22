@@ -105,6 +105,13 @@ type MarketCtx struct {
 	//   Btc6hOK=false = 未知(预热/拉取失败) → longCrashGate fail-open(不拦), 与 StockBreadthOK 同惯例。
 	Btc6hPct float64
 	Btc6hOK  bool
+	// BtcER3 BTC 日线 Kaufman 趋势效率比 ER(3日), 0~1 [10-22 招二形态闸 longRegimeGate]。
+	//   口径: |C_t - C_{t-3}| / Σ|日间变动|, 只用【已收盘】日线(OKX GetCandles 丢未收盘 bar)。
+	//   高 = 单边趋势(走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
+	//   ER(1日) 数学恒等 1、ER(2日)≈0.99, 故 3 日是可用最短窗口(滞后 3 天=指标下限)。
+	// BtcER3OK=false = 未知(预热/拉取失败) → longRegimeGate fail-open(不启用该规则)。
+	BtcER3   float64
+	BtcER3OK bool
 	// StockBreadth24h 美股币板块24h上涨占比 [灾难闸 2026-10-11] (engine/stock_breadth.go 灌入,
 	//   口径=有效对中 close[t]>close[t-288] 的美股币占比)。>阈值=板块集体拉爆,美股币空单禁开。
 	// StockBreadthOK=false=未知(预热): 空头侧 fail-open(与 Btc30dOK 同惯例)。

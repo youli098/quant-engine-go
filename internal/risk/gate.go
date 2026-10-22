@@ -37,6 +37,10 @@ type PortfolioState struct {
 	// [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16笔, executor 平仓喂入),
 	//   闸按窗口取均值; nil/短于窗口 = 样本不足 fail-open。
 	RecentPnls []float64
+	// [10-22 招二形态闸 longRegimeGate] 各币当日(CST自然日)累计已实现亏损(U, 只累负, 盈利不清零)。
+	//   来源 executor.CoinDayLossU(); nil 或缺币 = 当日无亏损/无数据 → 闸 fail-open。
+	//   闸内部再除以 Equity 换算成"占权益百分比"与阈值比较, 避免两处口径漂移。
+	SymDayLossU map[string]float64
 }
 
 // Gate 纯函数门: 不做 IO
@@ -93,6 +97,14 @@ type Config struct {
 	LongCrashOn    bool    `json:"long_crash_on"`
 	LongCrashPct   float64 `json:"long_crash_pct"`
 	LongBtcCalmPct float64 `json:"long_btc_calm_pct"`
+	// [10-22 招二形态闸 longRegimeGate] 只在震荡市(BTC 日线 ER(3日)<=LongERThr)启用:
+	//   本币当日累计亏损 >= 权益的 LongDayLossPct% → 该币当日禁开多(只 lr_long)。
+	//   回测(3675笔, 真实成本): 固定off +785.0%/+21.36bp → ER3<=0.35+日限4% +892.2%/+25.10bp
+	//   早段 +23.24→+26.32 / 晚段 +10.59→+18.15 两时代同向; 邻域 2%~6% 全 +862~+904。
+	//   空单侧反证: 固定off 最好, 任何切换版 -12% 以上, 故只作用于 lr_long。
+	LongRegimeOn    bool    `json:"long_regime_on"`
+	LongERThr       float64 `json:"long_er_thr"`       // 形态阈值: ER<=此值=震荡市(回测 0.35)
+	LongDayLossPct  float64 `json:"long_day_loss_pct"` // 单币日累计亏损占权益%上限(回测 4.0)
 	LongM5dMaxPct  float64 `json:"long_m5d_max_pct"` // 5日(1440根5m)涨幅>该%禁多; 0=off
 	LongAtrMaxPct  float64 `json:"long_atr_max_pct"` // ATR14%>该值禁多; 0=off
 	LongM1dLoPct   float64 `json:"long_m1d_band_lo"` // 24h涨幅落在[lo,hi)禁多; lo<=0=off
@@ -140,6 +152,7 @@ func NewPipeline(cfg Config) *Pipeline {
 			m1dLo: cfg.LongM1dLoPct, m1dHi: cfg.LongM1dHiPct, m6hMax: cfg.LongM6hMaxPct}, // [做多追高四闸 2026-10-22] 只拦多(IOST 单币瀑布画像)
 		// [10-22] 山寨阴跌闸: 本币6h跌>阈值 且 BTC6h横盘 -> 禁多(回测 +197.2%->+332.1%, 拦单均笔-18.6bp)
 		longCrashGate{on: cfg.LongCrashOn, crashPct: cfg.LongCrashPct, btcCalmPct: cfg.LongBtcCalmPct}, // 只拦 SideBuy
+		longRegimeGate{on: cfg.LongRegimeOn, erThr: cfg.LongERThr, lossPct: cfg.LongDayLossPct},      // [10-22 招二] 只拦 lr_long 多单
 		stockTokenBlockGate{hours: cfg.UsOpenStockBlock, summer: cfg.UsOpenStockBlockSummer, winter: cfg.UsOpenStockBlockWinter, weekend: cfg.UsOpenStockBlockWeekend}, // [10-07/10-11] 美股币时段闸(夏/冬令/周末自动)
 		stockPanicGate{pct: cfg.StockPanicBreadthPct, lowPct: cfg.StockPanicBreadthLowPct},                    // [灾难闸 2026-10-11] 美股币板块普涨禁空 [10-19 带拒60-70%]
 		usOpenDstGate{summer: cfg.UsOpenBlockSummer, winter: cfg.UsOpenBlockWinter, weekend: cfg.UsOpenBlockWeekend}, // [10-08] 冬夏令+周末自动晚间闸

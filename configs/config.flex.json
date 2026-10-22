@@ -114,6 +114,9 @@
     "long_m6h_max_pct": 3.0,
     "long_crash_on": true,
     "long_crash_pct": 5.0,
+    "long_regime_on": true,
+    "long_er_thr": 0.35,
+    "long_day_loss_pct": 4.0,
     "long_btc_calm_pct": 1.0
   }
 }
