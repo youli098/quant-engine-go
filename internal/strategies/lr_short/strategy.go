@@ -61,12 +61,13 @@ func pickThr(thr, thrStrong, thrUp, poolRet24h float64, upBoth bool) (float64, b
 }
 
 // effThr G1 双门槛 (2026-10-01 落地; 依据 dl-profit-lab E21 因果回测:
-//   G1+21-23禁多 = 0.80笔/天, +0.132%/笔, PF1.39, 6/9段, 最差-0.18%, B条款过线):
-//   急跌段 (池24h < -1%) 动量延续 → 放宽到 thrStrong (conf>=0.65);
-//   其余 (平稳/弱跌) → thr (conf>=0.70)。
-//   thrStrong <= 0 = 关闭 (恒用 thr)。
-//   [真话] "涨段硬禁空"(G1时代)已删 —— 那版把 U2/E24 涨段放行整个架空;
-//   现役空头方向性裁判 = pickThr 双涨收紧 thrUp, 本函数只服务非双涨/趋势未知场景。
+//
+//	G1+21-23禁多 = 0.80笔/天, +0.132%/笔, PF1.39, 6/9段, 最差-0.18%, B条款过线):
+//	急跌段 (池24h < -1%) 动量延续 → 放宽到 thrStrong (conf>=0.65);
+//	其余 (平稳/弱跌) → thr (conf>=0.70)。
+//	thrStrong <= 0 = 关闭 (恒用 thr)。
+//	[真话] "涨段硬禁空"(G1时代)已删 —— 那版把 U2/E24 涨段放行整个架空;
+//	现役空头方向性裁判 = pickThr 双涨收紧 thrUp, 本函数只服务非双涨/趋势未知场景。
 func effThr(thr, thrStrong, poolRet24h float64) float64 {
 	if thrStrong > 0 && poolRet24h < -0.01 {
 		return thrStrong
@@ -174,17 +175,14 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	thr, allow := pickThr(s.thr, s.thrStrong, s.thrUp, ctx.PoolRet24h, upBoth)
 	// [P2-10] 近线拒绝日志条件改 p>thr(原 p>=thr): p==thr 现在是出线(含边界),
 	//   旧条件会让 p==thr 同 bar 既打[LR空·出线]又打[LR空·近线拒绝] = 同bar双日志。
-	if p <= thr+0.05 && (!allow || p > thr) {
-		logWarn("lr_short", "[LR空·近线拒绝] %s p=%.4f thr=%.4f allow=%v upBoth=%v", ctx.Symbol, p, thr, allow, upBoth)
-	}
+	// [10-23 日志治理] 近线拒绝日志已关(用户: 一堆说是过线的分不清) —— 只在 v2桥 [仅差时段] 报真正可开的。
 	// [边界口径 统一 P2-10] 出线含边界: 放行 ⇔ p<=thr ⇔ conf>=1-thr, p==thr 出线。
 	//   旧注释"严格>, p==thr 拒绝"与实现矛盾, 以实现为准(见 pickThr 注释)。
 	if !allow || p > thr { // [口径统一 10-10] 出线与过线计数同含边界(过线=sp>=1-thr 含边界), 消灭 p==thr 整被计过线却永不出线的测度缝隙
 		return nil
 	}
 	conf := 1.0 - p
-	// [信号诊断探针 10-10] 出线处可观测: 过阈值统计2402 vs 出信号2 矛盾定案用, 定案后移除
-	logWarn("lr_short", "[LR空·出线] %s p=%.4f conf=%.4f thr=%.4f upBoth=%v", ctx.Symbol, p, conf, thr, upBoth)
+	// [10-23 日志治理] 出线日志已关(定案早已完成); 可观察性改由 v2桥 [仅差时段] 提供。
 	sig, err := contract.NewSignal(s.Name(), contract.SideSell, ctx.Symbol, contract.SideSell,
 		conf, s.exec, fmt.Sprintf("LR p=%.4f conf=%.4f", p, conf), ctx.NowMs, ctx.Price)
 	if err != nil {

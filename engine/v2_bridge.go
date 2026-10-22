@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,6 +42,10 @@ type V2Bridge struct {
 	stateMu     sync.Mutex
 	stateCache  *risk.PortfolioState
 	stateCached time.Time
+
+	// [10-23 仅差时段清单] 同币同bar去重(夜间冻结币会每10秒重复出线, 防刷屏)
+	tmu   sync.Mutex
+	tseen map[string]bool
 
 	// [2026-09-30 质量包] 池 regime 簿: 每币过去24h收益(trailing, 5m已收盘bar),
 	//   逐币评估时顺手登记, 取全池中位数 = 涨/跌regime (与 short-opt-lab 回测同口径)。
@@ -97,8 +102,9 @@ func (b *V2Bridge) DailyLossHaltPct() float64 {
 }
 
 // DirQuota [P1-D 2026-10-21] Phase2 方向配额参数透传: (max_long_pos, short_dyn_on, short_dyn_cap, short_dyn_window)。
-//   真源 = config.flex.json gates.* → risk.Config → 本方法(与 Phase1 闸 maxLongPosGate/shortDynCapGate 同一份配置),
-//   engine Phase2 循环内的方向配额复查只读此值, 禁止另开第二配置通道。
+//
+//	真源 = config.flex.json gates.* → risk.Config → 本方法(与 Phase1 闸 maxLongPosGate/shortDynCapGate 同一份配置),
+//	engine Phase2 循环内的方向配额复查只读此值, 禁止另开第二配置通道。
 func (b *V2Bridge) DirQuota() (maxLong int, shortOn bool, shortCap, shortWindow int) {
 	if b == nil {
 		return 0, false, 0, 0
@@ -140,10 +146,11 @@ func (b *V2Bridge) SetBtc6h(pct float64, ok bool) {
 const g1ConsensusMin = 0.6
 
 // g1LongBlock G1 多头三闸 (dl-profit-lab E21 因果回测: 0.80笔/天 +0.132%/笔 PF1.39
-//   6/9段 最差-0.18% B条款过线)。返回 ""=放行, 否则=拦截原因。
-//   ① 北京 21-23 点禁多 (E19 分桶: 21-23 多单n=63全亏, PF<1)
-//   ② BTC30d 涨段才开多 (只涨段; 未知 fail-closed)
-//   ③ LR 双模型共识 p_up>=0.6 (g1ConsensusMin, E34 "必须赞成"; 两模型特征独立, 共识降错误相关)
+//
+//	6/9段 最差-0.18% B条款过线)。返回 ""=放行, 否则=拦截原因。
+//	① 北京 21-23 点禁多 (E19 分桶: 21-23 多单n=63全亏, PF<1)
+//	② BTC30d 涨段才开多 (只涨段; 未知 fail-closed)
+//	③ LR 双模型共识 p_up>=0.6 (g1ConsensusMin, E34 "必须赞成"; 两模型特征独立, 共识降错误相关)
 func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool, exemptBtc30d bool) string {
 	// [X25 归因 2026-10-22] exemptBtc30d: LR兼职做多腿豁免 BTC30d 涨段闸 (逐闸回测: 该闸挡掉的
 	//   单合计+411pp/+29bp每笔且两时代同向 = 砍"跌日反弹"正肉 → 仅对 lr_long 豁免; 21-23/共识照查。
@@ -316,13 +323,15 @@ func (b *V2Bridge) Active() bool {
 }
 
 // Thresholds 返回两侧实际决策阈值, 供扫描摘要统计注入(保持"统计口径 = 决策口径")。
-//   long = 多头模型 p/score 空间; short = **conf 空间 1-thr** (RecordScanProb 的 sp=1-p), 见函数内注。
+//
+//	long = 多头模型 p/score 空间; short = **conf 空间 1-thr** (RecordScanProb 的 sp=1-p), 见函数内注。
 //
 // [2026-09-25 修复] v2 桥接管后, 唯一会调 signal.SetScanThresholds 的地方
-//   (main.go 旧 LGB 分支) 被 `if v2On` 跳过, 而 LR 模式又不加载 v6、SetMLEngine 也不执行
-//   ⇒ 统计阈值恒为 0.00 ⇒ RecordScanProb 里 `lp >= lt || sp >= st` 对任何值都成立
-//   ⇒ [扫描摘要] 打出「过阈值 2 次」是假的, 误导排查方向(让人以为模型够到了阈值)。
-//   日志实证: 2026-09-25 11:25:19 「实际阈值 long=0.00/short=0.00」。
+//
+//	(main.go 旧 LGB 分支) 被 `if v2On` 跳过, 而 LR 模式又不加载 v6、SetMLEngine 也不执行
+//	⇒ 统计阈值恒为 0.00 ⇒ RecordScanProb 里 `lp >= lt || sp >= st` 对任何值都成立
+//	⇒ [扫描摘要] 打出「过阈值 2 次」是假的, 误导排查方向(让人以为模型够到了阈值)。
+//	日志实证: 2026-09-25 11:25:19 「实际阈值 long=0.00/short=0.00」。
 func (b *V2Bridge) Thresholds() (long, short float64) {
 	if b == nil {
 		return 0, 0
@@ -545,7 +554,8 @@ func candlesToOHLC(cs []okx.Candle) []contract.OHLC {
 }
 
 // feedRegime 登记该币过去24h收益 (已收盘5m bar: last vs 288根前, 严格无未来函数)。
-//   首轮扫描逐币登记中位数样本渐长, 二轮起满员; 中位数对部分样本稳健。
+//
+//	首轮扫描逐币登记中位数样本渐长, 二轮起满员; 中位数对部分样本稳健。
 func (b *V2Bridge) feedRegime(symbol string, eval []okx.Candle) {
 	const back24h = 288 // 24h = 288 × 5m
 	if len(eval) < back24h+1 {
@@ -620,7 +630,7 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 	b.feedRegime(symbol, eval)
 	b.btcMu.RLock()
 	btcChg, btcOK := b.btcChg, b.btcOK
-	btc6Pct, btc6OKv := b.btc6Pct, b.btc6OK // [10-22] 山寨阴跌闸输入
+	btc6Pct, btc6OKv := b.btc6Pct, b.btc6OK    // [10-22] 山寨阴跌闸输入
 	btcER3v, btcER3OKv := b.btcER3, b.btcER3OK // [10-22 招二形态闸] 市场形态输入
 	b.btcMu.RUnlock()
 	coinChg, coinOK := 0.0, false
@@ -654,11 +664,12 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 }
 
 // lrConsensus [P0-7 2026-10-01] 多头共识闸 (g1LongBlock ③) 输入。
-//   旧实现硬依赖 lr 实例: lr_short 未启用/加载失败 → lrPOK 恒 false → ③恒 fail-closed
-//   → 多头全灭 (缺 lr 配置 ≠ 多头必须死)。降级口径: lr 缺失时 logWarn + score 自证放行 ——
-//   多头模型自身 score 已过其阈值 (sigL≠nil 即自证), 以自身 score 充当共识证据;
-//   现役多头阈值 lgb 0.74 / r12 0.90 均 > g1ConsensusMin(0.6) → 实际放行。
-//   lr 在场时维持 fail-closed 原语义 (同bar出分 + p>=0.6), 不变。
+//
+//	旧实现硬依赖 lr 实例: lr_short 未启用/加载失败 → lrPOK 恒 false → ③恒 fail-closed
+//	→ 多头全灭 (缺 lr 配置 ≠ 多头必须死)。降级口径: lr 缺失时 logWarn + score 自证放行 ——
+//	多头模型自身 score 已过其阈值 (sigL≠nil 即自证), 以自身 score 充当共识证据;
+//	现役多头阈值 lgb 0.74 / r12 0.90 均 > g1ConsensusMin(0.6) → 实际放行。
+//	lr 在场时维持 fail-closed 原语义 (同bar出分 + p>=0.6), 不变。
 func (b *V2Bridge) lrConsensus(sigL *contract.Signal, lrP float64, lrOK bool) (float64, bool) {
 	if b.lr != nil {
 		return lrP, lrOK
@@ -773,6 +784,8 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 			gate = reason[:i]
 		}
 		gateLogThrottled(gate)
+		// [10-23] 只报"仅差时段": 其余闸全过、唯一阻塞是时段闸 → 用户唯一想看的清单
+		b.logTimeOnlyBlock(symbol, nowMs, cs, st, ctx)
 		return nil
 	}
 
@@ -899,4 +912,55 @@ func gateLogThrottled(gate string) {
 	logInfo("v2-bridge", "[v2桥][gate] %s 闸 5分钟拦 %d 个", gate, gateLogCnt[gate])
 	gateLogCnt[gate] = 0
 	gateLogLast[gate] = time.Now()
+}
+
+// timeGates [10-23] 时段类闸名: 过了这些闸 = 现在不是时候, 不是这单有毛病。
+var timeGates = map[string]bool{
+	"us_open_block":       true, // 21:20-23:00 多空全禁
+	"us_open_block_dst":   true, // 夏 21:20-06:00 / 冬 22:20-06:00
+	"us_open_stock_block": true, // 美股币时段窗
+	"short_block_hours":   true, // 06:00-07:00 空禁
+	"session":             true, // 交易时段
+	"night_mom24":         true, // 夜里 mom24 拉盘禁空
+}
+
+// logTimeOnlyBlock 只报"其余闸全过、唯一阻塞是时段闸"的候选。
+// 其他被拦原因(ATR低/贴顶/追涨/冷却/配额...)一律不报, 避免刷屏。
+func (b *V2Bridge) logTimeOnlyBlock(symbol string, nowMs int64, cs *contract.Signal, st *risk.PortfolioState, ctx contract.MarketCtx) {
+	if b == nil || b.pipe == nil || cs == nil {
+		return
+	}
+	blocks := b.pipe.CheckAll(cs, st, ctx, false)
+	if len(blocks) == 0 {
+		return
+	}
+	for _, blk := range blocks {
+		nm := blk
+		if i := strings.Index(blk, ":"); i > 0 {
+			nm = blk[:i]
+		}
+		if !timeGates[nm] {
+			return // 还有非时段闸在拦 → 不是"仅差时段", 不报
+		}
+	}
+	key := symbol + "|" + strconv.FormatInt(nowMs, 10)
+	b.tmu.Lock()
+	if b.tseen == nil {
+		b.tseen = map[string]bool{}
+	}
+	if b.tseen[key] {
+		b.tmu.Unlock()
+		return
+	}
+	if len(b.tseen) > 4000 {
+		b.tseen = map[string]bool{}
+	}
+	b.tseen[key] = true
+	b.tmu.Unlock()
+	side := "空"
+	if cs.Side == contract.SideBuy {
+		side = "多"
+	}
+	logWarn("v2-bridge", "[仅差时段] %s %s score=%.4f 其余闸全过, 仅阻塞: %s",
+		symbol, side, cs.Score, strings.Join(blocks, " | "))
 }

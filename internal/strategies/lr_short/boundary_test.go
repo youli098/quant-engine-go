@@ -46,8 +46,9 @@ func TestBoundaryInclusiveEmit(t *testing.T) {
 	if strings.Contains(out, "近线拒绝") {
 		t.Fatalf("p==thr 出线时不得再打[近线拒绝](同bar双日志), got:\n%s", out)
 	}
-	if n := strings.Count(out, "LR空·出线"); n != 1 {
-		t.Fatalf("出线日志应恰好 1 条, got %d:\n%s", n, out)
+	// [10-23 日志治理] 出线日志已静音(可观察性改由 v2桥 [仅差时段] 提供), 断言改为"一条都不打"
+	if n := strings.Count(out, "LR空·出线"); n != 0 {
+		t.Fatalf("出线日志应已静音, got %d 条:\n%s", n, out)
 	}
 
 	// p>thr → 拒 (0.5 > 0.49)
@@ -59,8 +60,9 @@ func TestBoundaryInclusiveEmit(t *testing.T) {
 	if sig := s2.Evaluate(ctx); sig != nil {
 		t.Fatalf("p>thr 必须拒, got %v", sig)
 	}
-	if !strings.Contains(buf.String(), "近线拒绝") {
-		t.Fatalf("p=thr+0.01 近线拒绝应打日志, got:\n%s", buf.String())
+	// [10-23 日志治理] 近线拒绝日志已静音, 断言改为"不得再打"
+	if strings.Contains(buf.String(), "近线拒绝") {
+		t.Fatalf("近线拒绝日志应已静音, got:\n%s", buf.String())
 	}
 
 	// p<thr → 出线 (0.5 < 0.51)

@@ -135,7 +135,7 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 		}
 		return nil
 	}
-	logWarn("lr_long", "[LR多·出线] %s p=%.4f band=[%.2f,%.2f)", ctx.Symbol, p, s.lo, s.hi)
+	// [10-23 日志治理] 出线日志已关; 可观察性由 v2桥 [仅差时段] 提供
 	sig, err := contract.NewSignal(s.Name(), contract.SideBuy, ctx.Symbol, contract.SideBuy,
 		p, s.exec, fmt.Sprintf("LR_long p=%.4f", p), ctx.NowMs, ctx.Price)
 	if err != nil {
