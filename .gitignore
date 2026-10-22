@@ -9,6 +9,8 @@ gate_r12.gob
 # build artifacts & junk
 engine*.exe
 engine*.exe~
+*.exe
+*.exe~
 __pycache__/
 *.pyc
 out.txt
