@@ -315,9 +315,9 @@ REGISTRY = [
     ('flex funding_short enabled', 'True', 'json', 'configs/config.flex.json', 'strategies.funding_short.enabled=true'),
     ('flex funding_short thr(含边界>=)', '0.001', 'json', 'configs/config.flex.json', 'strategies.funding_short.thr=0.001'),
     ('flex funding_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.funding_short.exec.hold_min=360'),
-    ('flex lr_short 入场 thr(10-24 包A标定 0.34)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.34'),
+    ('flex lr_short 入场 thr(10-24 邻域验证 0.36)', '0.36', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.36'),
     ('flex lr_short thr_strong(10-23 随基准+0.05)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
-    ('flex lr_short thr_up(10-24 包A标定 0.34)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.34'),
+    ('flex lr_short thr_up(10-24 同步 0.36)', '0.36', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.36'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(部署钉值)', '0.12', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.12'),  # [10-13 用户拍板] 0.07->0.12 恢复满仓分配,止损几何不动
