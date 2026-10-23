@@ -246,9 +246,18 @@ func main() {
 		cfg.Symbols = pack.CoinList()
 		// [10-23] 永久排除币种: 从池子里直接剔除(不评分/不开仓/不订阅WS/前端不显示)
 		if len(cfg.ExcludeSymbols) > 0 {
-			ex := make(map[string]bool, len(cfg.ExcludeSymbols))
+			ex := make(map[string]bool, len(cfg.ExcludeSymbols)*2)
 			for _, x := range cfg.ExcludeSymbols {
-				ex[strings.ToUpper(strings.TrimSpace(x))] = true
+				u := strings.ToUpper(strings.TrimSpace(x))
+				if u == "" {
+					continue
+				}
+				ex[u] = true
+				// [10-23 修复] 同时登记裸名: 配置写全名(IRYS-USDT-SWAP)时,
+				// 下面的比较用裸名(bare=IRYS) → 只存全名会永远零命中(已实证)。
+				if i := strings.IndexByte(u, '-'); i > 0 {
+					ex[u[:i]] = true
+				}
 			}
 			kept := make([]string, 0, len(cfg.Symbols))
 			dropped := make([]string, 0, 4)
