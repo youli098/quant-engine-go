@@ -23,9 +23,9 @@
       "enabled": true,
       "model": "model_pack_mtf7b.json",
       "side": "sell",
-      "thr": 0.30,
+      "thr": 0.3,
       "thr_strong": 0.35,
-      "thr_up": 0.30,
+      "thr_up": 0.3,
       "exec": {
         "sl_atr": 16,
         "sl_cap_pct": 12,
@@ -117,6 +117,8 @@
     "long_regime_on": true,
     "long_er_thr": 0.35,
     "long_day_loss_pct": 4.0,
-    "long_btc_calm_pct": 1.0
+    "long_btc_calm_pct": 1.0,
+    "amp_min_on": true,
+    "amp_min_pct": 0.9
   }
 }

@@ -91,6 +91,9 @@ type Config struct {
 	UsOpenBlockSummer       string  `json:"us_open_block_summer"`        // [10-08] 夏令晚间闸 "21:20-06:00"
 	UsOpenBlockWinter       string  `json:"us_open_block_winter"`        // 冬令晚间闸 "22:20-06:00"(美股22:30开)
 	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"`       // [10-09] 周末窗 "23:00-06:00"(美股休市)
+	// [振幅闸 2026-10-23] 入场 bar 振幅 (H-L)/C < AmpMinPct% 禁开(多空都拦)
+	AmpMinOn  bool    `json:"amp_min_on"`
+	AmpMinPct float64 `json:"amp_min_pct"`
 	// [做多追高四闸 2026-10-22] 只拦多单(IOST 事故画像), 空单零影响
 	LongMomOn bool `json:"long_mom_on"` // 总开关
 	// [10-22 山寨阴跌闸] 只拦多: 本币6h跌>LongCrashPct 且 |BTC6h|<LongBtcCalmPct (BTC横盘=山寨阴跌)
@@ -150,6 +153,7 @@ func NewPipeline(cfg Config) *Pipeline {
 		longStockBlockGate{on: cfg.LongStockBlock},                         // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多)
 		longMomGate{on: cfg.LongMomOn, m5dMax: cfg.LongM5dMaxPct, atrMax: cfg.LongAtrMaxPct,
 			m1dLo: cfg.LongM1dLoPct, m1dHi: cfg.LongM1dHiPct, m6hMax: cfg.LongM6hMaxPct}, // [做多追高四闸 2026-10-22] 只拦多(IOST 单币瀑布画像)
+		ampGate{on: cfg.AmpMinOn, minPct: cfg.AmpMinPct}, // [振幅闸 2026-10-23] 入场bar振幅<阈值禁开(多空都拦; 三段验证过)
 		// [10-22] 山寨阴跌闸: 本币6h跌>阈值 且 BTC6h横盘 -> 禁多(回测 +197.2%->+332.1%, 拦单均笔-18.6bp)
 		longCrashGate{on: cfg.LongCrashOn, crashPct: cfg.LongCrashPct, btcCalmPct: cfg.LongBtcCalmPct},                                                                 // 只拦 SideBuy
 		longRegimeGate{on: cfg.LongRegimeOn, erThr: cfg.LongERThr, lossPct: cfg.LongDayLossPct},                                                                        // [10-22 招二] 只拦 lr_long 多单

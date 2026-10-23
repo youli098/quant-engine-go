@@ -367,6 +367,8 @@ REGISTRY = [
     ('X28豁免美股多仅限lr_long在岗', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'sig\.Strategy == "lr_long"'),
     # [做多追高四闸 2026-10-22] IOST 单币瀑布事故(-8.12%/-36.32U)画像 → 只拦多, 空单零影响
     ('flex 做多追高四闸总开关(long_mom_on)', 'true', 'json', 'configs/config.flex.json', 'gates.long_mom_on=true'),
+    ('flex 振幅闸开关(amp_min_on)', 'true', 'json', 'configs/config.flex.json', 'gates.amp_min_on=true'),
+    ('flex 振幅闸阈值(amp_min_pct)', '0.9', 'json', 'configs/config.flex.json', 'gates.amp_min_pct=0.9'),
     ('flex 5日涨幅禁多(long_m5d_max_pct)', '100.0', 'json', 'configs/config.flex.json', 'gates.long_m5d_max_pct=100.0'),
     ('flex ATR14禁多(long_atr_max_pct)', '4.0', 'json', 'configs/config.flex.json', 'gates.long_atr_max_pct=4.0'),
     ('flex 24h禁多带下沿(long_m1d_band_lo)', '5.0', 'json', 'configs/config.flex.json', 'gates.long_m1d_band_lo=5.0'),
@@ -537,6 +539,8 @@ FLEX_GATES_EXPECTED = {
     'short_dyn_window': 10,
     # [做多追高四闸 2026-10-22] IOST 事故: 基线 +0.6bp/笔 → 四闸 +10.5bp/笔(早+9.5/晚+13.4), 删单14.5%候选/10%实际
     'long_mom_on': True,
+    'amp_min_on': True,
+    'amp_min_pct': 0.9,
     'long_m5d_max_pct': 100.0,
     'long_atr_max_pct': 4.0,
     'long_m1d_band_lo': 5.0,

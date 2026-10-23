@@ -46,6 +46,7 @@ type Account struct {
 }
 
 // Gates [P1-D4] json tag 与 risk.Config 严格同键 (config.flex.json gates 真键 = _on 族);
+//
 //	双端解码一致性测试要求: 同一 json 解到两结构体, 逐字段必须相等。
 type Gates struct {
 	SideLock                bool    `json:"side_lock"`
@@ -75,29 +76,32 @@ type Gates struct {
 	ShortTopProxPct         float64 `json:"short_top_prox_pct"`          // [贴顶禁空 2026-10-12] 距24h高点<该值(小数)禁空; 0=off
 	ShortPumpMom24Pct       float64 `json:"short_pump_mom24_pct"`        // [拉盘禁空 2026-10-21] 全天24h涨幅>(%)禁开空(只拦空); 0=off
 	ShortBlockHours         string  `json:"short_block_hours"`           // [空单时段禁开 2026-10-21] "HH:MM-HH:MM"该窗禁开空(只拦空); ""=off
-	DailyLossHaltPct        float64 `json:"daily_loss_halt_pct"` // [日亏熔断 2026-10-12] 当日亏损<=-该%×权益熔断开新仓至次日0点; 0=off
-	ShortDynOn              bool    `json:"short_dyn_on"`        // [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至 ShortDynCap
-	ShortDynCap             int     `json:"short_dyn_cap"`       // 收紧时空单并发上限; 0=off
-	ShortDynWindow          int     `json:"short_dyn_window"`    // 滚动窗笔数; 0=off
-	LongStockBlock          bool    `json:"long_stock_block"`    // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
+	DailyLossHaltPct        float64 `json:"daily_loss_halt_pct"`         // [日亏熔断 2026-10-12] 当日亏损<=-该%×权益熔断开新仓至次日0点; 0=off
+	ShortDynOn              bool    `json:"short_dyn_on"`                // [动态空闸 2026-10-15] 滚动战绩转负→空单并发收至 ShortDynCap
+	ShortDynCap             int     `json:"short_dyn_cap"`               // 收紧时空单并发上限; 0=off
+	ShortDynWindow          int     `json:"short_dyn_window"`            // 滚动窗笔数; 0=off
+	LongStockBlock          bool    `json:"long_stock_block"`            // [多单禁美股 2026-10-12] 美股代币禁开多(只拦多, 空单零影响); 默认 true
 	UsOpenBlockSummer       string  `json:"us_open_block_summer"`
 	UsOpenBlockWinter       string  `json:"us_open_block_winter"`  // 冬令晚间闸
 	UsOpenBlockWeekend      string  `json:"us_open_block_weekend"` // 周末窗
+	// [振幅闸 2026-10-23] 入场 bar 振幅 (H-L)/C < AmpMinPct% 禁开(多空都拦)
+	AmpMinOn  bool    `json:"amp_min_on"`
+	AmpMinPct float64 `json:"amp_min_pct"`
 	// [做多追高四闸 2026-10-22] 只拦多单(IOST 事故画像), 空单零影响
-	LongMomOn     bool    `json:"long_mom_on"`
+	LongMomOn bool `json:"long_mom_on"`
 	// [10-22 山寨阴跌闸] 本币 6h 跌 > LongCrashPct 且 |BTC 6h| < LongBtcCalmPct → 禁多
-	LongCrashOn     bool    `json:"long_crash_on"`
-	LongCrashPct    float64 `json:"long_crash_pct"`
-	LongBtcCalmPct  float64 `json:"long_btc_calm_pct"`
+	LongCrashOn    bool    `json:"long_crash_on"`
+	LongCrashPct   float64 `json:"long_crash_pct"`
+	LongBtcCalmPct float64 `json:"long_btc_calm_pct"`
 	// [10-22 招二形态闸] 市场形态识别(BTC 日线 ER(3日)) + 单币日累计亏损禁开(只 lr_long)
 	LongRegimeOn   bool    `json:"long_regime_on"`
 	LongERThr      float64 `json:"long_er_thr"`
 	LongDayLossPct float64 `json:"long_day_loss_pct"`
-	LongM5dMaxPct float64 `json:"long_m5d_max_pct"`
-	LongAtrMaxPct float64 `json:"long_atr_max_pct"`
-	LongM1dLoPct  float64 `json:"long_m1d_band_lo"`
-	LongM1dHiPct  float64 `json:"long_m1d_band_hi"`
-	LongM6hMaxPct float64 `json:"long_m6h_max_pct"`
+	LongM5dMaxPct  float64 `json:"long_m5d_max_pct"`
+	LongAtrMaxPct  float64 `json:"long_atr_max_pct"`
+	LongM1dLoPct   float64 `json:"long_m1d_band_lo"`
+	LongM1dHiPct   float64 `json:"long_m1d_band_hi"`
+	LongM6hMaxPct  float64 `json:"long_m6h_max_pct"`
 }
 
 type Flex struct {
@@ -149,6 +153,7 @@ func (f *Flex) Portfolio() portfolio.Config {
 }
 
 // Risk [P1-D4] 与直接反序列化 gates json 到 risk.Config 必须逐字段一致 (双端解码测试钉死);
+//
 //	仅 session 窗口在缺键时落回现役口径 "6-23"/"0-24"。
 func (f *Flex) Risk() risk.Config {
 	rc := risk.Config{
@@ -167,28 +172,30 @@ func (f *Flex) Risk() risk.Config {
 		UsOpenStockBlockWinter:  f.Gates.UsOpenStockBlockWinter,
 		UsOpenStockBlockWeekend: f.Gates.UsOpenStockBlockWeekend,
 		StockPanicBreadthPct:    f.Gates.StockPanicBreadthPct, StockPanicBreadthLowPct: f.Gates.StockPanicBreadthLowPct,
-		ShortTopProxPct:         f.Gates.ShortTopProxPct,
-		ShortPumpMom24Pct:       f.Gates.ShortPumpMom24Pct,
-		ShortBlockHours:         f.Gates.ShortBlockHours,
-		DailyLossHaltPct:        f.Gates.DailyLossHaltPct,
-		ShortDynOn:              f.Gates.ShortDynOn, ShortDynCap: f.Gates.ShortDynCap, ShortDynWindow: f.Gates.ShortDynWindow,
+		ShortTopProxPct:   f.Gates.ShortTopProxPct,
+		ShortPumpMom24Pct: f.Gates.ShortPumpMom24Pct,
+		ShortBlockHours:   f.Gates.ShortBlockHours,
+		DailyLossHaltPct:  f.Gates.DailyLossHaltPct,
+		ShortDynOn:        f.Gates.ShortDynOn, ShortDynCap: f.Gates.ShortDynCap, ShortDynWindow: f.Gates.ShortDynWindow,
 		LongStockBlock:     f.Gates.LongStockBlock,
 		UsOpenBlockSummer:  f.Gates.UsOpenBlockSummer,
 		UsOpenBlockWinter:  f.Gates.UsOpenBlockWinter,
 		UsOpenBlockWeekend: f.Gates.UsOpenBlockWeekend,
 		// [做多追高四闸 2026-10-22] 双结构体同键映射(dualdecode_test 钉死逐字段一致)
-		LongMomOn:     f.Gates.LongMomOn,
+		AmpMinOn:       f.Gates.AmpMinOn,
+		AmpMinPct:      f.Gates.AmpMinPct,
+		LongMomOn:      f.Gates.LongMomOn,
 		LongCrashOn:    f.Gates.LongCrashOn,
 		LongCrashPct:   f.Gates.LongCrashPct,
 		LongBtcCalmPct: f.Gates.LongBtcCalmPct,
 		LongRegimeOn:   f.Gates.LongRegimeOn,
 		LongERThr:      f.Gates.LongERThr,
 		LongDayLossPct: f.Gates.LongDayLossPct,
-		LongM5dMaxPct: f.Gates.LongM5dMaxPct,
-		LongAtrMaxPct: f.Gates.LongAtrMaxPct,
-		LongM1dLoPct:  f.Gates.LongM1dLoPct,
-		LongM1dHiPct:  f.Gates.LongM1dHiPct,
-		LongM6hMaxPct: f.Gates.LongM6hMaxPct,
+		LongM5dMaxPct:  f.Gates.LongM5dMaxPct,
+		LongAtrMaxPct:  f.Gates.LongAtrMaxPct,
+		LongM1dLoPct:   f.Gates.LongM1dLoPct,
+		LongM1dHiPct:   f.Gates.LongM1dHiPct,
+		LongM6hMaxPct:  f.Gates.LongM6hMaxPct,
 	}
 	if rc.SessionBuy == "" {
 		rc.SessionBuy = "6-23"

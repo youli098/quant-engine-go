@@ -53,6 +53,7 @@ func (g sessionGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contrac
 }
 
 // inHours 判 t 是否落在 "H-H" 小时窗内 (支持跨午夜 a>b)。
+//
 //	parsed=false 表示窗口串非法 —— [P1-D2] 由调用方 fail-closed(禁开), 不再静默 fail-open。
 func inHours(spec string, t time.Time) (bool, bool) {
 	if spec == "" {
@@ -154,6 +155,7 @@ func (g maxLongPosGate) Allow(sig *contract.Signal, st *PortfolioState, ctx cont
 }
 
 // [P1-D3] 原 n/bars 是死字段(Allow 从不读), 已删。生效值 = trade/executor env
+//
 //	LOSS_STREAK_N(默认2)/CD_H(默认24h) 写入的 st.CdUntil / st.Held, 本闸只读这两个表。
 type lossCooldownGate struct{ on bool }
 
@@ -279,6 +281,7 @@ func inWindow(a, b, m int) bool {
 }
 
 // parseWindowSpec [P1-D2] 解析 "HH:MM-HH:MM[,HH:MM-HH:MM...]" 多时段串。
+//
 //	任一段解析失败(全角冒号/en-dash/25:00 等)→ ok=false, 调用方必须 fail-closed(禁开):
 //	旧实现静默跳过坏段 = 整窗死亡 fail-open。
 func parseWindowSpec(spec string) bool {
@@ -294,6 +297,7 @@ func parseWindowSpec(spec string) bool {
 }
 
 // ValidateWindowSpecs [P1-D2] 启动期校验 Config 全部窗口串可解析。
+//
 //	返回 map[键名]坏串; 非空 = 有窗口闸将 fail-closed(禁开), 调用方必须红字告警。
 //	""=off 不校验。
 func ValidateWindowSpecs(c Config) map[string]string {
@@ -559,23 +563,27 @@ func (g longStockBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx 
 //	  (拦单均笔 +231.7bp 正是空单的饭)。机制: BTC 横盘时山寨"自己涨"=抽拉(空它收回归),
 //	  "自己跌"=阴跌(买它被套) —— 多空在 BTC 横盘下是不对称的, 绝不能镜像套用。
 //	未知语义: C5m 不足 73 根 或 Btc6hOK=false → fail-open(不拦), 避免预热期把多单全灭。
+//
 // ===== [10-22 招二形态闸] longRegimeGate: 市场形态识别 + 单币日累计亏损禁开(只作用于 lr_long) =====
 //
 // 问题: 同一套"单币日累计禁开"规则在两种市场形态下结果相反 ——
-//   趋势市(早段)同币止损后重开还能吃趋势 = 规则有害(-22%);
-//   震荡市(晚段)同币在同一位置被反复抽打 = 规则有用(+209%)。
-//   固定规则只能适配其中一种, 所以必须先识别形态, 再决定是否启用。
+//
+//	趋势市(早段)同币止损后重开还能吃趋势 = 规则有害(-22%);
+//	震荡市(晚段)同币在同一位置被反复抽打 = 规则有用(+209%)。
+//	固定规则只能适配其中一种, 所以必须先识别形态, 再决定是否启用。
 //
 // 形态指标: BTC 日线 Kaufman 趋势效率比 ER(3日) = |C_t - C_{t-3}| / Σ|日间变动|
-//   高 = 单边趋势(价格走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
-//   ER(1日) 数学恒等=1、ER(2日)≈0.99 —— 3 日是能用的最短窗口, 滞后 3 天是指标下限而非调参选择。
-//   实测今天(10-22): BTC 连涨3天(81136→84502)后一天跌回81898, ER=0.003 = 典型来回抽形态。
+//
+//	高 = 单边趋势(价格走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
+//	ER(1日) 数学恒等=1、ER(2日)≈0.99 —— 3 日是能用的最短窗口, 滞后 3 天是指标下限而非调参选择。
+//	实测今天(10-22): BTC 连涨3天(81136→84502)后一天跌回81898, ER=0.003 = 典型来回抽形态。
 //
 // 回测(多单 lr_long, 3675 笔, 真实成本-10bp, ATR_MIN 0.3, 06-23窗, 禁美股):
-//   固定off(现役) +785.0% / +21.36bp;  固定on +633.9% / +20.38bp
-//   ER3<=0.35 + 日限4%  = +892.2% / +25.10bp  (早段 +23.24->+26.32, 晚段 +10.59->+18.15, 两时代同向)
-//   阈值邻域 2%~6% 全在 +862~+904 (平线, 非尖刺); ER 阈值邻域 0.28~0.42 全 +835~+901 (单峰)。
-//   空单侧反证: 固定off +2223.8 最好, 任何切换版 -12% 以上 → 故本闸只作用于 lr_long。
+//
+//	固定off(现役) +785.0% / +21.36bp;  固定on +633.9% / +20.38bp
+//	ER3<=0.35 + 日限4%  = +892.2% / +25.10bp  (早段 +23.24->+26.32, 晚段 +10.59->+18.15, 两时代同向)
+//	阈值邻域 2%~6% 全在 +862~+904 (平线, 非尖刺); ER 阈值邻域 0.28~0.42 全 +835~+901 (单峰)。
+//	空单侧反证: 固定off +2223.8 最好, 任何切换版 -12% 以上 → 故本闸只作用于 lr_long。
 //
 // 语义: 震荡市(ctx.BtcER3 <= erThr) 且 本币当日累计亏损 >= 权益的 lossPct% → 该币当日禁开多。
 // fail-open: BtcER3OK=false / Equity<=0 / SymDayLossU 缺币 一律放行(与全仓惯例一致)。
@@ -704,6 +712,54 @@ func (g longMomGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contrac
 	return true, ""
 }
 
+// [振幅闸 2026-10-23] 入场 bar 振幅 (High-Low)/Close < ampMinPct% 时禁开(多空都拦)。
+//
+//	依据(三段验证, 1885 笔, 2025-01~2026-10, 现役配置 thr=0.30 + 生产闸 + SL12/TP36 + 穿仓1.5x):
+//	  ① 两时代同向: 2025 段每笔 -2.2bp → +24.7bp(PF 0.99→1.07); 2026 段 +165.3bp → +192.6bp(PF 1.92→1.95)
+//	     两段改善幅度均 +27bp, 非同向巧合
+//	  ② 邻域平滑: 全期每笔 +86.6→+90.4→+94.9→+101.4→+112.0→+113.8→+117.3
+//	     (阈值 0/0.4/0.5/0.7/0.9/1.2/1.5%), 单调无悬崖
+//	  ③ 单变量隔离: 只加此闸, 其余参数一律不动
+//	  代价: 2026 段单量 -28%(999→715), 总收益 -17%(+1651%→+1377%);
+//	     换来 2025 段(基线 PF 0.99 濒临爆仓区)由 -19.7% 转 +163.5%
+//	  最窄档画像: 振幅<0.73% 每笔 +62.4bp, 第二档(0.73~1.20%) +247.4bp —— 差 4 倍
+//
+// 语义: 只读 ctx.C5m 末根(已收盘, getCandlesPage 已丢 confirm=="0" 的未收盘 bar)。
+// 数据不足或非法 → fail-open(不拦), 避免预热期误杀。
+type ampGate struct {
+	on     bool
+	minPct float64
+}
+
+func (g ampGate) Name() string { return "amp_min" }
+
+func (g ampGate) Enabled() bool { return g.on && g.minPct > 0 }
+
+func (g ampGate) Allow(sig *contract.Signal, st *PortfolioState, ctx contract.MarketCtx) (bool, string) {
+	if !g.on || g.minPct <= 0 {
+		return true, ""
+	}
+	if a, ok := lastBarAmpPct(ctx.C5m); ok && a < g.minPct {
+		return false, fmt.Sprintf("amp_min 入场bar振幅%.3f%%<%.2f%%禁开", a, g.minPct)
+	}
+	return true, ""
+}
+
+// lastBarAmpPct 最后一根【已收盘】5m bar 的振幅(百分比) = (High-Low)/Close*100。
+//
+//	与回测脚本 run_liquidity_proxy.py 的 amp 完全同口径(同一根 bar 的 H/L/C)。
+//	数据不足 / Close<=0 / High<Low → false, 调用方 fail-open。
+func lastBarAmpPct(cs []contract.OHLC) (float64, bool) {
+	if len(cs) == 0 {
+		return 0, false
+	}
+	b := cs[len(cs)-1]
+	if b.Close <= 0 || b.High < b.Low {
+		return 0, false
+	}
+	return (b.High - b.Low) / b.Close * 100, true
+}
+
 // atrPct Wilder ATR14(百分比) = ATR14 / 收盘价 × 100, 与训练/回测 ATR.npy(全历史 Wilder) 同口径。
 //
 //	递推式 ATR[i] = (ATR[i-1]*(n-1) + TR[i]) / n, 种子 = 前 n 根 TR 简单均值。
@@ -782,7 +838,9 @@ func DailyLossHaltBreached(dayPnl, equity, pct float64) bool {
 //
 //	证据(真账21-23: 32笔, 80%出血在美股类-19.3U; 机器两时代留非美股单+5.4%/+7.1%)。
 //	机制: 美股开盘买盘灌入山寨拉盘打损(SPCX/APP 21:37 死法)。清单含未上市股票代币(SPCX等)。
+//
 // stockTokenBlockGate [10-07→2026-10-11 美股放开] 美股币时段闸(只管美股币, 加密不受影响)。
+//
 //	三窗自动: 夏令/冬令按 usDST 切换(美股21:30开→夏21:20收工 / 22:30开→冬22:20收工),
 //	周末=美股休市窗(21:20-23:00可放)。会话日: 0点后属昨晚(周五夜=工作日规则)。
 //	新键(summer/winter/weekend) 优先; 未配时回退旧键 hours(全年单窗, 兼容旧行为)。
@@ -902,9 +960,11 @@ func (g stockTokenBlockGate) Allow(sig *contract.Signal, st *PortfolioState, ctx
 
 // stockPanicGate [灾难闸 2026-10-11] 美股币板块普涨禁空。
 // [2026-10-19 重判改带拒] 原单点 >pct 全禁: 重判表(gate-audit-1019, run_ab4同款几何, 两档阈值)发现
-//   60-70%带两臂皆负(真毒带), 70-80%/80%+两臂皆正被误拦 → 改为只禁 (lowPct, pct] 带, 两头放行。
-//   带拒臂 vs 无闸/旧70%/0.85: +164/+178 (胜全部) ; 量保留88-89%(砍掉的全是亏钱单)。
-//   lowPct<=0 = 旧单点模式(>pct 禁), 向后兼容。
+//
+//	60-70%带两臂皆负(真毒带), 70-80%/80%+两臂皆正被误拦 → 改为只禁 (lowPct, pct] 带, 两头放行。
+//	带拒臂 vs 无闸/旧70%/0.85: +164/+178 (胜全部) ; 量保留88-89%(砍掉的全是亏钱单)。
+//	lowPct<=0 = 旧单点模式(>pct 禁), 向后兼容。
+//
 // 只管美股币空单 — 加密/多单零影响。广度未知 fail-open(空头侧惯例, 同 BTC30d 未知)。
 type stockPanicGate struct{ pct, lowPct float64 }
 
