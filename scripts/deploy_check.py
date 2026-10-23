@@ -386,8 +386,8 @@ REGISTRY = [
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
     ('美股币全天禁已摘', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": ""'),
-    ('美股币夏令窗22:00-07:00(10-23 收工统一22:00)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "22:00-07:00"'),
-    ('美股币冬令窗22:00-07:00(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "22:00-07:00"'),
+    ('美股币夏令窗20:00-07:00(10-23 收工统一22:00)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "20:00-07:00"'),
+    ('美股币冬令窗20:00-07:00(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "20:00-07:00"'),
     ('美股币周末全禁', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "00:00-24:00"'),
     ('灾难闸带拒60-70%(10-19重判: 毒带两臂皆负, 80%+带被误拦)', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.7,\s*"stock_panic_breadth_low_pct": 0.6'),
     ('晚间闸23:00收工(10-24 包A回测)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "23:00-06:00"'),
@@ -522,8 +522,8 @@ FLEX_GATES_EXPECTED = {
     'us_open_block_winter': '23:00-06:00',  # [10-24 同步]
     'us_open_block_weekend': '23:00-06:00',
     'us_open_stock_block': '',  # [2026-10-11 美股放开] 全天禁已摘, 改三窗自动
-    'us_open_stock_block_summer': '22:00-07:00',   # 夏令窗(07:00-20:00可开), DST自动 [10-19 收工提前: 21点入场10月-1.98U/笔+SHAZ 21:15进场21:33开盘针扫死-42U]
-    'us_open_stock_block_winter': '22:00-07:00',   # 冬令窗(07:00-21:00可开) [10-19 同步提前]
+    'us_open_stock_block_summer': '20:00-07:00',   # 夏令窗(07:00-20:00可开), DST自动 [10-19 收工提前: 21点入场10月-1.98U/笔+SHAZ 21:15进场21:33开盘针扫死-42U]
+    'us_open_stock_block_winter': '20:00-07:00',   # 冬令窗(07:00-21:00可开) [10-19 同步提前]
     'us_open_stock_block_weekend': '00:00-24:00',  # [10-11 判决] 周末美股停开(薄盘口尾部风险>机器薄利)
     'stock_panic_breadth_pct': 0.7,                # [灾难闸 10-19 带拒] 毒带上沿: 只禁(0.6,0.7]带, 两头放行
     'stock_panic_breadth_low_pct': 0.6,           # [灾难闸 10-19 带拒] 毒带下沿(重判表60-70%两臂皆负)

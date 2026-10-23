@@ -19,8 +19,8 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	if rc.UsOpenBlockSummer != "23:00-06:00" || rc.UsOpenBlockWinter != "23:00-06:00" || rc.UsOpenBlockWeekend != "23:00-06:00" { t.Fatalf("晚间闸窗口错(10-24 包A回测放开22-23时): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend) }
 	// [2026-10-11 美股放开] 全天禁已摘, 换钉新状态: 夏/冬令/周末窗 + 灾难闸 (加密闸不动)
 	if rc.UsOpenStockBlock != "" { t.Fatalf("美股币全天禁应已摘除(改用新窗): %q", rc.UsOpenStockBlock) }
-	if rc.UsOpenStockBlockSummer != "22:00-07:00" { t.Fatalf("美股币夏令窗未生效(10-19收工提前): %q", rc.UsOpenStockBlockSummer) }
-	if rc.UsOpenStockBlockWinter != "22:00-07:00" { t.Fatalf("美股币冬令窗未生效(10-19收工提前): %q", rc.UsOpenStockBlockWinter) }
+	if rc.UsOpenStockBlockSummer != "20:00-07:00" { t.Fatalf("美股币夏令窗未生效(10-24包A 20点): %q", rc.UsOpenStockBlockSummer) }
+	if rc.UsOpenStockBlockWinter != "20:00-07:00" { t.Fatalf("美股币冬令窗未生效(10-19收工提前): %q", rc.UsOpenStockBlockWinter) }
 	if rc.UsOpenStockBlockWeekend != "00:00-24:00" { t.Fatalf("美股币周末全禁未生效: %q", rc.UsOpenStockBlockWeekend) }
 	if rc.StockPanicBreadthPct != 0.7 { t.Fatalf("灾难闸带拒上沿未生效: %.2f", rc.StockPanicBreadthPct) }
 	// [2026-10-19 灾难闸重判改带拒] 只禁(0.6,0.7]毒带, 两头放行(60-70%两臂皆负=真毒带)
