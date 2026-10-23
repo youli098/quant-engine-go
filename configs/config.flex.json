@@ -23,9 +23,9 @@
       "enabled": true,
       "model": "model_pack_mtf7b.json",
       "side": "sell",
-      "thr": 0.27,
-      "thr_strong": 0.32,
-      "thr_up": 0.27,
+      "thr": 0.30,
+      "thr_strong": 0.35,
+      "thr_up": 0.30,
       "exec": {
         "sl_atr": 16,
         "sl_cap_pct": 12,
