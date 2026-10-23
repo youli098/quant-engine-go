@@ -934,14 +934,24 @@ func (b *V2Bridge) logTimeOnlyBlock(symbol string, nowMs int64, cs *contract.Sig
 	if len(blocks) == 0 {
 		return
 	}
+	// [10-24 改判] 旧逻辑: 所有闸必须都是时段类才报 → 夜里同时有"冷却/贴顶/ATR"在拦时整条不出,
+	//   实测重启后夜间 0 条(冷却 28 币 + night_mom24 17 币交叉), 用户看不到被时间耽误的单。
+	//   新逻辑: 只要有【时段类闸】参与就报, 并把其他闸一并列出(标注 "另有")。
+	hasTimeGate := false
+	var others []string
 	for _, blk := range blocks {
 		nm := blk
 		if i := strings.Index(blk, ":"); i > 0 {
 			nm = blk[:i]
 		}
-		if !timeGates[nm] {
-			return // 还有非时段闸在拦 → 不是"仅差时段", 不报
+		if timeGates[nm] {
+			hasTimeGate = true
+		} else {
+			others = append(others, nm)
 		}
+	}
+	if !hasTimeGate {
+		return // 没有任何时段闸参与 → 不是时间问题, 不报
 	}
 	key := symbol + "|" + strconv.FormatInt(nowMs, 10)
 	b.tmu.Lock()
@@ -961,6 +971,11 @@ func (b *V2Bridge) logTimeOnlyBlock(symbol string, nowMs int64, cs *contract.Sig
 	if cs.Side == contract.SideBuy {
 		side = "多"
 	}
-	logWarn("v2-bridge", "[仅差时段] %s %s score=%.4f 其余闸全过, 仅阻塞: %s",
-		symbol, side, cs.Score, strings.Join(blocks, " | "))
+	if len(others) > 0 {
+		logWarn("v2-bridge", "[夜间拦截] %s %s score=%.4f 时段类: %s | 另有: %s",
+			symbol, side, cs.Score, strings.Join(blocks, " | "), strings.Join(others, ","))
+	} else {
+		logWarn("v2-bridge", "[仅差时段] %s %s score=%.4f 其余闸全过, 仅阻塞: %s",
+			symbol, side, cs.Score, strings.Join(blocks, " | "))
+	}
 }
