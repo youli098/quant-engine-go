@@ -112,14 +112,19 @@ func TestLiveGatesDirectDecodeOpensAllThree(t *testing.T) {
 	if err := json.Unmarshal(gatesJSON, &rc); err != nil {
 		t.Fatal(err)
 	}
-	if !rc.BtcUpPauseShort {
-		t.Fatal("btc_up_pause_short_on 直解 risk.Config 未生效(三门全灭回归)")
+	// [10-24] 防呆语义从"必须为开"改为"配置值==解码值": 门可以有意关闭(包A落地关 btc),
+	//   但 tag 错配会让解码值恒为 false 而与配置不符 —— 一致性断言仍能抓到 tag 错配回归。
+	if rc.BtcUpPauseShort != flex.Gates.BtcUpPauseOn {
+		t.Fatalf("btc_up_pause_short_on 直解与配置不符(配置=%v 解码=%v, tag错配回归)",
+			flex.Gates.BtcUpPauseOn, rc.BtcUpPauseShort)
 	}
-	if !rc.LossCooldown {
-		t.Fatal("loss_cooldown_on 直解 risk.Config 未生效(三门全灭回归)")
+	if rc.LossCooldown != flex.Gates.LossCooldownOn {
+		t.Fatalf("loss_cooldown_on 直解与配置不符(配置=%v 解码=%v, tag错配回归)",
+			flex.Gates.LossCooldownOn, rc.LossCooldown)
 	}
-	if !rc.ChaseShort {
-		t.Fatal("chase_short_on 直解 risk.Config 未生效(三门全灭回归)")
+	if rc.ChaseShort != flex.Gates.ChaseShortOn {
+		t.Fatalf("chase_short_on 直解与配置不符(配置=%v 解码=%v, tag错配回归)",
+			flex.Gates.ChaseShortOn, rc.ChaseShort)
 	}
 	// 双端: Flex.Risk() 与直解结果一致 (session 缺键走 Risk() 落回口径, 单独钉)
 	rc2 := flex.Risk()

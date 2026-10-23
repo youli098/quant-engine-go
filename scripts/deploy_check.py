@@ -315,9 +315,9 @@ REGISTRY = [
     ('flex funding_short enabled', 'True', 'json', 'configs/config.flex.json', 'strategies.funding_short.enabled=true'),
     ('flex funding_short thr(含边界>=)', '0.001', 'json', 'configs/config.flex.json', 'strategies.funding_short.thr=0.001'),
     ('flex funding_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.funding_short.exec.hold_min=360'),
-    ('flex lr_short 入场 thr(10-23 回到0.30: 2026段更好)', '0.30', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.30'),
+    ('flex lr_short 入场 thr(10-24 包A标定 0.34)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.34'),
     ('flex lr_short thr_strong(10-23 随基准+0.05)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
-    ('flex lr_short thr_up(10-23:与基同)', '0.30', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.30'),
+    ('flex lr_short thr_up(10-24 包A标定 0.34)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.34'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(部署钉值)', '0.12', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.12'),  # [10-13 用户拍板] 0.07->0.12 恢复满仓分配,止损几何不动
@@ -337,7 +337,7 @@ REGISTRY = [
     ('flex lgb_long_r12 thr(A方案带下限)', '0.85', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr=0.85'),
     ('flex lgb_long_r12 thr_hi(A方案带上限)', '0.9', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.thr_hi=0.9'),
     ('flex lgb_long_r12 disabled(1012腿死刑 2026-10-22)', 'false', 'json', 'configs/config.flex.json', 'strategies.lgb_long_r12.enabled=false'),
-    ('flex lr_long enabled(X21新腿)', 'true', 'json', 'configs/config.flex.json', 'strategies.lr_long.enabled=true'),
+    ('flex lr_long enabled(10-24 关闭: 包A做多-39.2bp/笔)', 'false', 'json', 'configs/config.flex.json', 'strategies.lr_long.enabled=false'),
     ('flex lr_long thr(10-23 C案收紧)', '0.72', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr=0.72'),
     ('flex lr_long thr_hi(10-23 C案:0.72-0.80)', '0.80', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr_hi=0.80'),
     ('risk MAX_NOTIONAL_X_EQUITY(④名义硬顶=1.0权益, <=0关)', '1.0', 'json', 'config.json', 'risk.MAX_NOTIONAL_X_EQUITY=1.0'),
@@ -357,7 +357,7 @@ REGISTRY = [
     ('PlaceTriggerOrder硬阻断留档(51205死路)', 'okx/client.go', 'grep', 'okx/client.go', '51205死路禁止调用'),
     ('几何唯一源calcStopsRef(首挂/重试/补保护同源)', 'trade/executor.go', 'grep', 'trade/executor.go', r'calcStopsRef\(fillPrice, refClosed'),
     ('checkOrderResp全行扫描不提前return(P0-3)', 'okx/client.go', 'grep', 'okx/client.go', '先扫完所有行收集结果'),
-    ('flex 拉盘禁空阈值(short_pump_mom24_pct)', '45.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=45.0'),
+    ('flex 拉盘禁空阈值(10-24 关闭: 回测关掉+27%)', '0.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=0.0'),
     ('拉盘禁空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortPumpMom24Gate\{pct: cfg\.ShortPumpMom24Pct'),
     ('flex 空单时段禁开已解禁(10-23 放开6点档)', '', 'json', 'configs/config.flex.json', 'gates.short_block_hours='),
     ('空单时段闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortHourBlockGate\{spec: cfg\.ShortBlockHours'),
@@ -396,7 +396,7 @@ REGISTRY = [
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('chase_short门已开(6h>20%禁空)', 'true', 'grep', 'configs/config.flex.json', r'"chase_short_on": true'),
-    ('chase_short阈值=20(回测甜点)', '20', 'grep', 'configs/config.flex.json', r'"chase_short_pct": 20'),
+    ('chase_short阈值=25(10-24 重扫最优)', '25', 'grep', 'configs/config.flex.json', r'"chase_short_pct": 25'),
     ('Flex.Gates真键钉死(_on族,防双结构体错配)', 'internal/config/config.go', 'grep', 'internal/config/config.go', r'ChaseShortOn\s+bool\s+`json:"chase_short_on"`'),
     ('做多死锁修复(ceil时跳过p99门)', 'internal/strategies/lgb_long_r12/strategy.go', 'grep', 'internal/strategies/lgb_long_r12/strategy.go', r'if s\.ceil <= 0 \{'),
     ('杠杆mmr自适应封顶在岗', 'trade/executor.go', 'grep', 'trade/executor.go', r'\[杠杆封顶\].*mmr'),
@@ -436,7 +436,7 @@ REGISTRY = [
     ('BTC6h 灌入 v2 桥(SetBtc6h)', 'engine/btc_trend.go', 'grep', 'engine/btc_trend.go', r'e\.v2Bridge\.SetBtc6h\('),
     ('BTC6h 填进 MarketCtx', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'Btc6hPct:        btc6Pct'),
     ('空单镜像已证伪(注释钉, 防后人照抄)', 'internal/risk/gate_basic.go', 'grep', 'internal/risk/gate_basic.go', r'空单侧镜像\*\*已证伪'),
-    ('flex lr_short tp_atr(真源)', '36', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=36'),
+    ('flex lr_short tp_atr(10-24 扫参 72)', '72', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.tp_atr=72'),
     ('flex lr_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.hold_min=360'),
     ('flex 贴顶禁空阈值(short_top_prox_pct, 值+存在性)', '0.01', 'json', 'configs/config.flex.json', 'gates.short_top_prox_pct=0.01'),
     ('flex 日亏熔断阈值(daily_loss_halt_pct, 值+存在性)', '30', 'json', 'configs/config.flex.json', 'gates.daily_loss_halt_pct=30'),
@@ -507,14 +507,14 @@ FLEX_GATES_EXPECTED = {
     'side_lock': True,
     'conflict_drop': True,
     'session': False,
-    'btc_up_pause_short_on': True,
+    'btc_up_pause_short_on': False,
     'btc_up_pause_pct': 2.0,
     'loss_cooldown_on': True,
     'loss_n': 2,
     'loss_bars': 288,
     'vol_gate_k': 0,
     'chase_short_on': True,   # [2026-10-04] 6h>20%禁空(Flex.Gates真键=_on族!), 回测1362→4980x
-    'chase_short_pct': 20.0,
+    'chase_short_pct': 25.0,
     'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
     'us_open_block': '',
@@ -530,7 +530,7 @@ FLEX_GATES_EXPECTED = {
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
-    'short_pump_mom24_pct': 45.0,  # [拉盘禁空 2026-10-21] 全天24h涨幅>45%禁空(只拦空; C45组合连乘1176→4583)
+    'short_pump_mom24_pct': 0.0,  # [10-24 关闭] 回测关掉+27%(10-21 的 45% 依据是 DOOD 事故个案)
     'short_block_hours': '',  # [10-23 解禁] C门槛(0.27)回测: 放开6点档 全期+19%/MDD改善27%; 旧0.30口径"-112U"结论作废
     'daily_loss_halt_pct': 30,  # [日亏熔断 2026-10-15 上线] 当日已实现亏损<=-30%×权益 → 多空禁开新仓至次日0点(CST)
     'long_stock_block': True,     # [多单禁美股 2026-10-12] 美股代币禁开多(3年283笔每笔-0.86%合计-242%); 空单零影响

@@ -15,7 +15,7 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	t.Logf("ChaseShort=%v ChaseShortPct=%.1f", rc.ChaseShort, rc.ChaseShortPct)
 	t.Logf("BtcUpPauseShort=%v LossCooldown=%v", rc.BtcUpPauseShort, rc.LossCooldown)
 	t.Logf("BtcDayLongOn=%v MaxLongPos=%d", rc.BtcDayLongOn, rc.MaxLongPos)
-	if !rc.ChaseShort || rc.ChaseShortPct != 20 { t.Fatal("chase门未生效") }
+	if !rc.ChaseShort || rc.ChaseShortPct != 25 { t.Fatalf("chase门未生效(10-24重扫最优25): on=%v pct=%.1f", rc.ChaseShort, rc.ChaseShortPct) }
 	if rc.UsOpenBlockSummer != "22:00-06:00" || rc.UsOpenBlockWinter != "22:00-06:00" || rc.UsOpenBlockWeekend != "22:00-06:00" { t.Fatalf("晚间闸窗口错(10-23 收工提前到22:00): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend) }
 	// [2026-10-11 美股放开] 全天禁已摘, 换钉新状态: 夏/冬令/周末窗 + 灾难闸 (加密闸不动)
 	if rc.UsOpenStockBlock != "" { t.Fatalf("美股币全天禁应已摘除(改用新窗): %q", rc.UsOpenStockBlock) }
@@ -36,6 +36,7 @@ func TestFlexGatesLiveFile(t *testing.T) {
 		t.Fatalf("动态空闸状态与批准态不符(应off/cap=2/window=10): on=%v cap=%d window=%d", rc.ShortDynOn, rc.ShortDynCap, rc.ShortDynWindow)
 	}
 	if !rc.LongStockBlock { t.Fatal("多单禁美股闸未生效(gates.long_stock_block 应为 true)") }
-	if !rc.BtcUpPauseShort { t.Fatal("btc_up_pause门未生效") }
+	// [10-24 包A落地] btc闸有意关闭(回测关掉+9%), 改为与 flex 配置一致断言(防tag错配)
+	if rc.BtcUpPauseShort != f.Gates.BtcUpPauseOn { t.Fatalf("btc_up_pause门与配置不符: 配置=%v 解码=%v", f.Gates.BtcUpPauseOn, rc.BtcUpPauseShort) }
 	if !rc.LossCooldown { t.Fatal("loss_cooldown门未生效") }
 }
