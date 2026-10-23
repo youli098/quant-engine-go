@@ -667,7 +667,8 @@ func (w *WSManager) ReconnectStaleBatch(expiredBatches map[int]int, threshold in
 		w.lastBatchReconnect[bid] = now
 		w.healthReconnecting[bid] = now // [P1-6 Fix] 主动重连也标记，双向互斥
 		w.wsConnsBatchMu.Unlock()
-		logWarn("ws-manager", "[WS-%d] 主动重连恢复推送(持仓币优先/过期集中)", bid)
+		// [10-24 日志治理] 主动重连是正常机制(每6分钟刷新订阅), WARN 会淹没真问题 -> INFO
+		logInfo("ws-manager", "[WS-%d] 主动重连恢复推送(持仓币优先/过期集中)", bid)
 		conn.Close() // 触发readMessages返回 → wsLoop下一轮重连(重新订阅整批)
 		reconnected++
 	}
@@ -688,7 +689,12 @@ func (w *WSManager) readMessages(conn *websocket.Conn, batchID int) {
 		_, message, err := conn.ReadMessage()
 		if err != nil { // [非关键] degrade
 			// [P2-13] 原静默 return: 补断开原因上下文(batch/错误值)
-			logWarn("ws-manager", "[WS-%d] 读中断开: %v", batchID, err)
+			// [10-24 日志治理] 主动 Close() 产生的 "use of closed network connection" 是预期结果 -> DEBUG
+			if strings.Contains(err.Error(), "use of closed network connection") {
+				logDebug("ws-manager", "[WS-%d] 读中断开(主动关闭): %v", batchID, err)
+			} else {
+				logWarn("ws-manager", "[WS-%d] 读中断开: %v", batchID, err)
+			}
 			return // 连接断开
 		}
 

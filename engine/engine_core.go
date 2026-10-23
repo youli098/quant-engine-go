@@ -810,7 +810,7 @@ func (e *Engine) mainLoop() {
 			_sg := e._scanSig.Swap(0)
 			if _n, _ml, _ms, _hi := signal.TakeScanStats(); _n > 0 {
 				_lt, _sth := signal.GetScanThresholds()
-				e.addLog(fmt.Sprintf("[扫描摘要] 近5分钟推理%d次: 最大lp=%.4f 最大sp=%.4f (过阈值 %d) thr=%.2f/%.2f | 漏斗 评估=%d 出信号=%d 价跳=%d 4h缺=%d 5m旧=%d 4h旧=%d 冷却=%d 信号冷却=%d 持仓=%d",
+				e.addLog(fmt.Sprintf("[扫描摘要] 近5分钟推理%d次: 最大lp=%.4f 最大sp=%.4f (过阈值 %d) 动态thr=%.2f/%.2f[非策略阈值] | 漏斗 评估=%d 出信号=%d 价跳=%d 4h缺=%d 5m旧=%d 4h旧=%d 冷却=%d 信号冷却=%d 持仓=%d",
 					_n, _ml, _ms, _hi, _lt, _sth, _ev, _sg, _ps, _4s, _5st, _4st, _cd, _sc, _hd))
 			} else {
 				e.addLog(fmt.Sprintf("[扫描摘要] 近5分钟 0 次ML推理 | 漏斗 评估=%d 出信号=%d 价跳=%d 4h缺=%d 5m旧=%d 4h旧=%d 冷却=%d 信号冷却=%d 持仓=%d（评估=0 且 价跳/冷却 高=价格或冷却问题; 评估高 出信号=0=模型没出分）",

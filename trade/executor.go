@@ -4912,7 +4912,8 @@ func (e *Executor) syncFromOKXOnce() error {
 		logError("executor", "[同步] 获取OKX持仓失败: %v", err)
 		return err
 	}
-	logInfo("executor", "[同步] OKX返回%d个持仓", len(positions))
+	// [10-24 日志治理] 与下一行"从OKX同步N个持仓"重复, 降 DEBUG 避免每次同步打两行
+	logDebug("executor", "[同步] OKX返回%d个持仓", len(positions))
 
 	// 先收集OKX上的symbol集合（不持锁）
 	okxSyms := make(map[string]bool)
