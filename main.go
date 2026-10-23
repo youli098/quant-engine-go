@@ -1,7 +1,6 @@
 package main
 
 import (
-	osSignal "os/signal"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	osSignal "os/signal"
 	"path/filepath"
 	"quant-engine/config"
 	"quant-engine/engine"
@@ -244,6 +244,32 @@ func main() {
 		os.Setenv("HOLD_SCALE", "1.0")
 		// 币池 117 → pack 全量 (排序后的 419 币; Phase-2 币序排序同源)
 		cfg.Symbols = pack.CoinList()
+		// [10-23] 永久排除币种: 从池子里直接剔除(不评分/不开仓/不订阅WS/前端不显示)
+		if len(cfg.ExcludeSymbols) > 0 {
+			ex := make(map[string]bool, len(cfg.ExcludeSymbols))
+			for _, x := range cfg.ExcludeSymbols {
+				ex[strings.ToUpper(strings.TrimSpace(x))] = true
+			}
+			kept := make([]string, 0, len(cfg.Symbols))
+			dropped := make([]string, 0, 4)
+			for _, sym := range cfg.Symbols {
+				bare := sym
+				if i := strings.IndexByte(sym, '-'); i > 0 {
+					bare = sym[:i]
+				}
+				if ex[strings.ToUpper(bare)] {
+					dropped = append(dropped, sym)
+					continue
+				}
+				kept = append(kept, sym)
+			}
+			cfg.Symbols = kept
+			if len(dropped) > 0 {
+				logInfo("main", "[排除币] 已剔除 %d 个: %v (config.exclude_symbols)", len(dropped), dropped)
+			} else {
+				logWarn("main", "[排除币] exclude_symbols=%v 在池中零命中, 检查拼写", cfg.ExcludeSymbols)
+			}
+		}
 		logInfo("main", "[LR] mtf7b 接线: %d 币 | 门槛 多p>=%.2f / 空p<%.2f | SL%.0f×ATR(cap%.0f%%) TP%.0f×ATR | hold %dmin",
 			pack.CoinCount(), pack.Thresholds.LongP, pack.Thresholds.ShortPLong,
 			pack.Execution.SLAtr, pack.Execution.SLCapPct, pack.Execution.TPAtr,
@@ -625,10 +651,11 @@ func applyRiskConfig(cfg *config.Config) {
 // computeCfgHash 计算配置指纹: sha256(模型 + 阈值 + risk段) 的前 12 位十六进制。
 //
 // [2026-09-14] 用于 trades.db 的 cfg_hash 列。为什么不能只用 Version:
-//   Version = git describe, 纯代码版本; 而本项目模型/阈值/风控都是**运行时读文件**,
-//   换模型只需重启、改阈值改两个 json、改风控改 config.json —— 都不产生新提交。
-//   => 同一个 Version 下可能跑过好几种完全不同的系统(实证: v1.63.3-109-g516c28e 那 43 笔
-//      横跨 09-13~09-14, 把 VETO 修复前后的交易混在一组)。
+//
+//	Version = git describe, 纯代码版本; 而本项目模型/阈值/风控都是**运行时读文件**,
+//	换模型只需重启、改阈值改两个 json、改风控改 config.json —— 都不产生新提交。
+//	=> 同一个 Version 下可能跑过好几种完全不同的系统(实证: v1.63.3-109-g516c28e 那 43 笔
+//	   横跨 09-13~09-14, 把 VETO 修复前后的交易混在一组)。
 //
 // 实现要点:
 //   - 文件按字节哈希(不做 JSON 解析), 这样注释/格式变化也会体现出来 —— 宁可多分组不可漏分组。

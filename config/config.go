@@ -55,9 +55,13 @@ type Config struct {
 	//   $100权益 × 20% = 每仓$20（旧的"权益50%名义值上限"会把它压到$3.5）
 	// MaxAccountLeverage: 全账户名义值总和 / 总权益 的上限，唯一的总敞口刹车
 	//   4仓 × $20保证金 × 16x = $1280 名义值 = 11.3倍，设12留一点余量
-	MarginPerPosPct    float64 `json:"margin_per_pos_pct"`
-	WSCandidateLimit   float64 `json:"ws_candidate_limit"` // WS候选订阅上限(单IP推流安全区), 0或负=用默认120
-	MaxAccountLeverage float64 `json:"max_account_leverage"`
+	MarginPerPosPct  float64 `json:"margin_per_pos_pct"`
+	WSCandidateLimit float64 `json:"ws_candidate_limit"` // WS候选订阅上限(单IP推流安全区), 0或负=用默认120
+	// ExcludeSymbols: [10-23] 永久排除币种(裸名 XXX 或全名 XXX-USDT-SWAP 均可)。
+	// 在 main.go pack.CoinList() 之后直接剔除 → 不评分/不开仓/不订阅WS/前端不显示。
+	// 用于反复吃掉大额亏损的妖币(如 IRYS: 7笔-114U)。与运行时 AddBlacklist(临时)无关。
+	ExcludeSymbols     []string `json:"exclude_symbols"`
+	MaxAccountLeverage float64  `json:"max_account_leverage"`
 	// 盘口差价上限%：买卖价差超过此值的币不开仓（开仓即付掉全部边际必亏）。
 	// 不写死——中等流动性币(如TTMI 1.265%)会被0.5%误杀，僵尸币(>5%)仍需拦截。
 	MaxSpreadPct float64 `json:"max_spread_pct"`
