@@ -16,7 +16,7 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	t.Logf("BtcUpPauseShort=%v LossCooldown=%v", rc.BtcUpPauseShort, rc.LossCooldown)
 	t.Logf("BtcDayLongOn=%v MaxLongPos=%d", rc.BtcDayLongOn, rc.MaxLongPos)
 	if !rc.ChaseShort || rc.ChaseShortPct != 25 { t.Fatalf("chase门未生效(10-24重扫最优25): on=%v pct=%.1f", rc.ChaseShort, rc.ChaseShortPct) }
-	if rc.UsOpenBlockSummer != "22:00-06:00" || rc.UsOpenBlockWinter != "22:00-06:00" || rc.UsOpenBlockWeekend != "22:00-06:00" { t.Fatalf("晚间闸窗口错(10-23 收工提前到22:00): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend) }
+	if rc.UsOpenBlockSummer != "23:00-06:00" || rc.UsOpenBlockWinter != "23:00-06:00" || rc.UsOpenBlockWeekend != "23:00-06:00" { t.Fatalf("晚间闸窗口错(10-24 包A回测放开22-23时): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend) }
 	// [2026-10-11 美股放开] 全天禁已摘, 换钉新状态: 夏/冬令/周末窗 + 灾难闸 (加密闸不动)
 	if rc.UsOpenStockBlock != "" { t.Fatalf("美股币全天禁应已摘除(改用新窗): %q", rc.UsOpenStockBlock) }
 	if rc.UsOpenStockBlockSummer != "22:00-07:00" { t.Fatalf("美股币夏令窗未生效(10-19收工提前): %q", rc.UsOpenStockBlockSummer) }
@@ -25,7 +25,7 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	if rc.StockPanicBreadthPct != 0.7 { t.Fatalf("灾难闸带拒上沿未生效: %.2f", rc.StockPanicBreadthPct) }
 	// [2026-10-19 灾难闸重判改带拒] 只禁(0.6,0.7]毒带, 两头放行(60-70%两臂皆负=真毒带)
 	if rc.StockPanicBreadthLowPct != 0.6 { t.Fatalf("灾难闸带拒下沿未生效: %.2f", rc.StockPanicBreadthLowPct) }
-	if rc.UsOpenBlockWeekend != "22:00-06:00" { t.Fatalf("周末窗未生效: %q", rc.UsOpenBlockWeekend) }
+	if rc.UsOpenBlockWeekend != "23:00-06:00" { t.Fatalf("周末窗未生效: %q", rc.UsOpenBlockWeekend) }
 	if rc.NightMom24Pct != 3.0 || rc.NightMom24Hours != "23:00-06:00" { t.Fatalf("night_mom24未生效: %q %.1f", rc.NightMom24Hours, rc.NightMom24Pct) }
 	if rc.ShortTopProxPct != 0.01 { t.Fatalf("贴顶禁空未生效: %.3f", rc.ShortTopProxPct) }
 	// [2026-10-15 日亏熔断上线] 用户批准"全上": 30%(2年回测扫描30%误伤0/净+32U), 钉子随批准态更新
