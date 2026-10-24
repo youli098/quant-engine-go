@@ -1,0 +1,124 @@
+{
+  "account": {
+    "max_pos": 4,
+    "leverage": 10,
+    "stake_pct": 0.1,
+    "cost_bp": 21.32,
+    "min_margin": 0.1,
+    "min_notional": 5.0
+  },
+  "strategies": {
+    "funding_short": {
+      "enabled": true,
+      "side": "sell",
+      "thr": 0.001,
+      "exec": {
+        "sl_atr": 12,
+        "sl_cap_pct": 8,
+        "tp_atr": 36,
+        "hold_min": 360
+      }
+    },
+    "lr_short": {
+      "enabled": true,
+      "model": "model_pack_mtf7b.json",
+      "side": "sell",
+      "thr": 0.3,
+      "thr_strong": 0.35,
+      "thr_up": 0.3,
+      "exec": {
+        "sl_atr": 16,
+        "sl_cap_pct": 12,
+        "tp_atr": 36,
+        "hold_min": 360
+      }
+    },
+    "lgb_long": {
+      "enabled": false,
+      "model": "model_pack_lgb_long.json",
+      "side": "buy",
+      "thr": 0.74,
+      "exec": {
+        "sl_atr": 12,
+        "sl_cap_pct": 8,
+        "tp_atr": 36,
+        "hold_min": 240
+      }
+    },
+    "lgb_long_r12": {
+      "enabled": false,
+      "model": "model_pack_lgb_long_rel12.json",
+      "side": "buy",
+      "thr": 0.85,
+      "thr_hi": 0.9,
+      "exec": {
+        "sl_atr": 12,
+        "sl_cap_pct": 8,
+        "tp_atr": 36,
+        "hold_min": 240
+      }
+    },
+    "lr_long": {
+      "enabled": true,
+      "model": "model_pack_mtf7b.json",
+      "side": "buy",
+      "thr": 0.72,
+      "thr_hi": 0.8,
+      "exec": {
+        "sl_atr": 16,
+        "sl_cap_pct": 8,
+        "tp_atr": 24,
+        "hold_min": 180
+      }
+    }
+  },
+  "gates": {
+    "side_lock": true,
+    "conflict_drop": true,
+    "btc_day_long_on": false,
+    "max_long_pos": 2,
+    "session": false,
+    "btc_up_pause_pct": 2.0,
+    "loss_n": 2,
+    "loss_bars": 288,
+    "vol_gate_k": 0,
+    "chase_short_pct": 20.0,
+    "chase_short_on": true,
+    "btc_up_pause_short_on": true,
+    "loss_cooldown_on": true,
+    "us_open_block": "",
+    "us_open_block_summer": "22:00-06:00",
+    "us_open_block_winter": "22:00-06:00",
+    "us_open_block_weekend": "22:00-06:00",
+    "us_open_stock_block": "",
+    "us_open_stock_block_summer": "22:00-07:00",
+    "us_open_stock_block_winter": "22:00-07:00",
+    "us_open_stock_block_weekend": "00:00-24:00",
+    "stock_panic_breadth_pct": 0.7,
+    "stock_panic_breadth_low_pct": 0.6,
+    "night_mom24_hours": "23:00-06:00",
+    "night_mom24_pct": 3.0,
+    "short_top_prox_pct": 0.01,
+    "short_pump_mom24_pct": 45.0,
+    "short_block_hours": "",
+    "daily_loss_halt_pct": 30.0,
+    "long_stock_block": true,
+    "short_dyn_on": false,
+    "short_dyn_cap": 2,
+    "short_dyn_window": 10,
+    "long_mom_on": true,
+    "long_m5d_max_pct": 100.0,
+    "long_atr_max_pct": 4.0,
+    "long_m1d_band_lo": 5.0,
+    "long_m1d_band_hi": 15.0,
+    "long_m6h_max_pct": 3.0,
+    "long_crash_on": true,
+    "long_crash_pct": 5.0,
+    "long_regime_on": true,
+    "long_er_thr": 0.35,
+    "long_day_loss_pct": 4.0,
+    "long_btc_calm_pct": 1.0,
+    "amp_min_on": false,
+    "amp_min_pct": 0.9
+  }
+}
