@@ -83,6 +83,10 @@ func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPo
 	lever *= balFactor * posFactor * volFactor
 	// 杠杆优先级: 质量档(4~15)×动态因子, 硬顶15。
 	const maxLeverHard = 15.0 // [2026-10-11 用户] 杠杆4-15动态, 硬顶15
+	//   [2026-10-24 复核] 不要再手动压这个值: 宽止损放不下强平距时,
+	//   引擎自己会走 EnsureStopMargin(AddPositionMargin 加保证金 → 失败则 SetLeverage 降杠杆),
+	//   且 executor.go 明文「止损不许非强平原因收窄」。开仓前 openLeverageCap 已按
+	//   levMax = 100/(slPct/0.85 + 300×mmr) 自适应(SL18%→约3x, SL2%→8x+), 硬改上限只会误伤窄止损单。
 	if lever > maxLeverHard {
 		lever = maxLeverHard
 	}
