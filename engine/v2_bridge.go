@@ -971,8 +971,11 @@ func (b *V2Bridge) logTimeOnlyBlock(symbol string, nowMs int64, cs *contract.Sig
 	if cs.Side == contract.SideBuy {
 		side = "多"
 	}
+	// [10-24 改名] 旧标签 "[夜间拦截]" 与实现早已不符: 只要有【时段类闸】参与就报,
+	//   周末美股币 00:00-24:00 全禁窗同样走这里 → 白天也打"夜间拦截", 误导排查。
+	//   现按真实语义命名, 与下面 "[仅差时段]" 配对。
 	if len(others) > 0 {
-		logWarn("v2-bridge", "[夜间拦截] %s %s score=%.4f 时段类: %s | 另有: %s",
+		logWarn("v2-bridge", "[时段闸参与] %s %s score=%.4f 时段类: %s | 另有: %s",
 			symbol, side, cs.Score, strings.Join(blocks, " | "), strings.Join(others, ","))
 	} else {
 		logWarn("v2-bridge", "[仅差时段] %s %s score=%.4f 其余闸全过, 仅阻塞: %s",
