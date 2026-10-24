@@ -320,7 +320,7 @@ REGISTRY = [
     ('flex lr_short thr_up(10-24 同步 0.36)', '0.36', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.36'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
-    ('risk MAX_RISK_PCT(10-24用户定: 0.025=单笔最坏2.5%权益, 配每仓名义25%)', '0.025', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.025'),  # [10-24] 0.12->0.005: 包A回测口径=每仓名义5%权益, 0.12时代名义被放大24倍
+    ('risk MAX_RISK_PCT(10-24用户定: 0.05=兜底值, 实际约束=名义上限25%权益) == 0.05', '0.05', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.05'),  # 用户要求4仓名义合计=本金, 故放开风险闸让名义上限单独生效
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
     ('mr_fee(记账费率, 口径见parameters.md §5.3)', '0.0004', 'json', 'config.json', 'mr_fee=0.0004'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
