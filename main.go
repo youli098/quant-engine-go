@@ -207,6 +207,11 @@ func main() {
 	sigEngine.SetClient(client)   // [2026-08-13 B2] 注入 OKX client 供 OBI 实时因子使用(默认 LONG_OBI_MIN=0 关闭)
 	sigEngine.SetOIClient(client) // [2026-08-13 测量期] 注入 OKX client 供 OI/多空比因子(仅打日志不拦截)
 	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
+	// [2026-10-24 观察模式] config.json observe_only=true → 只打日志不开仓/不平仓, 保护单照常
+	trade.SetObserveOnly(cfg.ObserveOnly)
+	if cfg.ObserveOnly {
+		logWarn("main", "🟢🟢 [观察模式] 已启用(config.json observe_only=true): 不开仓 / 不主动平仓; 满足全部开仓条件时打 [观察·满足全部开仓条件] 绿圆圈日志; 保护单(OCO)照常补挂")
+	}
 
 	// === [2026-09-21 LR接线] QUANT_SIGNAL=lr → mtf7b 策略接管 (exp077_pool 冠军落地) ===
 	// 加载必须在 engine.New 之前: 币池替换(117→419)要在预热/WS 订阅启动前生效,

@@ -794,6 +794,14 @@ func (e *Engine) scanCycle() {
 			e.addLog(fmt.Sprintf("[满仓] %s 开仓前复检槽位已满 %d/%d, 放弃开仓", c.symbol, nPos, e.getDynamicMaxPos()))
 			break
 		}
+		// [2026-10-24 观察模式] 所有闸(含槽位复检)已通过 → 只打绿圆圈日志, 不真开仓。
+		//   语义: 能走到这里 = 该币满足全部开仓条件(信号/分侧/时段/踩踏/灾难/贴顶/ATS/组合风控/槽位)。
+		if trade.IsObserveOnly() {
+			notional := size * c.price * e.ctValOf(c.symbol)
+			e.addLog(fmt.Sprintf("🟢🟢 [观察·满足全部开仓条件] %s %s score=%.4f dev=%.2f%% 价=%.8g 张数=%g 杠杆=%dx SL=%.2f%% TP=%.2f%% 名义≈$%.0f — 观察模式, 不实际开仓",
+				c.symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, c.price, size, lever, c.sig.SLPct, c.sig.TPPct, notional))
+			continue
+		}
 		outcome, err, ok := openWithTimeout(size)
 		if err != nil { // [关键] fail-fast
 			e.addLog(fmt.Sprintf("[开仓失败] %s: %v", c.symbol, err))

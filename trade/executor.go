@@ -1142,7 +1142,44 @@ func applyOpenLeverageCap(leverage int, size, slPct, mmr, marginBudget, px, ctVa
 //	SetLeverage(5s×3)+GetBestBidAsk(2s)+PlaceOrder(15s)+51004重试(无超时45s)
 //	= 最坏 80s 持锁, SyncFromOKX/GetPositions/ClosePosition/看门狗/前端全部阻塞。
 //	改为: 锁只包内存读写(状态检查+记录持仓), 网络调用一律锁外执行。
+// ===== [2026-10-24 观察模式 observe_only] =====
+// 用户要求: 从现在开始系统不再进行任何开仓/平仓操作, 只弹日志(满足全部开仓条件时打绿圆圈),
+// 但保护单(OCO)照常识别与挂单。
+//   生效范围: OpenPosition / ClosePosition / ClosePositionLimit 三处入口全部短路。
+//   不受影响: placeOCO / CheckProtectCoverage / CheckNakedPositions 的"挂单/补挂"动作,
+//             以及 SyncFromOKX 的持仓同步(OKX 侧 OCO 触发后的记账照常)。
+// 由 main 从 config.json 的 observe_only 注入; 进程级, 改配置需重启。
+var observeOnly atomic.Bool
+
+// SetObserveOnly 设置观察模式(true=只打日志不交易)
+func SetObserveOnly(v bool) { observeOnly.Store(v) }
+
+// IsObserveOnly 当前是否观察模式
+func IsObserveOnly() bool { return observeOnly.Load() }
+
+var (
+	observeCloseMu   sync.Mutex
+	observeCloseLast = map[string]time.Time{}
+)
+
+// logObserveClose 平仓被观察模式拦下时打日志(同币 5 分钟节流, 防每轮刷屏)
+func logObserveClose(symbol, reason string) {
+	observeCloseMu.Lock()
+	if last, ok := observeCloseLast[symbol]; ok && time.Since(last) < 5*time.Minute {
+		observeCloseMu.Unlock()
+		return
+	}
+	observeCloseLast[symbol] = time.Now()
+	observeCloseMu.Unlock()
+	logWarn("executor", "🔴🔴 [观察模式·跳过平仓] %s reason=%s — 不主动平仓, 保护单仍在 OKX 侧", symbol, reason)
+}
+
 func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice, marginBudget float64) (OpenOutcome, error) {
+	// [2026-10-24 观察模式] 兜底: 任何路径走到真开仓都被拒(正常路径在 engine_scan 就拦下并打日志)
+	if observeOnly.Load() {
+		logWarn("executor", "🟢🟢 [观察模式·拒开] %s %s size=%g lever=%dx — 观察模式不实际开仓", sig.Symbol, sig.Direction, size, leverage)
+		return OpenOutcome{}, fmt.Errorf("观察模式: 不开仓")
+	}
 	out := OpenOutcome{Size: size, Leverage: leverage, SLPct: slPct}
 
 	// [2026-10-04 高mmr币杠杆自适应封顶] ON事故: mmr3.5% @10x → 强平距6.5% < 安全垫2mmr=7% →
@@ -2946,6 +2983,11 @@ func (e *Executor) cancelOrdersForClose(symbol string, pos *Position) {
 }
 
 func (e *Executor) ClosePosition(symbol, reason string) error {
+	// [2026-10-24 观察模式] 不主动平仓(OKX 侧 OCO 触发后由 SyncFromOKX 记账, 不走这里)
+	if observeOnly.Load() {
+		logObserveClose(symbol, reason)
+		return nil
+	}
 	e.mu.Lock()
 	pos, ok := e.positions[symbol]
 	if !ok {
@@ -3402,6 +3444,11 @@ func sumFillsContracts(fills []okx.Fill, ordID, symbol, side string, nowMs int64
 // 严谨性: 限价成交后走 settleFilledClose 销账(查fills记账), 不重复下市价单; 未成交才转 ClosePosition。
 // 不改动 ClosePosition 任何逻辑, 避免其他路径行为分叉。
 func (e *Executor) ClosePositionLimit(symbol, reason string) error {
+	// [2026-10-24 观察模式] 不主动平仓(超时平仓等分支同样短路)
+	if observeOnly.Load() {
+		logObserveClose(symbol, reason)
+		return nil
+	}
 	e.mu.Lock()
 	pos, ok := e.positions[symbol]
 	if !ok {

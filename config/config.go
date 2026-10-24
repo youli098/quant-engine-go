@@ -61,6 +61,9 @@ type Config struct {
 	// 在 main.go pack.CoinList() 之后直接剔除 → 不评分/不开仓/不订阅WS/前端不显示。
 	// 用于反复吃掉大额亏损的妖币(如 IRYS: 7笔-114U)。与运行时 AddBlacklist(临时)无关。
 	ExcludeSymbols     []string `json:"exclude_symbols"`
+	// ObserveOnly [2026-10-24] 观察模式: true = 只打日志(满足全部开仓条件时打 🟢🟢), 不实际开仓/不平仓;
+	//   保护单(OCO)识别与挂单照常, OKX 侧 OCO 触发后的记账照常。用于实盘验证期零风险核对信号。
+	ObserveOnly        bool     `json:"observe_only"`
 	MaxAccountLeverage float64  `json:"max_account_leverage"`
 	// 盘口差价上限%：买卖价差超过此值的币不开仓（开仓即付掉全部边际必亏）。
 	// 不写死——中等流动性币(如TTMI 1.265%)会被0.5%误杀，僵尸币(>5%)仍需拦截。
