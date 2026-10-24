@@ -43,7 +43,7 @@
 | 项 | 值/语义 | 位置 | 证据 |
 |---|---|---|---|
 | 拉盘禁空 `short_pump_mom24_pct` | **45.0** (%), 全天 24h 涨幅 > 45% 禁开空(只拦空; 严格大于, 恰等于放行; 无24h数据 fail-open) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortPumpMom24Gate`; 接线 `internal/risk/gate.go` | 12窗两时代: C45 组合连乘 1176→4583; 单臂邻域 35/40/45/50 全胜基线(30 反噬); DOOD 10-21 三连损 -119U(mom24 +12/+76/+87%); 10-24 0.36口径复测: 45 vs off = 收益 -5.1% 换 MDD -23.1→-14.8(邻域 35/40/45/55 四档同向, 旧"关掉+27%"是 0.34 口径, 阈值放宽后已失效) |
-| 空单时段禁开 `short_block_hours` | **"06:00-07:00"** (北京, [a,b) 含头不含尾; 只拦空; 坏串 fail-closed) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortHourBlockGate` | 45天真账 06 时空单 24笔/33%胜率/-112.5U(全天最毒), 同时段多单 20笔/65%/+0.54U 无毒; 回测 B1 连乘 1176→3875; **B2 延到08点 646<1176 反噬, 严禁延长** |
+| 空单时段禁开 `short_block_hours` | **""（空 = 关闭；10-23 解禁）** (语义 [a,b) 含头不含尾; 只拦空; 坏串 fail-closed) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortHourBlockGate` | 10-23 C门槛(0.27)回测: 放开 6 点档 全期 +19% / MDD 改善 27%; 10-24 包A 0.36 三臂复测: 砍 06:00-06:15 每笔 -8.3bp 且 MDD -23.1→-32.4, 06-07 全禁 每笔 -16.8bp, 移到 08:00 每笔 -12.2bp → **维持解禁**; 旧 0.30 口径「6 点档 -112U」结论作废 |
 | 持仓超时(策略声明值) | lr_long **180min** / lr_short 360min / funding_short 360min; 策略声明值权威(HoldFixed), 不吃 ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env 碾压 | `signal/signal.go` `HoldMin`; `engine/v2_bridge.go` 接线; `trade/executor.go` `holdMaxMinFor` | 修复前 config.lr_long.hold_min=180 从未生效(X21判决出场几何没落地), 实盘一切多单 360min 才平 |
 | 持仓超时(未声明, 含手动/恢复仓) | **多180min / 空360min**(2026-10-21 用户拍板同口径; HoldFixed 权威值; 重启导入即生效, 已过180的多单会在启动后立刻到点平) | `trade/executor.go` `recoveredHoldMinLong/Short` + 导入路径 `HoldFixed: true` | 修复前恢复仓走旧链(env 360)→手动多单 6h 才平(ISRG/FWDI/IREN 实证) |
 | TP 价可挂单保证(10-21 IRYS事故) | 空单 TP 价钳到 ≥1% 入场价(99% TP); TP=999 保留"不挂止盈"标记但挂单层用极远TP占位(空=1%价/多=2×价)走双腿OCO; **单腿 trigger 路径废止**(OKX 拒 trigger+reduceOnly=51205 必败) | `trade/executor.go` `calcStopsRef` + `placeholderTP`; `okx/client.go` `PlaceTriggerOrder` 留档勿用 | IRYS ATR3.53%→TP=36×ATR=127%→TP价=0→trigger 51205×4→裸奔12s被看门狗强平(开仓58秒被平, -0.6U) |
@@ -388,7 +388,7 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 | `stock_panic_breadth_low_pct` | 0.6 | **小数** | ★ 同上; 毒带下沿; 0=旧单点模式; **必须 < pct**(违者红字+按单点处理) |
 | `short_top_prox_pct` | 0.01 | **小数(0.01=1%)** | ★ 名字带 _PCT 却是小数(距 24h 高点距离); 0=off |
 | `short_pump_mom24_pct` | 45.0 | **百分点** | 24h 涨 45% 禁空; 0=off |
-| `short_block_hours` | "06:00-07:00" | 窗口串 | ""=off |
+| `short_block_hours` | `""`（关） | 窗口串 | `""`=off |
 | `daily_loss_halt_pct` | 30.0 | **百分点** | 当日亏 ≤ -30%×权益 熔断; 0=off |
 | `short_dyn_cap` | 2 | 个(空单并发) | 0=off |
 | `short_dyn_window` | 10 | 笔数(滚动窗) | 0=off |
