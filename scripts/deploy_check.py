@@ -320,7 +320,7 @@ REGISTRY = [
     ('flex lr_short thr_up(10-24 同步 0.36)', '0.36', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.36'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
-    ('risk MAX_RISK_PCT(部署钉值)', '0.12', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.12'),  # [10-13 用户拍板] 0.07->0.12 恢复满仓分配,止损几何不动
+    ('risk MAX_RISK_PCT(部署钉值) == 0.005 单笔最坏0.5%权益', '0.005', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.005'),  # [10-24] 0.12->0.005: 包A回测口径=每仓名义5%权益, 0.12时代名义被放大24倍
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
     ('mr_fee(记账费率, 口径见parameters.md §5.3)', '0.0004', 'json', 'config.json', 'mr_fee=0.0004'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
@@ -340,7 +340,7 @@ REGISTRY = [
     ('flex lr_long enabled(10-24 关闭: 包A做多-39.2bp/笔)', 'false', 'json', 'configs/config.flex.json', 'strategies.lr_long.enabled=false'),
     ('flex lr_long thr(10-23 C案收紧)', '0.72', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr=0.72'),
     ('flex lr_long thr_hi(10-23 C案:0.72-0.80)', '0.80', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr_hi=0.80'),
-    ('risk MAX_NOTIONAL_X_EQUITY(④名义硬顶=1.0权益, <=0关)', '1.0', 'json', 'config.json', 'risk.MAX_NOTIONAL_X_EQUITY=1.0'),
+    ('risk MAX_NOTIONAL_X_EQUITY(10-24: 0.05=每仓名义<=5%权益, 4仓=20%) == 0.05', '0.05', 'json', 'config.json', 'risk.MAX_NOTIONAL_X_EQUITY=0.05'),
     ('④名义硬顶在岗(engine_size.go 唯一收口 perTradeRiskGate)', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'MAX_NOTIONAL_X_EQUITY'),
     ('flex lr_long sl_atr(扫参定案=16)', '16', 'json', 'configs/config.flex.json', 'strategies.lr_long.exec.sl_atr=16'),
     ('flex lr_long sl_cap_pct', '8', 'json', 'configs/config.flex.json', 'strategies.lr_long.exec.sl_cap_pct=8'),
