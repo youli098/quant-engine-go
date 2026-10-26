@@ -75,6 +75,12 @@ type Executor struct {
 	_cooldownSnap   atomic.Value         // [2026-08-18 Fix] 冷却/黑名单快照（atomic无锁读取，消除data race）
 	maxPos          int
 	fee             float64
+	// [2026-10-26 纯影子·占床] 影子账本累计(受 e.mu 保护): 交易笔数/合计%/胜负毛额
+	shadowClosed    int
+	shadowPnlSum    float64
+	shadowWins      int
+	shadowWinGross  float64
+	shadowLossGross float64
 	db              *TradeDB     // 交易记录数据库
 	onCloseSync     func()       // 平仓成功后回调
 	onCloseLog      func(string) // 平仓日志回调（推送到前端）
@@ -155,6 +161,10 @@ type Position struct {
 	// 限价单可能在盘口排 80 秒才成交，用 EntryTime 算出来的 age 一上来就
 	// 超过 15 秒阈值，OCO 还没来得及挂就被看门狗平了。
 	FilledAt time.Time
+
+	// [2026-10-26 纯影子·占床] Shadow=true 表示这是影子仓(本地镜像, 交易所无仓):
+	//   占床/出场/冷却全走生产路径, 但绝不向交易所发写请求; 看门狗/覆盖校验一律跳过。
+	Shadow bool
 
 	// EntryTimeApprox EntryTime 是否为合成值(SyncFromOKX 恢复仓位时取 time.Now())。
 	// [2026-09-28 entry_time 修复] 这类仓位落库时必须先用 fills 反推真实开仓时刻,
@@ -2983,6 +2993,18 @@ func (e *Executor) cancelOrdersForClose(symbol string, pos *Position) {
 }
 
 func (e *Executor) ClosePosition(symbol, reason string) error {
+	// [2026-10-26 纯影子·占床] 影子仓: 本地按现价结算(占床/冷却/连亏与实盘同一条路径), 不发交易所请求
+	e.mu.RLock()
+	sp := e.positions[symbol]
+	e.mu.RUnlock()
+	if sp != nil && sp.Shadow {
+		px, err := e.client.GetTickerPrice(symbol)
+		if err != nil || px <= 0 {
+			return fmt.Errorf("影子平仓取价失败 %s: %v", symbol, err)
+		}
+		e.shadowClose(sp, reason, px)
+		return nil
+	}
 	// [2026-10-24 观察模式] 不主动平仓(OKX 侧 OCO 触发后由 SyncFromOKX 记账, 不走这里)
 	if observeOnly.Load() {
 		logObserveClose(symbol, reason)
@@ -3444,6 +3466,18 @@ func sumFillsContracts(fills []okx.Fill, ordID, symbol, side string, nowMs int64
 // 严谨性: 限价成交后走 settleFilledClose 销账(查fills记账), 不重复下市价单; 未成交才转 ClosePosition。
 // 不改动 ClosePosition 任何逻辑, 避免其他路径行为分叉。
 func (e *Executor) ClosePositionLimit(symbol, reason string) error {
+	// [2026-10-26 纯影子·占床] 影子仓超时: 直接按现价结算(不做 maker/taker 两段, 影子无真实撮合)
+	e.mu.RLock()
+	sp := e.positions[symbol]
+	e.mu.RUnlock()
+	if sp != nil && sp.Shadow {
+		px, err := e.client.GetTickerPrice(symbol)
+		if err != nil || px <= 0 {
+			return fmt.Errorf("影子超时平仓取价失败 %s: %v", symbol, err)
+		}
+		e.shadowClose(sp, reason, px)
+		return nil
+	}
 	// [2026-10-24 观察模式] 不主动平仓(超时平仓等分支同样短路)
 	if observeOnly.Load() {
 		logObserveClose(symbol, reason)
@@ -4276,6 +4310,9 @@ func (e *Executor) forceCloseNaked(symbol, reason string) {
 }
 
 func (e *Executor) CheckNakedPositions() {
+	// [2026-10-26 纯影子·占床] 影子仓 OCO 模拟: 每轮(主循环 ~2s)比对最新价与 SL/TP, 命中按触发价结算。
+	//   放在最前面: 它是唯一让影子仓有"出场"的地方(实盘这里由交易所 OCO 服务端触发)。
+	e.CheckShadowPositions()
 	// [补保护 2026-10-12 W裸奔事故] 保护单覆盖校验钩子: 逐仓比对交易所持仓张数 vs
 	// 保护单总张数, 缺口>lotSz 立即补挂同款 OCO(内部 30s 节流+指数退避, 不加负担)。
 	// 裸奔看门狗只管"整仓无保护"; 事故里 W 是 1944/3834 部分覆盖, 不在它视野内。

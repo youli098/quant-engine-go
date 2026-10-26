@@ -798,8 +798,23 @@ func (e *Engine) scanCycle() {
 		//   语义: 能走到这里 = 该币满足全部开仓条件(信号/分侧/时段/踩踏/灾难/贴顶/ATS/组合风控/槽位)。
 		if trade.IsObserveOnly() {
 			notional := size * c.price * e.ctValOf(c.symbol)
-			e.addLog(fmt.Sprintf("🟢🟢 [观察·满足全部开仓条件] %s %s score=%.4f dev=%.2f%% 价=%.8g 张数=%g 杠杆=%dx SL=%.2f%% TP=%.2f%% 名义≈$%.0f — 观察模式, 不实际开仓",
-				c.symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, c.price, size, lever, c.sig.SLPct, c.sig.TPPct, notional))
+			// [2026-10-26 纯影子·占床] 不止打日志: 建本地影子仓占住床位, 出场/冷却/连亏与实盘同路径。
+			holdMin := c.sig.HoldMin
+			if holdMin <= 0 {
+				holdMin = 360
+				if c.sig.Direction == "buy" {
+					holdMin = 180
+				}
+			}
+			if err := e.executor.OpenShadowPosition(c.symbol, c.sig.Direction, size, c.price,
+				c.sig.SLPct, c.sig.TPPct, lever, holdMin); err != nil {
+				e.addLog(fmt.Sprintf("[影子跳过] %s %v", c.symbol, err))
+				continue
+			}
+			sc, sp, spf, swr := e.executor.ShadowStats()
+			e.addLog(fmt.Sprintf("🟢🟢 [观察·满足全部开仓条件] %s %s score=%.4f dev=%.2f%% 价=%.8g 张数=%g 杠杆=%dx SL=%.2f%% TP=%.2f%% 名义≈$%.0f — 影子已占床(持仓%d/%d, 累计%d笔 %+.1f%% PF%.2f 胜率%.1f%%)",
+				c.symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, c.price, size, lever, c.sig.SLPct, c.sig.TPPct, notional,
+				len(e.executor.GetPositions()), e.executor.GetMaxPos(), sc, sp, spf, swr*100))
 			continue
 		}
 		outcome, err, ok := openWithTimeout(size)
