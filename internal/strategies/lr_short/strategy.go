@@ -2,6 +2,7 @@
 package lr_short
 
 import (
+	"quant-engine/internal/strategies/lr_short/v4feat"
 	"fmt"
 	"log"
 	"sync"
@@ -25,8 +26,26 @@ type Strategy struct {
 	//   [P2-11 口径刷新] 现役 thr_up=0.30 = 与基准同(E55 终审取消涨段收紧), 双涨仅禁急跌放宽;
 	//   旧注释"现役0.15=conf>0.85"是 0.15 时代口径, 已作废。
 
+	v4 *V4Pack // [2026-10-27 集成] 可选: 非空时 p = 0.5*(pA + pV4)
+
 	lastPMu sync.Mutex
 	lastP   map[string]lastPRec
+}
+
+// SetV4 [2026-10-27] 挂载 v4 集成包(14维)。为空 = 只用 7 维单模型(现役行为不变)。
+func (s *Strategy) SetV4(p *V4Pack) {
+	if s == nil {
+		return
+	}
+	s.v4 = p
+}
+
+// V4 返回当前挂载的集成包(nil=未启用)
+func (s *Strategy) V4() *V4Pack {
+	if s == nil {
+		return nil
+	}
+	return s.v4
 }
 
 // lastPRec 同一评估bar的 LR p 缓存 (共识闸用; nowMs 不匹配=过期, 不许用)。
@@ -164,6 +183,18 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	p, err := s.pack.PredictLongLR(ctx.Symbol, feats)
 	if err != nil {
 		return nil
+	}
+	// [集成 2026-10-27] 启用 v4 时: p = 0.5*(p_packA + p_v4); v4 特征不全 → fail-closed 不出信号
+	if s.v4 != nil {
+		bars := make([]v4feat.Bar, len(ctx.C5m))
+		for i, c := range ctx.C5m {
+			bars[i] = v4feat.Bar{High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume, QuoteVol: c.QuoteVol}
+		}
+		pb, ok := s.v4.Blend(ctx.Symbol, p, feats, bars)
+		if !ok {
+			return nil
+		}
+		p = pb
 	}
 	s.storeP(ctx.Symbol, ctx.NowMs, p) // [G1] 共识闸用: 同bar缓存
 	// [P1-6] 每次真实推理都记扫描摘要，禁止只记过线信号 → 否则无信号窗口显示「0 次推理」

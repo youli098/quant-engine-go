@@ -137,6 +137,8 @@ type Candle struct {
 	Low    float64 `json:"low"`
 	Close  float64 `json:"close"`
 	Volume float64 `json:"volume"`
+	// QuoteVol 成交额(USDT, OKX 第8列 volCcyQuote); v4 特征用它算量比(张数×价 与它有 0.09% 偏差)
+	QuoteVol float64 `json:"quote_vol"`
 }
 
 // Position 持仓信息

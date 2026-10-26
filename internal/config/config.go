@@ -21,6 +21,8 @@ type Exec struct {
 type Strat struct {
 	Enabled bool    `json:"enabled"`
 	Model   string  `json:"model"`
+	// BlendPack [2026-10-27] 可选集成包路径(v4, 14维); 空=只用 Model 单模型
+	BlendPack string `json:"blend_pack"`
 	Side    string  `json:"side"`
 	Thr     float64 `json:"thr"`
 	// ThrHi [A方案 2026-10-01] 多单分数带上限: thr <= p < thr_hi 才开多 (0.85-0.90带=赚钱带,

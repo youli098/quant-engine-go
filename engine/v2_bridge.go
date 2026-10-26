@@ -248,6 +248,15 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 			logError("v2-bridge", "[v2桥] lr_short 加载失败(该侧关闭): %v", err)
 		} else {
 			b.lr = st
+			if s.BlendPack != "" {
+				v4, err4 := lr_short.LoadV4Pack(resolve(s.BlendPack))
+				if err4 != nil {
+					logError("v2-bridge", "[v2桥] lr_short 集成包加载失败(回退单模型): %v", err4)
+				} else {
+					st.SetV4(v4)
+					logInfo("v2-bridge", "[v2桥] lr_short 集成已启用: p=0.5*(packA+v4) v4币数=%d", v4.Count())
+				}
+			}
 			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f thr_up=%.2f (U2:急跌放宽/涨段仅超高分空单)", len(st.CoinList()), st.Threshold(), s.ThrStrong, s.ThrUp)
 		}
 	}
@@ -548,7 +557,7 @@ func (e *Engine) btcDayOpenLast() (dayOpen, last float64) {
 func candlesToOHLC(cs []okx.Candle) []contract.OHLC {
 	out := make([]contract.OHLC, len(cs))
 	for i, c := range cs {
-		out[i] = contract.OHLC{Ts: c.Ts, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume}
+		out[i] = contract.OHLC{Ts: c.Ts, Open: c.Open, High: c.High, Low: c.Low, Close: c.Close, Volume: c.Volume, QuoteVol: c.QuoteVol}
 	}
 	return out
 }

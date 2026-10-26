@@ -1112,8 +1112,12 @@ func (c *Client) getCandlesPage(instID, bar string, limit int, cursor string) ([
 		if ts <= 0 || !(o > 0) || !(h > 0) || !(l > 0) || !(cl > 0) {
 			continue
 		}
+		qv := 0.0
+		if len(item) > 7 { // 9列格式: [ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm]
+			qv = parseFloat(item[7])
+		}
 		candles = append(candles, Candle{
-			Ts: ts, Open: o, High: h, Low: l, Close: cl, Volume: parseFloat(item[5]),
+			Ts: ts, Open: o, High: h, Low: l, Close: cl, Volume: parseFloat(item[5]), QuoteVol: qv,
 		})
 	}
 	// OKX返回倒序，反转为正序

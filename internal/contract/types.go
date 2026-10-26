@@ -137,6 +137,8 @@ type OHLC struct {
 	Low    float64
 	Close  float64
 	Volume float64
+	// QuoteVol 成交额(USDT); 0 表示上游未提供(v4 特征回退到 Volume*Close)
+	QuoteVol float64
 }
 
 // Strategy 可插拔策略
