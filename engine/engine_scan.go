@@ -16,6 +16,28 @@ import (
 	"time"
 )
 
+// ddBrakeScale [2026-10-26 回撤刹车] 返回新仓保证金缩放系数(1=不刹, <1=刹车)。
+//	DD_BRAKE_PCT  = 触发阈值(权益距峰值的回撤百分比, 0=关闭)
+//	DD_BRAKE_SCALE= 触发后缩放(默认 0.5)
+// 语义: 只减仓不停机; 权益回到峰值上方阈值内自动恢复 1.0。抽成纯函数便于行为级单测。
+func ddBrakeScale(totalEq, peak float64) float64 {
+	bp := envFloat("DD_BRAKE_PCT", 0)
+	if bp <= 0 || peak <= 0 || totalEq <= 0 {
+		return 1
+	}
+	if totalEq >= peak*(1.0-bp/100.0) {
+		return 1
+	}
+	sc := envFloat("DD_BRAKE_SCALE", 0.5)
+	if sc <= 0 || sc >= 1 {
+		return 1
+	}
+	return sc
+}
+
+// lastDDBrakeLog [2026-10-26 回撤刹车] 日志节流(5min), 避免每轮每候选刷屏。
+var lastDDBrakeLog int64
+
 // sigResult Phase1 并行评估结果 → Phase2 开仓候选。
 // [2026-10-11] 由 scanCycle 内部类型提升为包级: 排序提取为 sortSigResults 后,
 //   测试可直接调用真实生产函数 —— 旧测试复刻副本(sortSliceStableForTest)当被测对象,
@@ -550,6 +572,20 @@ func (e *Engine) scanCycle() {
 		maxPerPos := totalEquity / float64(max(1, e.getDynamicMaxPos())) * MarginSafetyPct
 		if dynamicMargin > maxPerPos {
 			dynamicMargin = maxPerPos
+		}
+		// [2026-10-26 回撤刹车] 权益从峰值回撤 ≥ DD_BRAKE_PCT% → 新仓保证金 × DD_BRAKE_SCALE(默认0.5),
+		//   回到接近峰值自动恢复。语义: 不是熔断(照常开仓/照常平仓), 只是减半减小敞口。
+		//   依据: 包A原样(1.0x名义)全期回撤 -79.2%; 加该刹车 → -57.2%(同 2259 笔, 每笔不变)。
+		if pk := math.Float64frombits(atomic.LoadUint64(&e.peakEquity)); true {
+			if sc := ddBrakeScale(totalEquity, pk); sc < 1 {
+				orig := dynamicMargin
+				dynamicMargin *= sc
+				if nowMs := time.Now().Unix(); nowMs-atomic.LoadInt64(&lastDDBrakeLog) > 300 {
+					atomic.StoreInt64(&lastDDBrakeLog, nowMs)
+					e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓保证金 ×%.2f ($%.2f→$%.2f) DD_BRAKE_PCT=%s",
+						totalEquity, pk, sc, orig, dynamicMargin, os.Getenv("DD_BRAKE_PCT")))
+				}
+			}
 		}
 		if dynamicMargin < minMarginPerPos {
 			e.addLog(fmt.Sprintf("[跳过] %s 保证金$%.2f < 下限$%.2f, 跳过（碎片化保护）",

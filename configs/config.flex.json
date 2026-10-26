@@ -23,7 +23,7 @@
       "enabled": true,
       "model": "model_pack_A_1024.json",
       "side": "sell",
-      "thr": 0.36,
+      "thr": 0.34,
       "thr_strong": 0.35,
       "thr_up": 0.36,
       "exec": {
