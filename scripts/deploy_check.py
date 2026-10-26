@@ -315,7 +315,10 @@ REGISTRY = [
     ('flex funding_short enabled', 'True', 'json', 'configs/config.flex.json', 'strategies.funding_short.enabled=true'),
     ('flex funding_short thr(含边界>=)', '0.001', 'json', 'configs/config.flex.json', 'strategies.funding_short.thr=0.001'),
     ('flex funding_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.funding_short.exec.hold_min=360'),
-    ('flex lr_short 入场 thr(10-26 用户拍板 0.34: 每笔+1.42% vs 0.36的+1.10%)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.34'),
+    # [10-27 集成切换] 0.34 是单模型(packA)时代的最优; 启用 v4 集成后分数分布变了,
+    # 0.36 在「单量」和「每笔」两个维度同时优于 0.34(2.16笔/天 +1.299% vs 2.00笔/天 +1.267%),
+    # 日期望 2.81 vs 2.53。旧 pin 的依据(单模型 0.34 每笔+1.42% vs 0.36 +1.10%)已不适用于新模型。
+    ('flex lr_short 入场 thr(10-27 集成口径 0.36: 2.16笔/天+1.299% vs 0.34 2.00笔/天+1.267%)', '0.36', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.36'),
     ('flex lr_short thr_strong(10-23 随基准+0.05)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
     ('flex lr_short thr_up(10-26 与 thr 同步 0.34: 不许放宽于基准)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.34'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),

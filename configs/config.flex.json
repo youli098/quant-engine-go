@@ -23,7 +23,7 @@
       "enabled": true,
       "model": "model_pack_A_1024.json",
       "side": "sell",
-      "thr": 0.34,
+      "thr": 0.36,
       "thr_strong": 0.35,
       "thr_up": 0.34,
       "exec": {
@@ -32,7 +32,7 @@
         "tp_atr": 72,
         "hold_min": 360
       },
-      "blend_pack": ""
+      "blend_pack": "models/model_pack_v4_1027.json"
     },
     "lgb_long": {
       "enabled": false,
