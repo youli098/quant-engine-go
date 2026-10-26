@@ -85,28 +85,8 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 	// [2026-10-26 纯影子·占床] 影子仓: 交易所侧没有 OCO, 由这里用 WS 实时价按触发价结算(等价于 OCO 服务端触发)。
 	//   其它分支(插针保护/裸奔看门狗/L1兜底)对影子无意义, 直接返回。
 	if pos.Shadow {
-		const slip = 0.003 // 止损穿仓 = 止损幅度再 +0.3pp(与回测 -(sl+0.003) 同口径)
-		if pos.Side == "sell" {
-			if pos.StopLoss > 0 && price >= pos.StopLoss {
-				mv := pos.StopLoss/pos.EntryPrice - 1
-				e.executor.ShadowExit(pos.Symbol, "影子OCO止损", pos.EntryPrice*(1+mv+slip))
-				return
-			}
-			if pos.TakeProfit > 0 && price <= pos.TakeProfit {
-				e.executor.ShadowExit(pos.Symbol, "影子OCO止盈", pos.TakeProfit)
-				return
-			}
-		} else {
-			if pos.StopLoss > 0 && price <= pos.StopLoss {
-				mv := 1 - pos.StopLoss/pos.EntryPrice
-				e.executor.ShadowExit(pos.Symbol, "影子OCO止损", pos.EntryPrice*(1-mv-slip))
-				return
-			}
-			if pos.TakeProfit > 0 && price >= pos.TakeProfit {
-				e.executor.ShadowExit(pos.Symbol, "影子OCO止盈", pos.TakeProfit)
-				return
-			}
-		}
+		// [2026-10-26] 出场判定统一走 trade.ShadowTryExit(触发价/跳空/数据缺口口径唯一真源)
+		e.executor.ShadowTryExit(pos, price)
 		return
 	}
 	pnl := 0.0

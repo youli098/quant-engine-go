@@ -1,7 +1,9 @@
 package trade
 
 import (
+	"math"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,5 +184,108 @@ func TestShadowPeakIsolatedFromReal(t *testing.T) {
 	SetObserveOnly(false)
 	if p := e.ShadowPeakOr(300); p != 300 {
 		t.Fatalf("非观察模式应返回真实峰值300, 实际 %v", p)
+	}
+}
+
+// 8) 跳空口径: 价格已越过"止损触发价+穿仓"时按实际价结算(不按理想触发价, 防低估亏损)
+func TestShadowGapSettlement(t *testing.T) {
+	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
+	e := newShadowExec(4)
+	defer SetObserveOnly(false)
+	if err := e.OpenShadowPosition("G-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360); err != nil {
+		t.Fatal(err)
+	}
+	p := e.positions["G-USDT-SWAP"]
+	// 价格 120 已远越过 SL112+穿仓112.3 → 应按 120 结算 ≈ -20.1%
+	if !e.ShadowTryExit(p, 120) {
+		t.Fatal("越过止损应结算")
+	}
+	n, sum, _, _ := e.ShadowStats()
+	if n != 1 || sum > -19.8 || sum < -20.4 {
+		t.Fatalf("跳空结算应≈-20.1%%, 实际 n=%d sum=%.3f%%", n, sum)
+	}
+}
+
+// 9) 正常触发仍按"触发价+0.3pp穿仓"(价格略超止损但没跳空)
+func TestShadowNormalTriggerUsesSlip(t *testing.T) {
+	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
+	e := newShadowExec(4)
+	defer SetObserveOnly(false)
+	if err := e.OpenShadowPosition("H-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360); err != nil {
+		t.Fatal(err)
+	}
+	e.ShadowTryExit(e.positions["H-USDT-SWAP"], 112.1) // 触发但未越过 112.3
+	_, sum, _, _ := e.ShadowStats()
+	if sum > -12.2 || sum < -12.6 {
+		t.Fatalf("正常触发应≈-12.40%%, 实际 %.3f%%", sum)
+	}
+}
+
+// 10) 数据缺口打标: 上次拿价 >5min 时, 平仓原因带 (数据缺口Xs)
+func TestShadowStaleTag(t *testing.T) {
+	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
+	e := newShadowExec(4)
+	defer SetObserveOnly(false)
+	if err := e.OpenShadowPosition("S-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	e.onCloseLog = func(msg string) { got = msg }
+	e.mu.Lock()
+	e.positions["S-USDT-SWAP"].ShadowLastPx = time.Now().Add(-11 * time.Minute)
+	e.mu.Unlock()
+	e.ShadowTryExit(e.positions["S-USDT-SWAP"], 113)
+	if got == "" || !strings.Contains(got, "数据缺口") {
+		t.Fatalf("应带数据缺口标记, 实际 %q", got)
+	}
+}
+
+// 11) 影子持仓跨重启: 落盘 → 新实例读回同一批影子仓(床不"放飞")
+func TestShadowPositionsSurviveRestart(t *testing.T) {
+	dir := t.TempDir()
+	os.Setenv("SHADOW_STATE_DIR", dir)
+	e1 := newShadowExec(4)
+	SetObserveOnly(true)
+	if err := e1.OpenShadowPosition("R-USDT-SWAP", "sell", 10, 100, 12, 24, 6, 360); err != nil {
+		t.Fatal(err)
+	}
+	eq1, _ := e1.ShadowAccount()
+	e2 := newShadowExec(4) // 模拟重启(同一状态目录)
+	e2.RestoreShadowPositions()
+	pos := e2.GetPositions()
+	p := pos["R-USDT-SWAP"]
+	if p == nil || !p.Shadow {
+		t.Fatalf("重启后影子仓应被装回, 实际 %v", pos)
+	}
+	if math.Abs(p.StopLoss-112) > 1e-6 || math.Abs(p.TakeProfit-76) > 1e-6 || p.Leverage != 6 {
+		t.Fatalf("恢复字段不符: SL=%v TP=%v lev=%d", p.StopLoss, p.TakeProfit, p.Leverage)
+	}
+	eq2, _ := e2.ShadowAccount()
+	if eq2 != eq1 {
+		t.Fatalf("影子权益应续跑: %.2f vs %.2f", eq1, eq2)
+	}
+	SetObserveOnly(false)
+}
+
+// 12) 10 秒可见性用的快照: 权益/浮动/保证金/持仓/累计
+func TestShadowSnapshot(t *testing.T) {
+	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
+	e := newShadowExec(4)
+	defer SetObserveOnly(false)
+	SetShadowStartEquity(100)
+	e.shadowInited = false
+	if err := e.OpenShadowPosition("N-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.positions["N-USDT-SWAP"].CtVal = 1 // 单测无合约规格缓存, 手工补面值(否则名义=0)
+	e.mu.Unlock()
+	r := e.ShadowSnapshot(map[string]float64{"N-USDT-SWAP": 95})
+	// 名义 = 10张 × 100 × ctVal1 = 1000U → 空单跌 5% = +50U
+	if r.N != 1 || r.Equity < 99.9 || r.Unrealized < 49.5 || r.Unrealized > 50.5 {
+		t.Fatalf("快照异常: N=%d eq=%.2f upl=%.3f", r.N, r.Equity, r.Unrealized)
+	}
+	if !strings.Contains(r.Brief(), "N-USDT-SWAP+5.0%") {
+		t.Fatalf("持仓简报不符: %q", r.Brief())
 	}
 }

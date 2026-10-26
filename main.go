@@ -213,6 +213,8 @@ func main() {
 	okx.SetShadowNoWrite(cfg.ObserveOnly)
 	// [2026-10-26 影子虚拟资金] 影子账户不读真实权益, 用配置的虚拟启动资金(默认100U)
 	trade.SetShadowStartEquity(cfg.ShadowStartEquity)
+	// [2026-10-26] 影子持仓跨重启: 启动即装回(非观察模式 no-op)
+	executor.RestoreShadowPositions()
 	if cfg.ObserveOnly {
 		logWarn("main", "🟢🟢 [观察模式] 已启用(config.json observe_only=true): 不开仓 / 不主动平仓 / 交易所写操作全禁(下单·撤单·OCO·杠杆·保证金·划转); 满足全部开仓条件时打 [观察·满足全部开仓条件] 绿圆圈日志")
 	}

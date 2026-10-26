@@ -86,6 +86,7 @@ type Executor struct {
 	shadowMarginUsed float64
 	shadowStartEq    float64
 	shadowPeak       float64
+	shadowPosRestored bool
 	shadowInited     bool
 	db              *TradeDB     // 交易记录数据库
 	onCloseSync     func()       // 平仓成功后回调
@@ -173,6 +174,9 @@ type Position struct {
 	Shadow bool
 	// ShadowMargin 影子仓占用的虚拟保证金(名义/杠杆), 平仓时从影子账户释放。
 	ShadowMargin float64
+	// ShadowLastPx 影子仓最近一次拿到价格的时刻(WS或ticker): 用于识别断线导致的"数据缺口",
+	//   恢复后发现价格已越过触发价很多时按跳空口径结算(不按理想触发价, 防低估亏损)。
+	ShadowLastPx time.Time
 
 	// EntryTimeApprox EntryTime 是否为合成值(SyncFromOKX 恢复仓位时取 time.Now())。
 	// [2026-09-28 entry_time 修复] 这类仓位落库时必须先用 fills 反推真实开仓时刻,

@@ -146,30 +146,11 @@ func (e *Executor) CheckShadowPositions() {
 		if p == nil || !p.Shadow || p.Closing {
 			continue
 		}
-		if p.Side == "sell" {
-			if p.StopLoss > 0 && price >= p.StopLoss {
-				mv := p.StopLoss/p.EntryPrice - 1
-				e.shadowClose(p, "影子OCO止损", p.EntryPrice*(1+mv+shadowSlipPct))
-				continue
-			}
-			if p.TakeProfit > 0 && price <= p.TakeProfit {
-				e.shadowClose(p, "影子OCO止盈", p.TakeProfit)
-				continue
-			}
-		} else {
-			if p.StopLoss > 0 && price <= p.StopLoss {
-				mv := 1 - p.StopLoss/p.EntryPrice
-				e.shadowClose(p, "影子OCO止损", p.EntryPrice*(1-mv-shadowSlipPct))
-				continue
-			}
-			if p.TakeProfit > 0 && price >= p.TakeProfit {
-				e.shadowClose(p, "影子OCO止盈", p.TakeProfit)
-				continue
-			}
+		if e.ShadowTryExit(p, price) {
+			continue
 		}
 		if p.HoldMaxMin > 0 && time.Since(p.FilledAt) >= time.Duration(p.HoldMaxMin)*time.Minute {
 			e.shadowClose(p, fmt.Sprintf("影子超时平仓:%dmin", p.HoldMaxMin), price)
-			continue
 		}
 	}
 }
@@ -300,13 +281,28 @@ func SetShadowStartEquity(v float64) {
 	}
 }
 
+type shadowPosJSON struct {
+	Symbol   string  `json:"symbol"`
+	Side     string  `json:"side"`
+	Entry    float64 `json:"entry"`
+	Size     float64 `json:"size"`
+	CtVal    float64 `json:"ctVal"`
+	SL       float64 `json:"sl"`
+	TP       float64 `json:"tp"`
+	Margin   float64 `json:"margin"`
+	FilledAt int64   `json:"filledAt"`
+	HoldMin  int     `json:"holdMin"`
+	Lev      int     `json:"lev"`
+}
+
 type shadowStateJSON struct {
-	StartEquity float64 `json:"startEquity"`
-	Equity      float64 `json:"equity"`
-	Peak        float64 `json:"peak"`
-	MarginUsed  float64 `json:"marginUsed"`
-	StartedAt   int64   `json:"startedAt"`
-	SavedAt     int64   `json:"savedAt"`
+	StartEquity float64         `json:"startEquity"`
+	Equity      float64         `json:"equity"`
+	Peak        float64         `json:"peak"`
+	MarginUsed  float64         `json:"marginUsed"`
+	Positions   []shadowPosJSON `json:"positions"` // [2026-10-26] 影子持仓跨重启续跑(否则重启即"放飞"自己的仓)
+	StartedAt   int64           `json:"startedAt"`
+	SavedAt     int64           `json:"savedAt"`
 }
 
 func (e *Executor) shadowStatePath() string {
@@ -350,7 +346,60 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 			e.saveShadowLocked()
 		}
 	}
+	// [2026-10-26] 影子持仓跨重启恢复(重启不清床, 与实盘"重启后仓位还在"一致)
+	if !e.shadowPosRestored {
+		e.shadowPosRestored = true
+		if b, err := os.ReadFile(e.shadowStatePath()); err == nil {
+			var st shadowStateJSON
+			if json.Unmarshal(b, &st) == nil {
+				n := 0
+				for _, sp := range st.Positions {
+					if sp.Symbol == "" || sp.Size == 0 {
+						continue
+					}
+					if _, dup := e.positions[sp.Symbol]; dup {
+						continue
+					}
+					fa := time.Unix(sp.FilledAt, 0)
+					if sp.FilledAt <= 0 {
+						fa = time.Now()
+					}
+					lev := sp.Lev
+					if lev <= 0 {
+						lev = 10
+					}
+					hm := sp.HoldMin
+					if hm <= 0 {
+						hm = 360
+					}
+					e.positions[sp.Symbol] = &Position{Symbol: sp.Symbol, Side: sp.Side,
+						EntryPrice: sp.Entry, Size: sp.Size, CtVal: sp.CtVal, StopLoss: sp.SL, TakeProfit: sp.TP,
+						AlgoID: "SHADOW", EntryTime: fa, FilledAt: fa, Filled: true, HoldMaxMin: hm,
+						HoldFixed: true, Leverage: lev, Shadow: true, ShadowMargin: sp.Margin,
+						ShadowLastPx: time.Now()}
+					n++
+				}
+				if n > 0 {
+					logWarn("executor", "[影子账户·恢复持仓] %d 个影子仓已装回本地表(跨重启续跑): %v",
+						n, e.shadowPosListLocked())
+				}
+			}
+		}
+	}
+	{
+	}
 	return e.shadowEquity, e.shadowMarginUsed
+}
+
+// shadowPosListLocked 影子仓符号列表(日志用)。调用方须持 e.mu。
+func (e *Executor) shadowPosListLocked() []string {
+	out := make([]string, 0, len(e.positions))
+	for s, p := range e.positions {
+		if p != nil && p.Shadow {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // ShadowAccount 影子账户权益/已用保证金(供引擎 sizing 与日志)。
@@ -370,6 +419,18 @@ func (e *Executor) ShadowEquityOr(_ float64) float64 {
 func (e *Executor) saveShadowLocked() {
 	st := shadowStateJSON{StartEquity: e.shadowStartEq, Equity: e.shadowEquity, Peak: e.shadowPeak,
 		MarginUsed: e.shadowMarginUsed, StartedAt: time.Now().Unix(), SavedAt: time.Now().Unix()}
+	for _, p := range e.positions { // [2026-10-26] 影子持仓一并落盘
+		if p == nil || !p.Shadow {
+			continue
+		}
+		var fa int64
+		if !p.FilledAt.IsZero() {
+			fa = p.FilledAt.Unix()
+		}
+		st.Positions = append(st.Positions, shadowPosJSON{Symbol: p.Symbol, Side: p.Side,
+			Entry: p.EntryPrice, Size: p.Size, CtVal: p.CtVal, SL: p.StopLoss, TP: p.TakeProfit,
+			Margin: p.ShadowMargin, FilledAt: fa, HoldMin: p.HoldMaxMin, Lev: p.Leverage})
+	}
 	b, err := json.MarshalIndent(st, "", " ")
 	if err != nil {
 		return
@@ -394,4 +455,143 @@ func (e *Executor) ShadowPeakOr(realPeak float64) float64 {
 		return p
 	}
 	return realPeak
+}
+
+// ShadowPosBrief 单个影子仓的简报(日志用)。
+type ShadowPosBrief struct {
+	Sym    string
+	Side   string
+	PnlPct float64
+	Margin float64
+}
+
+// ShadowReport 影子账户快照(权益/浮动/保证金/持仓/累计)。
+type ShadowReport struct {
+	Equity     float64
+	Unrealized float64
+	Used       float64
+	N          int
+	MaxPos     int
+	Closed     int
+	SumPct     float64
+	PF         float64
+	WR         float64
+	Positions  []ShadowPosBrief
+}
+
+// Brief 一行持仓摘要: "XXX+1.2% YYY-0.8%"
+func (r ShadowReport) Brief() string {
+	if len(r.Positions) == 0 {
+		return "-"
+	}
+	s := ""
+	for i, p := range r.Positions {
+		if i > 0 {
+			s += " "
+		}
+		s += fmt.Sprintf("%s%+.1f%%", p.Sym, p.PnlPct)
+	}
+	return s
+}
+
+// ShadowSnapshot 影子账户快照。px = 引擎 WS 最新价(symbol→price), 缺失的仓浮动按 0 计(不猜)。
+func (e *Executor) ShadowSnapshot(px map[string]float64) ShadowReport {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	eq, used := e.shadowAcctLocked()
+	r := ShadowReport{Equity: eq, Used: used, MaxPos: e.maxPos,
+		Closed: e.shadowClosed, SumPct: e.shadowPnlSum * 100, PF: e.shadowPF(), WR: e.shadowWR()}
+	for s, p := range e.positions {
+		if p == nil || !p.Shadow {
+			continue
+		}
+		r.N++
+		pnl := 0.0
+		if pr, ok := px[s]; ok && pr > 0 && p.EntryPrice > 0 {
+			if p.Side == "buy" {
+				pnl = (pr/p.EntryPrice - 1) * 100
+			} else {
+				pnl = (1 - pr/p.EntryPrice) * 100
+			}
+			notional := p.Size * p.EntryPrice * p.CtVal
+			r.Unrealized += pnl / 100 * notional
+		}
+		r.Positions = append(r.Positions, ShadowPosBrief{Sym: s, Side: p.Side, PnlPct: pnl, Margin: p.ShadowMargin})
+	}
+	return r
+}
+
+// ShadowTryExit [2026-10-26 跳空口径] 用一条实时价判定影子仓是否触及 SL/TP 并结算。
+//	止损: 正常按"触发价+0.3pp穿仓"; 若价格已跳空越过该价, 按**实际价**结算(不奖赏理想触发价, 防低估亏损)。
+//	止盈: 恒按触发价结算(跳空多给的利润不算)。
+//	数据缺口: 上一次拿到价格距现在 >5min → 原因里带 (数据缺口Xs), 账本可单独统计。
+// 返回 true = 本次已结算。
+func (e *Executor) ShadowTryExit(p *Position, price float64) bool {
+	if p == nil || price <= 0 {
+		return false
+	}
+	e.mu.Lock()
+	cur, ok := e.positions[p.Symbol]
+	if !ok || cur != p || !p.Shadow || p.Closing {
+		e.mu.Unlock()
+		return false
+	}
+	staleSec := 0.0
+	if !p.ShadowLastPx.IsZero() {
+		staleSec = time.Since(p.ShadowLastPx).Seconds()
+	}
+	p.ShadowLastPx = time.Now()
+	e.mu.Unlock()
+
+	tag := ""
+	if staleSec > 300 {
+		tag = fmt.Sprintf("(数据缺口%.0fs)", staleSec)
+	}
+	if p.Side == "sell" {
+		if p.StopLoss > 0 && price >= p.StopLoss {
+			mv := p.StopLoss/p.EntryPrice - 1
+			slipPx := p.EntryPrice * (1 + mv + shadowSlipPct)
+			exit := slipPx
+			why := "影子OCO止损"
+			if price > slipPx {
+				exit = price
+				why = "影子OCO止损(跳空)"
+			}
+			e.shadowClose(p, why+tag, exit)
+			return true
+		}
+		if p.TakeProfit > 0 && price <= p.TakeProfit {
+			e.shadowClose(p, "影子OCO止盈"+tag, p.TakeProfit)
+			return true
+		}
+		return false
+	}
+	if p.StopLoss > 0 && price <= p.StopLoss {
+		mv := 1 - p.StopLoss/p.EntryPrice
+		slipPx := p.EntryPrice * (1 - mv - shadowSlipPct)
+		exit := slipPx
+		why := "影子OCO止损"
+		if price < slipPx {
+			exit = price
+			why = "影子OCO止损(跳空)"
+		}
+		e.shadowClose(p, why+tag, exit)
+		return true
+	}
+	if p.TakeProfit > 0 && price >= p.TakeProfit {
+		e.shadowClose(p, "影子OCO止盈"+tag, p.TakeProfit)
+		return true
+	}
+	return false
+}
+
+// RestoreShadowPositions [2026-10-26] 启动时把落盘的影子持仓装回本地表(床不"放飞")。
+// 由 main 在 SetObserveOnly 之后显式调用(避免在 GetPositions 热路径里做锁升级)。
+func (e *Executor) RestoreShadowPositions() {
+	if !observeOnly.Load() {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.shadowAcctLocked()
 }

@@ -466,6 +466,22 @@ func (e *Engine) SyncBalance() {
 	if now32.Sub(e._lastBalLog) >= 10*time.Second {
 		e._lastBalLog = now32
 		e.addLog(fmt.Sprintf("余额已同步: $%.2f (总权益 $%.2f)", e.getPaperBal(), e.getTotalEq()))
+		// [2026-10-26 影子可见性] 观察模式: 同一 10 秒节流打一条影子账户行(虚拟权益/浮动/保证金/持仓/累计),
+		//   与"余额已同步"同频, 便于直接看影子赚亏 —— 用户要求"影子也得十秒打一次虚拟资产"。
+		if trade.IsObserveOnly() {
+			px := make(map[string]float64, 8)
+			for sym, p := range e.executor.GetPositions() {
+				if p == nil || !p.Shadow {
+					continue
+				}
+				if md := e.freshPrice(sym); md != nil && md.Price > 0 {
+					px[sym] = md.Price
+				}
+			}
+			r := e.executor.ShadowSnapshot(px)
+			e.addLog(fmt.Sprintf("[影子账户] 权益$%.2f (浮动%+.2f, 保证金$%.2f) | 持仓%d/%d [%s] | 累计%d笔 合计%+.1f%% PF%.2f 胜率%.1f%%",
+				r.Equity, r.Unrealized, r.Used, r.N, r.MaxPos, r.Brief(), r.Closed, r.SumPct, r.PF, r.WR*100))
+		}
 	}
 }
 
