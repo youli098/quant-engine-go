@@ -5008,6 +5008,27 @@ func (e *Executor) SyncFromOKX() error {
 }
 
 // syncFromOKXOnce 原 SyncFromOKX 主体(单次执行; 并发收敛由 SyncFromOKX 入口负责)
+// ghostSymsFrom 判定哪些本地仓位是"幽灵仓"(交易所查不到的本地记录)。
+//
+// [2026-10-27 影子仓不是幽灵] 影子仓(Shadow=true)只存在于本地镜像, 交易所永远查不到;
+// 旧实现把本地所有不在 OKX 的币都当幽灵仓删掉, 于是影子仓会在下一次同步时凭空消失:
+//   ① 仓位没了但 6h 超时/止损/止盈全部失效(不会再有平仓日志, 用户只看到"仨变俩")
+//   ② shadowMarginUsed 不释放 → 每重启/每同步累积一次, 实测 2 仓真实占用 $208 显示 $748
+//   ③ 重新开仓时 FilledAt 变成当前时刻 → 持仓时间重置
+// 因此: 影子仓一律不参与幽灵判定。
+func ghostSymsFrom(local map[string]*Position, okxSyms map[string]bool) map[string]bool {
+	out := make(map[string]bool)
+	for sym, p := range local {
+		if p != nil && p.Shadow {
+			continue // 影子仓不可能是幽灵仓
+		}
+		if !okxSyms[sym] {
+			out[sym] = true
+		}
+	}
+	return out
+}
+
 func (e *Executor) syncFromOKXOnce() error {
 	positions, err := e.client.GetPositions("SWAP")
 	if err != nil {
@@ -5037,11 +5058,7 @@ func (e *Executor) syncFromOKXOnce() error {
 	// 找出需要检查pending的symbol（不持锁，调API）
 	ghostSyms := make(map[string]bool)
 	e.mu.RLock()
-	for sym := range e.positions {
-		if !okxSyms[sym] {
-			ghostSyms[sym] = true
-		}
-	}
+	ghostSyms = ghostSymsFrom(e.positions, okxSyms)
 	e.mu.RUnlock()
 
 	// API调用在锁外完成

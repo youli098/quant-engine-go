@@ -383,6 +383,19 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 					logWarn("executor", "[影子账户·恢复持仓] %d 个影子仓已装回本地表(跨重启续跑): %v",
 						n, e.shadowPosListLocked())
 				}
+				// [2026-10-27 保证金校正] 不信文件里的 marginUsed 累计值(旧版本重启会重复累加,
+				//   实测 2 个仓真实占用 $208 却显示 $748)。一律按当前持仓重算。
+				sum := 0.0
+				for _, q := range e.positions {
+					if q != nil && q.Shadow && q.ShadowMargin > 0 {
+						sum += q.ShadowMargin
+					}
+				}
+				if sum != e.shadowMarginUsed {
+					logWarn("executor", "[影子账户·保证金校正] 文件值 $%.2f → 按持仓重算 $%.2f",
+						e.shadowMarginUsed, sum)
+					e.shadowMarginUsed = sum
+				}
 			}
 		}
 	}

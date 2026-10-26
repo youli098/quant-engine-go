@@ -479,8 +479,11 @@ func (e *Engine) SyncBalance() {
 				}
 			}
 			r := e.executor.ShadowSnapshot(px)
-			e.addLog(fmt.Sprintf("[影子账户] 权益$%.2f (浮动%+.2f, 保证金$%.2f) | 持仓%d/%d [%s] | 累计%d笔 合计%+.1f%% PF%.2f 胜率%.1f%%",
-				r.Equity, r.Unrealized, r.Used, r.N, r.MaxPos, r.Brief(), r.Closed, r.SumPct, r.PF, r.WR*100))
+			// [2026-10-27 用户要求] 权益 = **实时权益**(本金+浮动+已实现), 本金单独列出。
+			//   旧行为只打印起始本金, 用户看日志以为"权益一直不变"。
+			liveEq := r.Equity + r.Unrealized
+			e.addLog(fmt.Sprintf("[影子账户] 权益$%.2f (浮动%+.2f, 保证金$%.2f, 本金$%.2f) | 持仓%d/%d [%s] | 累计%d笔 合计%+.1f%% PF%.2f 胜率%.1f%%",
+				liveEq, r.Unrealized, r.Used, r.Equity, r.N, r.MaxPos, r.Brief(), r.Closed, r.SumPct, r.PF, r.WR*100))
 		}
 	}
 }
