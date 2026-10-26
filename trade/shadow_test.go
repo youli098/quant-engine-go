@@ -1,6 +1,7 @@
 package trade
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -121,5 +122,36 @@ func TestCheckShadowPositionsNoopWhenLive(t *testing.T) {
 	e.CheckShadowPositions() // 非影子模式: 直接返回, 不会调 ticker/null client
 	if n := len(e.GetPositions()); n != 1 {
 		t.Fatalf("非观察模式下不应结算影子仓, 实际持仓 %d", n)
+	}
+}
+// 6) 影子账户: 虚拟启动资金(默认100U) — 不读真实权益, 盈亏滚进影子权益, 平仓释放保证金
+func TestShadowVirtualAccount(t *testing.T) {
+	os.Setenv("SHADOW_TEST", "1")
+	e := newShadowExec(4)
+	defer SetObserveOnly(false)
+	SetShadowStartEquity(100)
+	e.shadowInited = false // 强制按虚拟资金新开(避免读到磁盘上的历史影子账)
+
+	eq, used := e.ShadowAccount()
+	if eq != 100 || used != 0 {
+		t.Fatalf("影子账户应以虚拟 100U 起账, 实际 eq=%.2f used=%.2f", eq, used)
+	}
+	// 手工塞一个影子仓: 名义 100U(10张 × 价10 × ctVal1), 已占保证金 25U
+	e.mu.Lock()
+	e.shadowMarginUsed = 25
+	e.positions["V-USDT-SWAP"] = &Position{
+		Symbol: "V-USDT-SWAP", Side: "sell", EntryPrice: 10, Size: 10, CtVal: 1,
+		StopLoss: 11.2, TakeProfit: 7.6, Filled: true, FilledAt: time.Now(),
+		HoldMaxMin: 360, Shadow: true, ShadowMargin: 25, AlgoID: "SHADOW",
+	}
+	e.mu.Unlock()
+
+	e.shadowClose(e.positions["V-USDT-SWAP"], "影子OCO止盈", 9.5) // 空单 +4.9% 净
+	eq2, used2 := e.ShadowAccount()
+	if eq2 < 104.8 || eq2 > 105.0 {
+		t.Fatalf("影子权益应滚到≈104.9, 实际 %.3f", eq2)
+	}
+	if used2 != 0 {
+		t.Fatalf("平仓后应释放全部保证金, 实际 used=%.2f", used2)
 	}
 }

@@ -417,6 +417,13 @@ func (e *Engine) scanCycle() {
 	if totalEquity <= 0 {
 		totalEquity = e.getPaperBal()
 	}
+	// [2026-10-26 影子虚拟资金] 观察模式不读真实权益: 用影子账户自己的曲线(默认启动 100U),
+	//   让仓位/保证金/风险闸/名义硬顶全部按影子权益算 —— 与真账户(含手工仓)完全隔离。
+	if trade.IsObserveOnly() {
+		if seq := e.executor.ShadowEquityOr(totalEquity); seq > 0 {
+			totalEquity = seq
+		}
+	}
 
 	// [2026-09-13 P0] 初始持仓同步未完成前禁止开新仓 —— 防超仓硬闸。
 	// 实证(09/13 08:46 实例): 主循环 08:50:47 起来, OKX 上已有的 OL/H/CASHCAT 三仓

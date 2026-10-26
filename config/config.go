@@ -64,6 +64,9 @@ type Config struct {
 	// ObserveOnly [2026-10-24] 观察模式: true = 只打日志(满足全部开仓条件时打 🟢🟢), 不实际开仓/不平仓;
 	//   保护单(OCO)识别与挂单照常, OKX 侧 OCO 触发后的记账照常。用于实盘验证期零风险核对信号。
 	ObserveOnly        bool     `json:"observe_only"`
+	// ShadowStartEquity [2026-10-26] 影子账户启动资金(U)。影子不读真实权益, 用自己的资金曲线滚:
+	//   0/缺省 = 100U。仓位/保证金/最强风险闸全部按这条曲线算, 与真账户完全隔离。
+	ShadowStartEquity float64 `json:"shadow_start_equity"`
 	MaxAccountLeverage float64  `json:"max_account_leverage"`
 	// 盘口差价上限%：买卖价差超过此值的币不开仓（开仓即付掉全部边际必亏）。
 	// 不写死——中等流动性币(如TTMI 1.265%)会被0.5%误杀，僵尸币(>5%)仍需拦截。

@@ -81,6 +81,11 @@ type Executor struct {
 	shadowWins      int
 	shadowWinGross  float64
 	shadowLossGross float64
+	// [2026-10-26 影子独立资金曲线] 影子账户自己的权益/占用保证金(与真账户隔离, 落盘续跑)
+	shadowEquity     float64
+	shadowMarginUsed float64
+	shadowStartEq    float64
+	shadowInited     bool
 	db              *TradeDB     // 交易记录数据库
 	onCloseSync     func()       // 平仓成功后回调
 	onCloseLog      func(string) // 平仓日志回调（推送到前端）
@@ -165,6 +170,8 @@ type Position struct {
 	// [2026-10-26 纯影子·占床] Shadow=true 表示这是影子仓(本地镜像, 交易所无仓):
 	//   占床/出场/冷却全走生产路径, 但绝不向交易所发写请求; 看门狗/覆盖校验一律跳过。
 	Shadow bool
+	// ShadowMargin 影子仓占用的虚拟保证金(名义/杠杆), 平仓时从影子账户释放。
+	ShadowMargin float64
 
 	// EntryTimeApprox EntryTime 是否为合成值(SyncFromOKX 恢复仓位时取 time.Now())。
 	// [2026-09-28 entry_time 修复] 这类仓位落库时必须先用 fills 反推真实开仓时刻,

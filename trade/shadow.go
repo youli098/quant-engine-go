@@ -1,7 +1,10 @@
 package trade
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 )
 
@@ -53,6 +56,18 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 	if lot <= 0 {
 		lot = 1
 	}
+	// 影子账户保证金校验: 与交易所"可用保证金不足直接拒单"同语义(fail-closed, 不硬开)
+	notionalPre := size * price * ctv
+	marginNeed := 0.0
+	if lever > 0 {
+		marginNeed = notionalPre / float64(lever)
+	}
+	if marginNeed > 0 {
+		eq, used := e.shadowAcctLocked()
+		if eq-used < marginNeed {
+			return fmt.Errorf("影子: 保证金不足 需$%.2f 可用$%.2f(权益$%.2f 已用$%.2f)", marginNeed, eq-used, eq, used)
+		}
+	}
 	now := time.Now()
 	p := &Position{
 		Symbol:     symbol,
@@ -69,11 +84,14 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 		HoldFixed:  true,
 		CtVal:      ctv,
 		Leverage:   lever,
-		LotSz:      lot,
-		Shadow:     true,
+		LotSz:        lot,
+		Shadow:       true,
+		ShadowMargin: marginNeed,
 	}
+	e.shadowMarginUsed += marginNeed
 	e.positions[symbol] = p
 	e.noPosRounds[symbol] = 0
+	e.saveShadowLocked()
 	notional := size * price * p.CtVal
 	logWarn("executor", "[影子开仓·占床] %s %s 入=%s 张数=%g %dx SL=%.2f%%(%.6g) TP=%.2f%%(%.6g) 名义≈$%.0f 持仓=%d/%d",
 		symbol, side, formatPrice(price), size, lever, slPct, sl, tpPct, tp, notional, len(e.positions), e.maxPos)
@@ -165,6 +183,19 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 
 	e.mu.Lock()
 	delete(e.positions, p.Symbol)
+	// 影子账户: 权益 += 本笔盈亏(U), 释放占用保证金
+	notional0 := p.Size * p.EntryPrice * p.CtVal
+	if notional0 <= 0 {
+		notional0 = p.Size * p.EntryPrice
+	}
+	e.shadowEquity += pnl * notional0
+	if p.ShadowMargin > 0 {
+		e.shadowMarginUsed -= p.ShadowMargin
+		if e.shadowMarginUsed < 0 {
+			e.shadowMarginUsed = 0
+		}
+	}
+	e.saveShadowLocked()
 	n := len(e.positions)
 	e.shadowClosed++
 	e.shadowPnlSum += pnl
@@ -235,4 +266,85 @@ func (e *Executor) ShadowExit(symbol, reason string, price float64) bool {
 	}
 	e.shadowClose(p, reason, price)
 	return true
+}
+
+// ===== 影子账户(虚拟资金曲线) =====
+// 用户要求「权益不读实际, 给个虚拟启动资金 100U」。影子的仓位/保证金/风险闸全部按这条曲线算,
+// 与真账户完全隔离: 真账户的 ETH 手工仓涨跌不会改变影子下一笔开多少张。
+// 落盘 shadow_state.<acct>.json 续跑(切回真交易时该文件不参与任何逻辑)。
+var shadowStartEquityDefault = 100.0
+
+// SetShadowStartEquity 设置影子启动资金(<=0 视为 100)。
+func SetShadowStartEquity(v float64) {
+	if v > 0 {
+		shadowStartEquityDefault = v
+	}
+}
+
+type shadowStateJSON struct {
+	StartEquity float64 `json:"startEquity"`
+	Equity      float64 `json:"equity"`
+	MarginUsed  float64 `json:"marginUsed"`
+	StartedAt   int64   `json:"startedAt"`
+	SavedAt     int64   `json:"savedAt"`
+}
+
+func (e *Executor) shadowStatePath() string {
+	name := "shadow_state." + e.accountTag() + ".json"
+	if e.db != nil {
+		if p := e.db.Path(); p != "" {
+			return filepath.Join(filepath.Dir(p), name)
+		}
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		return filepath.Join(filepath.Dir(exe), name)
+	}
+	return name
+}
+
+// shadowAcctLocked 取(必要时初始化)影子账户。调用方必须已持 e.mu。
+func (e *Executor) shadowAcctLocked() (equity, used float64) {
+	if !e.shadowInited {
+		e.shadowInited = true
+		e.shadowStartEq = shadowStartEquityDefault
+		e.shadowEquity = shadowStartEquityDefault
+		if b, err := os.ReadFile(e.shadowStatePath()); err == nil {
+			var st shadowStateJSON
+			if json.Unmarshal(b, &st) == nil && st.Equity > 0 {
+				e.shadowStartEq = st.StartEquity
+				e.shadowEquity = st.Equity
+				e.shadowMarginUsed = st.MarginUsed
+				logWarn("executor", "[影子账户·恢复] 启动资金 $%.2f → 当前权益 $%.2f (已用保证金 $%.2f)",
+					e.shadowStartEq, e.shadowEquity, e.shadowMarginUsed)
+			}
+		} else {
+			logWarn("executor", "[影子账户·新开] 虚拟启动资金 $%.2f (不读真实权益)", e.shadowEquity)
+			e.saveShadowLocked()
+		}
+	}
+	return e.shadowEquity, e.shadowMarginUsed
+}
+
+// ShadowAccount 影子账户权益/已用保证金(供引擎 sizing 与日志)。
+func (e *Executor) ShadowAccount() (equity, used float64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.shadowAcctLocked()
+}
+
+// ShadowEquityOr 影子权益(未初始化则按虚拟启动资金建账), 供引擎在观察模式替换 totalEquity。
+func (e *Executor) ShadowEquityOr(_ float64) float64 {
+	eq, _ := e.ShadowAccount()
+	return eq
+}
+
+// saveShadowLocked 落盘影子账户。调用方必须已持 e.mu。
+func (e *Executor) saveShadowLocked() {
+	st := shadowStateJSON{StartEquity: e.shadowStartEq, Equity: e.shadowEquity,
+		MarginUsed: e.shadowMarginUsed, StartedAt: time.Now().Unix(), SavedAt: time.Now().Unix()}
+	b, err := json.MarshalIndent(st, "", " ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(e.shadowStatePath(), b, 0o644)
 }
