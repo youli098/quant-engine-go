@@ -26,6 +26,21 @@ import (
 	"golang.org/x/net/proxy"
 )
 
+// ===== [2026-10-26 纯影子写闸] =====
+// 观察模式(observe_only=true)下用户要求「只跑影子记录, 不进行任何操作」。
+// 原实现只挡开仓/平仓, 但启动同步会导入手工仓并补挂 OCO / 加保证金 / 降杠杆 = 真操作。
+// 语义: fail-closed —— 所有变更类方法首行判定, 命中直接返回 ErrShadowNoWrite, 调用方按失败处理。
+var shadowNoWrite atomic.Bool
+
+// ErrShadowNoWrite 纯影子模式拒绝任何交易所写操作。
+var ErrShadowNoWrite = errors.New("影子模式: 禁止任何交易所写操作")
+
+// SetShadowNoWrite 开关写闸(main 启动时按 cfg.ObserveOnly 设置)。
+func SetShadowNoWrite(v bool) { shadowNoWrite.Store(v) }
+
+// ShadowNoWrite 当前是否纯影子(禁写)。
+func ShadowNoWrite() bool { return shadowNoWrite.Load() }
+
 // 日志辅助函数
 // [2026-09-28 修复] 原实现 logInfo 调自己 → 无限递归 → 栈溢出。改为 log.Printf。
 func logInfo(module, format string, args ...interface{}) {
@@ -1202,6 +1217,10 @@ func (c *Client) GetOrderBook(instID string, depth int) (bids []float64, asks []
 // 划转是资金操作, 无法确认是否已执行时重试=双倍划转; 仅 50011(明确未受理)退避重试。
 // ③ 校验外层 code: 旧实现丢弃响应体, code≠0 也返回 nil(划转失败被当成功)。
 func (c *Client) Transfer(ccy, amount, from, to string) error {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] Transfer ccy=%s amount=%s", ccy, amount)
+		return ErrShadowNoWrite
+	}
 	path := "/api/v5/asset/transfer"
 	body := map[string]string{
 		"ccy":      ccy,
@@ -1578,6 +1597,10 @@ func IsAlgoAlreadyDone(err error) bool { return errors.Is(err, ErrAlgoAlreadyDon
 
 // PlaceOrder 限价单下单
 func (c *Client) PlaceOrder(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceOrder inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	if err := c.checkMinNotional(instID, sz, px); err != nil {
 		return nil, err
 	}
@@ -1589,6 +1612,10 @@ func (c *Client) PlaceOrder(instID, side, posSide, ordType, sz, px string) (*Ord
 // 满仓(isolated全锁死)时可用余额趋零 → 平仓单必然51008(8/19 14:44起CRO实证，
 // 循环到停机都挂不出)。reduceOnly=true的平仓单不占用新保证金。
 func (c *Client) PlaceOrderReduceOnly(instID, side, ordType, sz, px string) (*OrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceOrderReduceOnly inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	return c.placeOrder(instID, side, "", ordType, sz, px, true)
 }
 
@@ -1601,6 +1628,10 @@ func (c *Client) PlaceOrderReduceOnly(instID, side, ordType, sz, px string) (*Or
 // [幂等键基建] 原方法 = newClOrdID() 自动生成后委托 PlaceOrderPostOnlyWithID(调用方
 // 级重试复用同一 ID 请用 WithID 版, 见 newClOrdID 注释 P0-3 存疑项)。
 func (c *Client) PlaceOrderPostOnly(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceOrderPostOnly inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	return c.PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px, newClOrdID())
 }
 
@@ -1611,6 +1642,10 @@ func (c *Client) PlaceOrderPostOnly(instID, side, posSide, ordType, sz, px strin
 // 丢失」的重试不会双开。空 clOrdID 属调用方契约违例: 回退自动生成并 logWarn
 // (保持下单可用, 但调用方级幂等随之失效, 调用方必须修)。
 func (c *Client) PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*OrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceOrderPostOnlyWithID inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	if err := c.checkMinNotional(instID, sz, px); err != nil {
 		return nil, err
 	}
@@ -1719,6 +1754,10 @@ func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, re
 //   OKX 判 maker/taker 只看是否立即成交, IOC 过对手价必为 taker 0.05%,
 //   与原对手价挂单费率相同, 无费率回退。
 func (c *Client) PlaceOrderIOC(instID, side, posSide, ordType, sz, px string) (*OrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceOrderIOC inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	// [幂等键基建] 原方法 = newClOrdID() 自动生成后委托 WithID 版(原行为不变:
 	// 同一次调用内重试复用同一 id)。调用方级失败重试要幂等请用 PlaceOrderIOCWithID。
 	return c.PlaceOrderIOCWithID(instID, side, posSide, ordType, sz, px, newClOrdID())
@@ -1732,6 +1771,10 @@ func (c *Client) PlaceOrderIOC(instID, side, posSide, ordType, sz, px string) (*
 // 换新 ID 重下前先 GetOrderByClOrdID 查实首单状态(建议B), 只对确定不存在的单换新 ID。
 // 空 clOrdID 属调用方契约违例: 回退自动生成并 logWarn(下单仍可用, 调用方级幂等失效)。
 func (c *Client) PlaceOrderIOCWithID(instID, side, posSide, ordType, sz, px, clOrdID string) (*OrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceOrderIOCWithID inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	if ordType == "" {
 		ordType = "limit"
 	}
@@ -1850,6 +1893,10 @@ func (c *Client) GetOrderByClOrdID(instID, clOrdID string) (exists bool, filled 
 
 // CancelOrder 取消订单
 func (c *Client) CancelOrder(instID, ordID string) (*OrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] CancelOrder inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	body := map[string]string{
 		"instId": instID,
 		"ordId":  ordID,
@@ -1924,6 +1971,10 @@ func (c *Client) GetOrderState(instID, ordID string) (string, float64, float64, 
 // slTriggerPx / slOrdPx 只用于 oco (ordType=oco)。
 // 旧代码传错字段名 → OKX 找不到 triggerPx → 返回 51000 "Parameter triggerPx error"。
 func (c *Client) PlaceTriggerOrder(instID, side, posSide, sz, slTriggerPx, slOrdPx string) (*AlgoOrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceTriggerOrder inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	// [2026-10-21 P0-3 硬阻断] 51205 死路: trigger+reduceOnly 必被 OKX 拒(实测4/4),
 	// 留档函数禁止再被调用。返回错误而非 panic: 调用方按失败路径处理即可, 不得带崩引擎。
 	logError("client", "[okx][P0-3] PlaceTriggerOrder 被硬阻断(51205死路禁止调用): %s %s %s sz=%s", instID, side, posSide, sz)
@@ -1932,6 +1983,10 @@ func (c *Client) PlaceTriggerOrder(instID, side, posSide, sz, slTriggerPx, slOrd
 
 // PlaceAlgoOrder OCO止损止盈单
 func (c *Client) PlaceAlgoOrder(instID, side, posSide, sz, tpTriggerPx, tpOrdPx, slTriggerPx, slOrdPx string) (*AlgoOrderResult, error) {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] PlaceAlgoOrder inst=%s", instID)
+		return nil, ErrShadowNoWrite
+	}
 	body := map[string]string{
 		"instId":      instID,
 		"tdMode":      "isolated",
@@ -1974,6 +2029,10 @@ func (c *Client) PlaceAlgoOrder(instID, side, posSide, sz, tpTriggerPx, tpOrdPx,
 
 // CancelAlgos 取消OCO单
 func (c *Client) CancelAlgos(algoID, instID string) error {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] CancelAlgos inst=%s", instID)
+		return ErrShadowNoWrite
+	}
 	body := []map[string]string{
 		{"instId": instID, "algoId": algoID},
 	}
@@ -2234,6 +2293,10 @@ func setLeverageRespError(data []byte) error {
 
 // SetLeverage 设置杠杆
 func (c *Client) SetLeverage(instID, lever, mgnMode string) error {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] SetLeverage inst=%s", instID)
+		return ErrShadowNoWrite
+	}
 	body := map[string]string{
 		"instId":  instID,
 		"lever":   lever,
@@ -2252,6 +2315,10 @@ func (c *Client) SetLeverage(instID, lever, mgnMode string) error {
 //	posSide: 账户 net_mode → "net"; amt 为 USDT 数量(字符串)。
 //	双层错误码校验(code + data[0].sCode, 审计#sCode教训)。
 func (c *Client) AddPositionMargin(instID string, amt float64) error {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] AddPositionMargin inst=%s", instID)
+		return ErrShadowNoWrite
+	}
 	if amt <= 0 {
 		return fmt.Errorf("AddPositionMargin amt<=0: %g", amt)
 	}
@@ -2287,6 +2354,10 @@ func (c *Client) AddPositionMargin(instID string, amt float64) error {
 
 // ClosePosition 平仓（sz为空时全量平仓，否则指定数量）
 func (c *Client) ClosePosition(instID, mgnMode, posSide string, sz ...string) error {
+	if shadowNoWrite.Load() {
+		logWarn("okx", "[影子·禁写] ClosePosition inst=%s", instID)
+		return ErrShadowNoWrite
+	}
 	body := map[string]string{
 		"instId":  instID,
 		"mgnMode": mgnMode,

@@ -209,8 +209,10 @@ func main() {
 	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
 	// [2026-10-24 观察模式] config.json observe_only=true → 只打日志不开仓/不平仓, 保护单照常
 	trade.SetObserveOnly(cfg.ObserveOnly)
+	// [2026-10-26 纯影子] 观察模式 = 交易所写操作全禁(fail-closed): 下单/撤单/挂OCO/改杠杆/加保证金/划转
+	okx.SetShadowNoWrite(cfg.ObserveOnly)
 	if cfg.ObserveOnly {
-		logWarn("main", "🟢🟢 [观察模式] 已启用(config.json observe_only=true): 不开仓 / 不主动平仓; 满足全部开仓条件时打 [观察·满足全部开仓条件] 绿圆圈日志; 保护单(OCO)照常补挂")
+		logWarn("main", "🟢🟢 [观察模式] 已启用(config.json observe_only=true): 不开仓 / 不主动平仓 / 交易所写操作全禁(下单·撤单·OCO·杠杆·保证金·划转); 满足全部开仓条件时打 [观察·满足全部开仓条件] 绿圆圈日志")
 	}
 
 	// === [2026-09-21 LR接线] QUANT_SIGNAL=lr → mtf7b 策略接管 (exp077_pool 冠军落地) ===

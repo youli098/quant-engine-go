@@ -236,6 +236,10 @@ func (e *Executor) CheckProtectCoverageNow(symbols []string) {
 	if e == nil || e.client == nil {
 		return
 	}
+	// [2026-10-26 纯影子] 观察模式: 补挂保护单 = 真实下 algo 单, 一律不做
+	if observeOnly.Load() {
+		return
+	}
 	type covCand struct {
 		sym, side string
 		entry     float64

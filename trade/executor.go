@@ -4961,6 +4961,11 @@ func (e *Executor) syncFromOKXOnce() error {
 	}
 	// [10-24 日志治理] 与下一行"从OKX同步N个持仓"重复, 降 DEBUG 避免每次同步打两行
 	logDebug("executor", "[同步] OKX返回%d个持仓", len(positions))
+	// [2026-10-26 纯影子] 观察模式: 只读, 绝不导入本地仓/不补挂OCO/不改保证金(用户要求"只跑影子记录, 不进行任何操作")
+	if observeOnly.Load() {
+		logWarn("executor", "[影子·只读同步] 观察模式: OKX持仓 %d 个(仅记录, 不导入本地表/不挂OCO/不动保证金与杠杆)", len(positions))
+		return nil
+	}
 
 	// 先收集OKX上的symbol集合（不持锁）
 	okxSyms := make(map[string]bool)
