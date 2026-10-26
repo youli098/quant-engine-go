@@ -3,6 +3,7 @@ package trade
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -55,6 +56,21 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 	lot := safeInstVal(func() float64 { return e.lotSzOf(symbol) })
 	if lot <= 0 {
 		lot = 1
+	}
+	// [2026-10-26 对齐实盘杠杆封顶] 实盘开仓前 applyOpenLeverageCap: 按 SL 把杠杆封到
+	//   100/(slPct/0.85 + 300×mmr), 保证金随之上升(名义不变, 强平被推远)。
+	//   影子必须同口径, 否则保证金/拒单/强平价全都对不上。
+	mmr := 0.0
+	if ctv > 0 { // 合约规格拿到了才查 mmr(单测零值 client 会走网络超时, 生产启动后必有缓存)
+		mmr = safeInstVal(func() float64 { return e.client.GetMMR(symbol, math.Abs(size)) })
+	}
+	if mmr <= 0 || mmr >= 0.5 {
+		mmr = 0.005 // 拿不到 mmr: 按 0.5% 保守默认
+	}
+	if cap := openLeverageCap(slPct, mmr); cap >= 1 && lever > cap {
+		logWarn("executor", "[影子·杠杆封顶] %s SL=%.2f%% mmr=%.2f%%: %dx→%dx (保证金随降档上升, 名义不变)",
+			symbol, slPct, mmr*100, lever, cap)
+		lever = cap
 	}
 	// 影子账户保证金校验: 与交易所"可用保证金不足直接拒单"同语义(fail-closed, 不硬开)
 	notionalPre := size * price * ctv
