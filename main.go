@@ -63,6 +63,9 @@ var httpSrv *http.Server
 //     seedCoinTrends 挂在 4H 预热 goroutine 的 defer 里, BTC30d 由主循环
 //     每分钟的 refreshBtcTrend 首轮拉起 —— 启动瞬间没有趋势簿。
 func main() {
+	// [2026-10-27 单实例] 必须最先执行: 双开会让两个进程互写 shadow_state.live.json,
+	//   导致影子保证金翻倍/仓位互相覆盖(已实测)。日志在下面打开后再提示即可。
+	ensureSingleInstance(`Local\quant-engine-go-v2`)
 	// 崩溃日志：捕获所有panic写入文件
 	logFile, _ := os.OpenFile(exeRelative("engine.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if logFile != nil {

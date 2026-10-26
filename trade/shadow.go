@@ -399,7 +399,21 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 			}
 		}
 	}
-	{
+	// [2026-10-27 保证金唯一真源] 已用保证金**每次现算**(所有影子仓 ShadowMargin 之和),
+	//   不再信任累加器: 实测存在第二个执行器实例/重复恢复路径各自 += 同一笔,
+	//   两分钟就能从 $207.93 涨到 $415.96, 再重启一次 $748.57。持仓数 ≤4, 现算成本可忽略。
+	sumUsed := 0.0
+	for _, q := range e.positions {
+		if q != nil && q.Shadow && q.ShadowMargin > 0 {
+			sumUsed += q.ShadowMargin
+		}
+	}
+	if sumUsed != e.shadowMarginUsed {
+		if math.Abs(sumUsed-e.shadowMarginUsed) > 0.01 {
+			logWarn("executor", "[影子账户·保证金对账] 累计器 $%.2f 与持仓实算 $%.2f 不一致 → 采用实算",
+				e.shadowMarginUsed, sumUsed)
+		}
+		e.shadowMarginUsed = sumUsed
 	}
 	return e.shadowEquity, e.shadowMarginUsed
 }

@@ -4817,7 +4817,15 @@ func (e *Executor) SetClient(c *okx.Client) {
 	newDemo := c != nil && c.IsDemo()
 	e.client = c
 	if oldDemo != newDemo {
-		e.positions = make(map[string]*Position)
+		// [2026-10-27] 清表时保留影子仓: 影子仓不属于任何交易所账户,
+		//   demo/live 切换不该把只存在于本地的影子镜像删掉(否则仓位蒸发+保证金不释放)。
+		kept := make(map[string]*Position, len(e.positions))
+		for sym, p := range e.positions {
+			if p != nil && p.Shadow {
+				kept[sym] = p
+			}
+		}
+		e.positions = kept
 		e.cooldowns = make(map[string]time.Time)
 		e.blacklist = make(map[string]time.Time)
 		e.lossStreak = make(map[string]int)
@@ -4937,10 +4945,22 @@ func (e *Executor) SetOnCloseLog(fn func(string)) {
 func (e *Executor) ClearPositions() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	count := len(e.positions)
-	e.positions = make(map[string]*Position)
+	// [2026-10-27 影子仓不参与启动清理] 这里清的是"OKX 已无仓但本地还留着的幽灵记录";
+	// 影子仓只存在本地镜像, 交易所从来就没有它们, 清了就是凭空蒸发:
+	// 实测启动顺序 = RestoreShadowPositions(装回2仓) → 本函数(清空) → 扫描重新开仓,
+	// 于是"重启后仓位消失+重新开仓+保证金累加+持仓时间重置"同时发生。
+	next := make(map[string]*Position, len(e.positions))
+	kept := 0
+	for sym, p := range e.positions {
+		if p != nil && p.Shadow {
+			next[sym] = p
+			kept++
+		}
+	}
+	count := len(e.positions) - kept
+	e.positions = next
 	if count > 0 {
-		logInfo("executor", "[同步] 清空%d个本地持仓记录", count)
+		logInfo("executor", "[同步] 清空%d个本地持仓记录(保留影子仓 %d 个)", count, kept)
 	}
 }
 

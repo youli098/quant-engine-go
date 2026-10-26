@@ -40,3 +40,23 @@ func TestGhostSymsFromNilSafe(t *testing.T) {
 		t.Fatal("nil 元素应按非影子处理(判幽灵)")
 	}
 }
+// TestClearPositionsKeepsShadow 启动清理必须保留影子仓。
+// 事故链(2026-10-27): RestoreShadowPositions 装回 2 仓 → 引擎 core 启动 ClearPositions
+// 把整表清空 → 扫描重新开仓 → 仓位消失/保证金累加/持仓时间重置 同时发生。
+func TestClearPositionsKeepsShadow(t *testing.T) {
+	e := &Executor{positions: map[string]*Position{
+		"SHA-USDT-SWAP":  {Symbol: "SHA-USDT-SWAP", Shadow: true, ShadowMargin: 120},
+		"GHOST-USDT-SWAP": {Symbol: "GHOST-USDT-SWAP", Shadow: false},
+	}}
+	e.ClearPositions()
+
+	if _, ok := e.positions["SHA-USDT-SWAP"]; !ok {
+		t.Fatal("影子仓被 ClearPositions 清掉了")
+	}
+	if _, ok := e.positions["GHOST-USDT-SWAP"]; ok {
+		t.Fatal("真仓幽灵记录应该被清掉")
+	}
+	if len(e.positions) != 1 {
+		t.Fatalf("应只保留 1 个影子仓, 实际 %d", len(e.positions))
+	}
+}
