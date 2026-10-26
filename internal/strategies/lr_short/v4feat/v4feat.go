@@ -103,7 +103,7 @@ func rawSeries(bars []Bar) [7][]float64 {
 		if i < 11 {
 			continue
 		}
-		out[2][i] = vq[i] / mean(vq[i-11:i+1])
+		out[2][i] = vq[i] / math.Max(mean(vq[i-11:i+1]), 1e-9) // Python: np.maximum(v12,1e-9)
 	}
 	// 3) vol_dir
 	for i := 0; i < n; i++ {
@@ -111,7 +111,7 @@ func rawSeries(bars []Bar) [7][]float64 {
 		if i < WindowZ-1 || i < 1 {
 			continue
 		}
-		m := mean(vq[i-WindowZ+1 : i+1])
+		m := math.Max(mean(vq[i-WindowZ+1:i+1]), 1e-9) // Python: np.maximum(v288,1e-9)
 		ret := bars[i].Close/bars[i-1].Close - 1
 		sg := 0.0
 		if ret > 0 {
@@ -123,12 +123,9 @@ func rawSeries(bars []Bar) [7][]float64 {
 	}
 	// 4) wick_net
 	for i := 0; i < n; i++ {
-		rng := bars[i].High - bars[i].Low
-		if rng <= 0 {
-			out[4][i] = math.NaN()
-			continue
-		}
-		out[4][i] = (bars[i].Close - bars[i].Low) / rng
+		// Python: (c-l)/np.maximum(h-l,1e-12) → 平盘 bar (h==l) 得 0, 不是 NaN。
+		// 旧实现返回 NaN 会毒化其后 288 根 z 窗口 → 43% 可交易币(低流动性)永久无信号。
+		out[4][i] = (bars[i].Close - bars[i].Low) / math.Max(bars[i].High-bars[i].Low, 1e-12)
 	}
 	// 5) adx14
 	tr := make([]float64, n)
@@ -172,12 +169,8 @@ func rawSeries(bars []Bar) [7][]float64 {
 		for j := 0; j < 20; j++ {
 			win[j] = bars[i-19+j].Close
 		}
-		ma := mean(win)
-		sd := stdDDof1(win)
-		if ma <= 0 {
-			continue
-		}
-		out[6][i] = 4 * sd / ma
+		ma := math.Max(mean(win), 1e-12) // Python: 4*sd20/np.maximum(ma20,1e-12)
+		out[6][i] = 4 * stdDDof1(win) / ma
 	}
 	return out
 }
@@ -200,11 +193,8 @@ func ExtractV4(bars []Bar) ([7]float64, bool) {
 			}
 		}
 		m := mean(win)
-		sd := stdDDof1(win)
-		if sd <= 1e-12 {
-			return out, false
-		}
-		out[k] = (raw[k][n-1] - m) / sd
+		// Python _zroll: (x-m)/np.maximum(sd,1e-12) → 常数窗口得 0, 不是 NaN
+		out[k] = (raw[k][n-1] - m) / math.Max(stdDDof1(win), 1e-12)
 	}
 	return out, true
 }
@@ -237,12 +227,7 @@ func ExtractV4Series(bars []Bar) ([7][]float64, []bool) {
 				break
 			}
 			m := mean(win)
-			sd := stdDDof1(win)
-			if sd <= 1e-12 {
-				good = false
-				break
-			}
-			out[k][i] = (raw[k][i] - m) / sd
+			out[k][i] = (raw[k][i] - m) / math.Max(stdDDof1(win), 1e-12)
 		}
 		ok[i] = good
 	}
