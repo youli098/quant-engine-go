@@ -85,6 +85,7 @@ type Executor struct {
 	shadowEquity     float64
 	shadowMarginUsed float64
 	shadowStartEq    float64
+	shadowPeak       float64
 	shadowInited     bool
 	db              *TradeDB     // 交易记录数据库
 	onCloseSync     func()       // 平仓成功后回调

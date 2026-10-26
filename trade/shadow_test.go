@@ -155,3 +155,31 @@ func TestShadowVirtualAccount(t *testing.T) {
 		t.Fatalf("平仓后应释放全部保证金, 实际 used=%.2f", used2)
 	}
 }
+
+// 7) 回撤刹车取值源: 观察模式必须用影子峰值(不能拿真账户峰值压影子, 否则永远在刹车)
+func TestShadowPeakIsolatedFromReal(t *testing.T) {
+	e := newShadowExec(4)
+	defer SetObserveOnly(false)
+	SetShadowStartEquity(100)
+	e.shadowInited = false
+	if p := e.ShadowPeakOr(300); p != 100 {
+		t.Fatalf("观察模式应返回影子峰值100, 实际 %v", p)
+	}
+	// 一笔 +4.9% 盈利 → 影子权益/峰值 104.9
+	e.mu.Lock()
+	e.positions["P-USDT-SWAP"] = &Position{
+		Symbol: "P-USDT-SWAP", Side: "sell", EntryPrice: 10, Size: 10, CtVal: 1,
+		StopLoss: 11.2, TakeProfit: 7.6, Filled: true, FilledAt: time.Now(),
+		HoldMaxMin: 360, Shadow: true, ShadowMargin: 20, AlgoID: "SHADOW",
+	}
+	e.mu.Unlock()
+	e.shadowClose(e.positions["P-USDT-SWAP"], "影子OCO止盈", 9.5)
+	if p := e.ShadowPeakOr(300); p < 104.8 || p > 105.0 {
+		t.Fatalf("影子峰值应≈104.9, 实际 %v", p)
+	}
+	// 非观察模式: 用真实峰值
+	SetObserveOnly(false)
+	if p := e.ShadowPeakOr(300); p != 300 {
+		t.Fatalf("非观察模式应返回真实峰值300, 实际 %v", p)
+	}
+}

@@ -205,6 +205,9 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 		notional0 = p.Size * p.EntryPrice
 	}
 	e.shadowEquity += pnl * notional0
+	if e.shadowEquity > e.shadowPeak {
+		e.shadowPeak = e.shadowEquity
+	}
 	if p.ShadowMargin > 0 {
 		e.shadowMarginUsed -= p.ShadowMargin
 		if e.shadowMarginUsed < 0 {
@@ -300,6 +303,7 @@ func SetShadowStartEquity(v float64) {
 type shadowStateJSON struct {
 	StartEquity float64 `json:"startEquity"`
 	Equity      float64 `json:"equity"`
+	Peak        float64 `json:"peak"`
 	MarginUsed  float64 `json:"marginUsed"`
 	StartedAt   int64   `json:"startedAt"`
 	SavedAt     int64   `json:"savedAt"`
@@ -324,12 +328,17 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 		e.shadowInited = true
 		e.shadowStartEq = shadowStartEquityDefault
 		e.shadowEquity = shadowStartEquityDefault
+		e.shadowPeak = shadowStartEquityDefault
 		if b, err := os.ReadFile(e.shadowStatePath()); err == nil {
 			var st shadowStateJSON
 			if json.Unmarshal(b, &st) == nil && st.Equity > 0 {
 				e.shadowStartEq = st.StartEquity
 				e.shadowEquity = st.Equity
 				e.shadowMarginUsed = st.MarginUsed
+				e.shadowPeak = st.Peak
+				if e.shadowPeak < e.shadowEquity {
+					e.shadowPeak = e.shadowEquity
+				}
 				logWarn("executor", "[影子账户·恢复] 启动资金 $%.2f → 当前权益 $%.2f (已用保证金 $%.2f)",
 					e.shadowStartEq, e.shadowEquity, e.shadowMarginUsed)
 			}
@@ -356,11 +365,30 @@ func (e *Executor) ShadowEquityOr(_ float64) float64 {
 
 // saveShadowLocked 落盘影子账户。调用方必须已持 e.mu。
 func (e *Executor) saveShadowLocked() {
-	st := shadowStateJSON{StartEquity: e.shadowStartEq, Equity: e.shadowEquity,
+	st := shadowStateJSON{StartEquity: e.shadowStartEq, Equity: e.shadowEquity, Peak: e.shadowPeak,
 		MarginUsed: e.shadowMarginUsed, StartedAt: time.Now().Unix(), SavedAt: time.Now().Unix()}
 	b, err := json.MarshalIndent(st, "", " ")
 	if err != nil {
 		return
 	}
 	_ = os.WriteFile(e.shadowStatePath(), b, 0o644)
+}
+
+// ShadowPeak 影子账户历史峰值权益(回撤刹车在观察模式下必须用它, 不能用真账户峰值)。
+func (e *Executor) ShadowPeak() float64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.shadowAcctLocked()
+	return e.shadowPeak
+}
+
+// ShadowPeakOr 观察模式返回影子峰值, 否则返回传入的真实峰值。
+func (e *Executor) ShadowPeakOr(realPeak float64) float64 {
+	if !observeOnly.Load() {
+		return realPeak
+	}
+	if p := e.ShadowPeak(); p > 0 {
+		return p
+	}
+	return realPeak
 }

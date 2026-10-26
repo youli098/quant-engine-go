@@ -576,7 +576,10 @@ func (e *Engine) scanCycle() {
 		// [2026-10-26 回撤刹车] 权益从峰值回撤 ≥ DD_BRAKE_PCT% → 新仓保证金 × DD_BRAKE_SCALE(默认0.5),
 		//   回到接近峰值自动恢复。语义: 不是熔断(照常开仓/照常平仓), 只是减半减小敞口。
 		//   依据: 包A原样(1.0x名义)全期回撤 -79.2%; 加该刹车 → -57.2%(同 2259 笔, 每笔不变)。
-		if pk := math.Float64frombits(atomic.LoadUint64(&e.peakEquity)); true {
+		// [2026-10-26] 观察模式下峰值必须取影子账户的(真账户峰值与影子权益不同源, 会误触发刹车)
+		pk := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
+		pk = e.executor.ShadowPeakOr(pk)
+		if true {
 			if sc := ddBrakeScale(totalEquity, pk); sc < 1 {
 				orig := dynamicMargin
 				dynamicMargin *= sc
