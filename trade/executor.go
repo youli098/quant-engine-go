@@ -3955,6 +3955,11 @@ var riskFileMu sync.Mutex
 //	网络(GetFills/GetInstruments/GetTickerPrice/下单/查询)一律锁外预取后带数据进锁。
 //	本函数是唯一允许的锁内IO例外(纯本地 json 落盘, 毫秒级), 不得在此加任何网络调用。
 func (e *Executor) saveRiskStateLocked() {
+	// [2026-10-26 纯影子·占床] 影子模式下的冷却/连亏只活在内存里, 绝不落盘:
+	//   否则影子跑几天积累的"连亏24h冷却"会在切回真交易时把真仓一起锁死(最长 24h 幽灵冷却)。
+	if observeOnly.Load() {
+		return
+	}
 	out := riskStateJSON{
 		Cooldowns:  map[string]int64{},
 		Blacklist:  map[string]int64{},
