@@ -87,6 +87,7 @@ type Executor struct {
 	shadowStartEq    float64
 	shadowPeak       float64
 	shadowPosRestored bool
+	shadowLastSyncN   int64 // [日志降噪] 上次只读同步看到的 OKX 持仓个数
 	shadowInited     bool
 	db              *TradeDB     // 交易记录数据库
 	onCloseSync     func()       // 平仓成功后回调
@@ -5017,7 +5018,11 @@ func (e *Executor) syncFromOKXOnce() error {
 	logDebug("executor", "[同步] OKX返回%d个持仓", len(positions))
 	// [2026-10-26 纯影子] 观察模式: 只读, 绝不导入本地仓/不补挂OCO/不改保证金(用户要求"只跑影子记录, 不进行任何操作")
 	if observeOnly.Load() {
-		logWarn("executor", "[影子·只读同步] 观察模式: OKX持仓 %d 个(仅记录, 不导入本地表/不挂OCO/不动保证金与杠杆)", len(positions))
+		// [2026-10-26 日志降噪] 只在持仓个数变化时打一条(原每 30s 一条 WARN, 51 分钟 95 条噪音)
+		if n := int64(len(positions)); atomic.LoadInt64(&e.shadowLastSyncN) != n {
+			atomic.StoreInt64(&e.shadowLastSyncN, n)
+			logInfo("executor", "[影子·只读同步] 观察模式: OKX持仓 %d 个(仅记录, 不导入本地表/不挂OCO/不动保证金与杠杆)", n)
+		}
 		return nil
 	}
 
