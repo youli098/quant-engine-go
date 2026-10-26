@@ -126,7 +126,7 @@ func TestCheckShadowPositionsNoopWhenLive(t *testing.T) {
 }
 // 6) 影子账户: 虚拟启动资金(默认100U) — 不读真实权益, 盈亏滚进影子权益, 平仓释放保证金
 func TestShadowVirtualAccount(t *testing.T) {
-	os.Setenv("SHADOW_TEST", "1")
+	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
 	SetShadowStartEquity(100)
@@ -158,6 +158,7 @@ func TestShadowVirtualAccount(t *testing.T) {
 
 // 7) 回撤刹车取值源: 观察模式必须用影子峰值(不能拿真账户峰值压影子, 否则永远在刹车)
 func TestShadowPeakIsolatedFromReal(t *testing.T) {
+	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
 	SetShadowStartEquity(100)

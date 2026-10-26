@@ -311,6 +311,9 @@ type shadowStateJSON struct {
 
 func (e *Executor) shadowStatePath() string {
 	name := "shadow_state." + e.accountTag() + ".json"
+	if d := os.Getenv("SHADOW_STATE_DIR"); d != "" { // 单测隔离用
+		return filepath.Join(d, name)
+	}
 	if e.db != nil {
 		if p := e.db.Path(); p != "" {
 			return filepath.Join(filepath.Dir(p), name)
