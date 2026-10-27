@@ -86,9 +86,31 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 	//   其它分支(插针保护/裸奔看门狗/L1兜底)对影子无意义, 直接返回。
 	if pos.Shadow {
 		// [2026-10-26] 出场判定统一走 trade.ShadowTryExit(触发价/跳空/数据缺口口径唯一真源)
-		e.executor.ShadowTryExit(pos, price)
+		if e.executor.ShadowTryExit(pos, price) {
+			return
+		}
+		// [TRAIL 2026-10-28] 影子仓同样走追踪止损。
+		//   顺序必须放在 SL/TP 之后: 实盘是 OKX OCO 服务端先触发 SL/TP、本地 TRAIL 后判;
+		//   影子若先判 TRAIL, 同一笔单会在影子/实盘以不同原因、不同价位出场,
+		//   影子账本立刻失去验证实盘的价值。
+		if lvl, hit, justArmed, ok := e.trailStep(pos, price); ok {
+			sp := (price/pos.EntryPrice - 1) * 100
+			if pos.Side == "sell" {
+				sp = -sp
+			}
+			if justArmed {
+				e.addLog(fmt.Sprintf("[TRAIL·影子] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f",
+					pos.Symbol, sp, lvl))
+			}
+			if hit {
+				e.addLog(fmt.Sprintf("[TRAIL·影子] %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%%",
+					pos.Symbol, price, lvl, sp))
+				e.executor.ShadowExit(pos.Symbol, "影子TRAIL", price)
+			}
+		}
 		return
 	}
+
 	pnl := 0.0
 	if pos.Side == "buy" {
 		pnl = (price/pos.EntryPrice - 1)
@@ -129,6 +151,25 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 		}
 		e.addLog(fmt.Sprintf("[插针保护] %s 价格已越过止损线 %.6f，放行止损",
 			pos.Symbol, pos.StopLoss))
+	}
+
+	// [TRAIL 2026-10-28] 追踪止损 —— 浮盈达 ARM% 后启动, 从最优价回落 GAP% 即市价平。
+	//   口径与回测 bt_live_1026.py 逐项对齐(见 engine/trail.go 头注释)。
+	//   放在插针保护之后: 插针保护生效期间(价格未越止损线)整体 return, TRAIL 同步暂停, 语义一致。
+	//   与影子仓共用 e.trailStep 同一份实现, 禁止两处各写一套(必然漂移)。
+	//   默认 0=关闭, 不改变现役行为。
+	if lvl, hit, justArmed, ok := e.trailStep(pos, price); ok {
+		if justArmed {
+			e.addLog(fmt.Sprintf("[TRAIL] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f",
+				pos.Symbol, pnl*100, lvl))
+		}
+		if hit {
+			e.executor.UpdateLastPPLog(pos.Symbol)
+			e.addLog(fmt.Sprintf("[TRAIL] %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%%",
+				pos.Symbol, price, lvl, pnl*100))
+			go e.executor.ClosePosition(pos.Symbol, "TRAIL")
+			return
+		}
 	}
 
 	// 【v1.35.2】L1本地止损检查去掉 —— 实盘由OKX OCO保护单服务端触发，本地不再重复检查

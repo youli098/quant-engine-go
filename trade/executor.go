@@ -136,6 +136,11 @@ type Position struct {
 	HoldFixed         bool      // [2026-10-21 超时口径修复] true=HoldMaxMin 是策略声明值(lr_long180/lr_short360), 超时检查不吃ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env碾压
 	EntryATR          float64   // 入场时ATR%（动态持仓用）
 	HighestPnl        float64   // 最高盈利%
+	// TrailBest [2026-10-28] 追踪止损累计最优价: 空头=开仓以来最低价, 多头=最高价。
+	//   0=未初始化(首个tick以EntryPrice起算, 对应回测第0根 prev=e)。口径真源 engine/trail.go
+	TrailBest float64
+	// TrailArmed [2026-10-28] 追踪止损是否已启动(浮盈曾达 TRAIL_ARM_PCT)。一旦 true 永久保持
+	TrailArmed bool
 	PinProtectedCount int       // 插针保护暂停计数（>0时暂停止损）
 	PinProtectedTotal int       // 插针保护累计使用次数（防止连续急变造成永久豁免）
 	Closing           bool      // 正在平仓中，防重入
