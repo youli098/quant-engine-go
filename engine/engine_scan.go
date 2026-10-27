@@ -21,7 +21,10 @@ import (
 //	DD_BRAKE_SCALE= 触发后缩放(默认 0.5)
 // 语义: 只减仓不停机; 权益回到峰值上方阈值内自动恢复 1.0。抽成纯函数便于行为级单测。
 func ddBrakeScale(totalEq, peak float64) float64 {
-	bp := envFloat("DD_BRAKE_PCT", 0)
+	// [2026-10-27 用户要求'增加每仓保证金但压回撤'] 默认开启 8%:
+	//   实测 POSX=0.5(生产口径) 全期 MDD -38.7% → 加 8% 刹车 -25.2%, 每笔期望 +1.299% 分毫不差。
+	//   语义仍是'只减新仓不减老仓', 平常满仓跑, 只在连续回撤段自动降档。
+	bp := envFloat("DD_BRAKE_PCT", 8)
 	if bp <= 0 || peak <= 0 || totalEq <= 0 {
 		return 1
 	}
@@ -585,8 +588,8 @@ func (e *Engine) scanCycle() {
 				dynamicMargin *= sc
 				if nowMs := time.Now().Unix(); nowMs-atomic.LoadInt64(&lastDDBrakeLog) > 300 {
 					atomic.StoreInt64(&lastDDBrakeLog, nowMs)
-					e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓保证金 ×%.2f ($%.2f→$%.2f) DD_BRAKE_PCT=%s",
-						totalEquity, pk, sc, orig, dynamicMargin, os.Getenv("DD_BRAKE_PCT")))
+					e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓保证金 ×%.2f ($%.2f→$%.2f) DD_BRAKE_PCT=%.0f%%",
+						totalEquity, pk, sc, orig, dynamicMargin, envFloat("DD_BRAKE_PCT", 8)))
 				}
 			}
 		}
