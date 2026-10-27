@@ -66,12 +66,18 @@ def stats():
                 live, start = eq, float(principal)
             else:
                 live, start = eq + fl, eq
+            # [2026-10-27] 新格式 SYM+1.4%/+7.0U 4x$188
+            #   坑: 不能用 split() 再逐 token 匹配 —— 杠杆/保证金是空格分隔的独立 token,
+            #   拆开后必然丢字段。整串 finditer 才拿得到。
             pos_list = []
-            for tok in plist.split():
-                mm = re.match(r'(.+?)([+-][\d.]+)%(?:/([+-][\d.]+)U)?$', tok)
-                if mm:
-                    pos_list.append({'sym': mm.group(1).split('-')[0], 'pnl': float(mm.group(2)),
-                                     'usd': float(mm.group(3)) if mm.group(3) else None})
+            for mm in re.finditer(r'(\S+?)([+-][\d.]+)%(?:/([+-][\d.]+)U)?(?:\s+(\d+)x\$(\d+(?:\.\d+)?))?', plist):
+                sym = mm.group(1)
+                if not sym or sym[0].isdigit() and 'x$' in sym:
+                    continue
+                pos_list.append({'sym': sym.split('-')[0], 'pnl': float(mm.group(2)),
+                                 'usd': float(mm.group(3)) if mm.group(3) else None,
+                                 'lev': int(mm.group(4)) if mm.group(4) else None,
+                                 'margin': float(mm.group(5)) if mm.group(5) else None})
             g = g_all
             out['shadow'] = {'start': start, 'float': fl, 'margin': float(mg),
                              'live': round(live, 2), 'n': int(n), 'cap': int(cap), 'pos': pos_list,
@@ -294,6 +300,9 @@ function showStats(s){
           + (p.usd === null || p.usd === undefined ? ''
              : '<span style="color:var(--dim);font-size:11px;font-family:var(--mono)">'
                + (p.usd>=0?'+':'') + p.usd.toFixed(1) + 'U</span>')
+          // [2026-10-27] 用户要求: 每币显示杠杆与保证金
+          + (p.lev ? '<span style="color:var(--dim2);font-size:10.5px;font-family:var(--mono)">'
+               + p.lev + 'x' + (p.margin ? '·$' + p.margin.toFixed(0) : '') + '</span>' : '')
           + '</span>').join('')
       : '<span class="chip"><span class="s">空仓</span></span>';
   }

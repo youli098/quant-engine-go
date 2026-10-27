@@ -520,6 +520,7 @@ type ShadowPosBrief struct {
 	PnlPct float64
 	PnlUSD float64 // [2026-10-27] 用户要求: 持仓胶囊除了 % 也要显示具体赚亏多少钱
 	Margin float64
+	Lever  int // [2026-10-27] 用户要求: 面板每个币也显示杠杆
 }
 
 // ShadowReport 影子账户快照(权益/浮动/保证金/持仓/累计)。
@@ -546,7 +547,8 @@ func (r ShadowReport) Brief() string {
 		if i > 0 {
 			s += " "
 		}
-		s += fmt.Sprintf("%s%+.1f%%/%+.1fU", p.Sym, p.PnlPct, p.PnlUSD)
+		// [2026-10-27] 用户要求面板每币显示杠杆与保证金: SYM+1.4%/+7.0U 4x$188
+		s += fmt.Sprintf("%s%+.1f%%/%+.1fU %dx$%.0f", p.Sym, p.PnlPct, p.PnlUSD, p.Lever, p.Margin)
 	}
 	return s
 }
@@ -576,7 +578,7 @@ func (e *Executor) ShadowSnapshot(px map[string]float64) ShadowReport {
 			r.Unrealized += pnlUSD
 		}
 		r.Positions = append(r.Positions, ShadowPosBrief{Sym: s, Side: p.Side, PnlPct: pnl,
-			PnlUSD: pnlUSD, Margin: p.ShadowMargin})
+			PnlUSD: pnlUSD, Margin: p.ShadowMargin, Lever: p.Leverage})
 	}
 	return r
 }
