@@ -831,6 +831,11 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		tp = tpFloorPct // [E46] 止盈地板同比例2.0→4.0%(保2:1盈亏比)
 	}
 
+	// [2026-10-27 用户要求'审计太慢了, 代码里排'] 几何自证: 把引擎真实 ATR% 与最终 SL/TP 一起落日志,
+	// 之后一文件对账(geom_audit.py), 不必再靠 SL/16 反推或联网重算 ATR。
+	logWarn("v2-bridge", "[信号几何] %s ATR=%.4f%% SL=%.3f%% TP=%.3f%% (SL_ATR=%.1f TP_ATR=%.1f 地板%.1f/%.1f)",
+		symbol, atrPct, sl, tp, ex.SLAtr, ex.TPAtr, slFloorPct, tpFloorPct)
+
 	direction := "buy"
 	// [P2-① 2026-10-21] 真实策略名: 多头来自 lr_long, 旧硬编码 "LGB_long" 是伪造名 —— 它使
 	//   sortSigResults 的币序(Seq)分支对多头恒失效(LGB_long 组内走异常度), 且 "LGB_long" 字典序
