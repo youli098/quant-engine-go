@@ -86,20 +86,20 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 	}
 	now := time.Now()
 	p := &Position{
-		Symbol:     symbol,
-		Side:       side,
-		EntryPrice: price,
-		Size:       size,
-		StopLoss:   sl,
-		TakeProfit: tp,
-		AlgoID:     "SHADOW", // 看门狗据此跳过(影子无需交易所保护单)
-		EntryTime:  now,
-		FilledAt:   now,
-		Filled:     true,
-		HoldMaxMin: holdMin,
-		HoldFixed:  true,
-		CtVal:      ctv,
-		Leverage:   lever,
+		Symbol:       symbol,
+		Side:         side,
+		EntryPrice:   price,
+		Size:         size,
+		StopLoss:     sl,
+		TakeProfit:   tp,
+		AlgoID:       "SHADOW", // 看门狗据此跳过(影子无需交易所保护单)
+		EntryTime:    now,
+		FilledAt:     now,
+		Filled:       true,
+		HoldMaxMin:   holdMin,
+		HoldFixed:    true,
+		CtVal:        ctv,
+		Leverage:     lever,
 		LotSz:        lot,
 		Shadow:       true,
 		ShadowMargin: marginNeed,
@@ -162,10 +162,17 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	}
 	e.mu.Lock()
 	cur, ok := e.positions[p.Symbol]
-	if !ok || cur != p || p.Closing {
+	if !ok || !cur.Shadow || cur.Closing {
 		e.mu.Unlock()
 		return
 	}
+	// [2026-10-27 P0 修复] 同 ShadowTryExit: 调用点传的是持仓副本, 指针永不相等,
+	//   导致影子平仓全程静默返回。改为身份等价校验后以表内真身为准。
+	if cur != p && (cur.EntryPrice != p.EntryPrice || !cur.FilledAt.Equal(p.FilledAt)) {
+		e.mu.Unlock()
+		return
+	}
+	p = cur
 	p.Closing = true
 	e.mu.Unlock()
 
@@ -241,6 +248,7 @@ func (e *Executor) shadowWR() float64 {
 	}
 	return float64(e.shadowWins) / float64(e.shadowClosed)
 }
+
 // GetMaxPos 床位数(供影子日志显示 持仓/床)。
 func (e *Executor) GetMaxPos() int { return e.maxPos }
 
@@ -559,10 +567,21 @@ func (e *Executor) ShadowTryExit(p *Position, price float64) bool {
 	}
 	e.mu.Lock()
 	cur, ok := e.positions[p.Symbol]
-	if !ok || cur != p || !p.Shadow || p.Closing {
+	if !ok || !p.Shadow || p.Closing {
 		e.mu.Unlock()
 		return false
 	}
+	// [2026-10-27 P0 修复] 原判据 cur != p 要求传入同一个指针, 但两个调用点
+	//   (engine_core.go wsOnPrice / engine_price.go) 都传 *pos 的**副本** posCopy,
+	//   副本指针永远不等于表里的指针 → 影子仓的 SL/TP 一次都没触发过
+	//   (实测 DOOD 冲破止损 5 个百分点仍在持仓, 浮亏 -17%)。
+	// 改为身份等价校验: 同 symbol + 同入场价 + 同开仓时刻 = 同一笔;
+	//   若不一致说明这是已被平掉/重开后的陈旧副本, 拒绝结算。
+	if cur != p && (cur.EntryPrice != p.EntryPrice || !cur.FilledAt.Equal(p.FilledAt)) {
+		e.mu.Unlock()
+		return false
+	}
+	p = cur // 后续一律操作表里的真身(副本上的 ShadowLastPx 更新会丢)
 	staleSec := 0.0
 	if !p.ShadowLastPx.IsZero() {
 		staleSec = time.Since(p.ShadowLastPx).Seconds()

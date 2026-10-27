@@ -154,8 +154,9 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 
 // wsOnPrice WS 行情回调(WS 级监控): 持仓币用防冻结新鲜价做止盈/止损检查。
 // [P2-① 修复] Start 与 UpdateSymbols 必须共用本回调。UpdateSymbols 原来换币重启 WS 时
-//   传了空回调(func(sym,md){}), 之后每笔持仓的止盈/止损检查整条链路丢失 ——
-//   换一次扫描池, 持仓就只剩 30s 周期监控兜底, WS 级实时检查静默失效。
+//
+//	传了空回调(func(sym,md){}), 之后每笔持仓的止盈/止损检查整条链路丢失 ——
+//	换一次扫描池, 持仓就只剩 30s 周期监控兜底, WS 级实时检查静默失效。
 func (e *Engine) wsOnPrice(sym string, md *MarketData) {
 	if pos := e.executor.GetPosition(sym); pos != nil {
 		// [2026-08-23 修复] 止盈/止损检查必须用防冻结的新鲜价。
@@ -165,6 +166,12 @@ func (e *Engine) wsOnPrice(sym string, md *MarketData) {
 		// onUpdate 由 go 协程调用(ws_manager.go)，REST 兜底不阻塞 WS 读循环。
 		fresh := e.freshPrice(sym)
 		if fresh != nil && fresh.Price > 0 {
+			// [2026-10-27] 影子仓必须传**真指针**: ShadowTryExit 要做身份校验,
+			//   传副本会退化(虽已改为等价校验兜底, 这里仍按最严格方式调用)。
+			if pos.Shadow {
+				e.executor.ShadowTryExit(pos, fresh.Price)
+				return
+			}
 			posCopy := *pos
 			e.checkPositionPrice(&posCopy, fresh.Price)
 		}

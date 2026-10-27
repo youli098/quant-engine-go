@@ -3,7 +3,7 @@
 用法: python logsite.py --port 18765 --token XXX [--log <engine.log>] [--no-tail]
 接口: GET / | /api/lines?since=N&k= | /api/stats?k= | /api/health | POST /ingest
 """
-import argparse, json, os, re, threading, time
+import argparse, json, os, re, socket, threading, time
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -263,8 +263,20 @@ def main():
     H.token = a.token
     if not a.no_tail:
         threading.Thread(target=tailer, args=(a.log,), daemon=True).start()
-    print('日志站 http://0.0.0.0:%d/ token=%s tail=%s' % (a.port, '有' if a.token else '无', not a.no_tail), flush=True)
-    ThreadingHTTPServer(('0.0.0.0', a.port), H).serve_forever()
+    # 双栈监听: '::' 同时接受 IPv4 和 IPv6（IPv6 直连是 CF 之外的备用入口）
+    # Linux 默认 bindv6only=0，'::' 也能吃到 IPv4；失败则退回 0.0.0.0。
+    srv = None
+    try:
+        ThreadingHTTPServer.address_family = socket.AF_INET6
+        srv = ThreadingHTTPServer(('::', a.port), H)
+        desc = '::(双栈)'
+    except OSError as e:
+        print('IPv6 监听失败(%s), 退回 IPv4' % e, flush=True)
+        ThreadingHTTPServer.address_family = socket.AF_INET
+        srv = ThreadingHTTPServer(('0.0.0.0', a.port), H)
+        desc = '0.0.0.0'
+    print('日志站 http://[%s]:%d/ token=%s tail=%s' % (desc, a.port, '有' if a.token else '无', not a.no_tail), flush=True)
+    srv.serve_forever()
 
 
 if __name__ == '__main__':
