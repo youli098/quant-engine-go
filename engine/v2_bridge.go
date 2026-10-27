@@ -833,8 +833,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 
 	// [2026-10-27 用户要求'审计太慢了, 代码里排'] 几何自证: 把引擎真实 ATR% 与最终 SL/TP 一起落日志,
 	// 之后一文件对账(geom_audit.py), 不必再靠 SL/16 反推或联网重算 ATR。
-	logWarn("v2-bridge", "[信号几何] %s ATR=%.4f%% SL=%.3f%% TP=%.3f%% (SL_ATR=%.1f TP_ATR=%.1f 地板%.1f/%.1f)",
-		symbol, atrPct, sl, tp, ex.SLAtr, ex.TPAtr, slFloorPct, tpFloorPct)
+	geoLogThrottled(symbol, atrPct, sl, tp, ex.SLAtr, ex.TPAtr, slFloorPct, tpFloorPct)
 
 	direction := "buy"
 	// [P2-① 2026-10-21] 真实策略名: 多头来自 lr_long, 旧硬编码 "LGB_long" 是伪造名 —— 它使
@@ -995,4 +994,24 @@ func (b *V2Bridge) logTimeOnlyBlock(symbol string, nowMs int64, cs *contract.Sig
 		logWarn("v2-bridge", "[仅差时段] %s %s score=%.4f 其余闸全过, 仅阻塞: %s",
 			symbol, side, cs.Score, strings.Join(blocks, " | "))
 	}
+}
+
+// geoLogThrottled [2026-10-27] 信号几何日志节流: 同币 15 分钟只打一次。
+// 原实现每轮扫描(约5s)对每个候选币都打一遍 → 一小时上千行, 把日志和推送打爆。
+var (
+	geoLogMu sync.Mutex
+	geoLogAt = map[string]int64{}
+)
+
+func geoLogThrottled(symbol string, atr, sl, tp, slAtr, tpAtr, slFloor, tpFloor float64) {
+	now := time.Now().Unix()
+	geoLogMu.Lock()
+	if last, ok := geoLogAt[symbol]; ok && now-last < 900 {
+		geoLogMu.Unlock()
+		return
+	}
+	geoLogAt[symbol] = now
+	geoLogMu.Unlock()
+	logWarn("v2-bridge", "[信号几何] %s ATR=%.4f%% SL=%.3f%% TP=%.3f%% (SL_ATR=%.1f TP_ATR=%.1f 地板%.1f/%.1f)",
+		symbol, atr, sl, tp, slAtr, tpAtr, slFloor, tpFloor)
 }
