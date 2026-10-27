@@ -31,10 +31,11 @@ func capLeverageKeepNotional(lever int, margin float64, cap float64) (int, float
 }
 
 func ddBrakeScale(totalEq, peak float64) float64 {
-	// [2026-10-27 用户要求'增加每仓保证金但压回撤'] 默认开启 8%:
-	//   实测 POSX=0.5(生产口径) 全期 MDD -38.7% → 加 8% 刹车 -25.2%, 每笔期望 +1.299% 分毫不差。
+	// [2026-10-27 用户要求'增加每仓保证金但压回撤'] 默认开启 12%(8%实测触发53%的单子, 12%只触发43%):
+	//   实测 POSX=0.5: 无刹车 MDD -38.7% → 8%刹车 -25.2%(触发53%) → 12%刹车 -26.4%(触发43%)。
+	//   选 12%: 回撤只差 1.2pp, 但平均仓位 0.79 vs 0.73(赚钱快 8%)。每笔期望 +1.299% 不变。
 	//   语义仍是'只减新仓不减老仓', 平常满仓跑, 只在连续回撤段自动降档。
-	bp := envFloat("DD_BRAKE_PCT", 8)
+	bp := envFloat("DD_BRAKE_PCT", 12)
 	if bp <= 0 || peak <= 0 || totalEq <= 0 {
 		return 1
 	}
@@ -599,7 +600,7 @@ func (e *Engine) scanCycle() {
 				if nowMs := time.Now().Unix(); nowMs-atomic.LoadInt64(&lastDDBrakeLog) > 300 {
 					atomic.StoreInt64(&lastDDBrakeLog, nowMs)
 					e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓保证金 ×%.2f ($%.2f→$%.2f) DD_BRAKE_PCT=%.0f%%",
-						totalEquity, pk, sc, orig, dynamicMargin, envFloat("DD_BRAKE_PCT", 8)))
+						totalEquity, pk, sc, orig, dynamicMargin, envFloat("DD_BRAKE_PCT", 12)))
 				}
 			}
 		}
