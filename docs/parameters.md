@@ -455,20 +455,46 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 | 效果 | 多腿每笔 23.4→26.7bp(+14%), 加总 861%→970%(2年×419币), 单量 -1.2%(44笔/2年) |
 | 邻域 | 0.82 仅再 +0.6bp(噪声内); `[0.75,0.80)` 是 **+19.9bp 正值区** → 切点**不得低于 0.80** |
 
-### 8.2 ④ `config.json` risk 段 → `MAX_NOTIONAL_X_EQUITY` = **1.0** (0=关)
+### 8.2 ④ `config.json` risk 段 → `MAX_NOTIONAL_X_EQUITY` = **0.90** (0=关)
 
 | 项 | 值 |
 |---|---|
-| 代码 | `engine/engine_size.go` `perTradeRiskGate()` 末尾(生产唯一调用点 `engine/engine_scan.go:614`) |
+| 代码 | `engine/engine_size.go` `perTradeRiskGate()` 末尾(生产唯一调用点 = `engine/engine_scan.go` Phase2 循环内的 `perTradeRiskGate(...)`) |
 | 语义 | 单笔名义 ≤ 权益×k; 超顶**等比缩张**(不拒单); 削后跌破 minSz/min_notional → **fail-closed 拒开** |
 | 触发面 | 仅 SL<8%(≈ATR<0.5%) 的低波动币 —— 等风险配仓把它们名义放大到 1.67~4 倍权益; SL≥8% 的币零影响 |
-| 依据 | k=1.0 三口径对多腿 ±2pp/2年、空腿 -1%/年 ≈ 零成本保险; **k≤0.8 多腿 -20%(=全面降仓) → 严禁** |
-| 实盘核对 | 1480 笔 -243.17U; k=1.0 缩放 -191.79U(+51U); 剔同币24h重复后仅 +18.7U, 再剔 10-19 起事故簇仅 **+4.8U** → 定位=保险非利润 |
-| 验收线 | 日志 `[名义硬顶] <币> 名义$X(权益×a)>上限$Y(权益×k), 缩减 m→n张`; 测试 `engine/notional_cap_test.go` 五条 |
+| 依据(10-22) | k=1.0 三口径对多腿 ±2pp/2年、空腿 -1%/年 ≈ 零成本保险; **k≤0.8 多腿 -20%(=全面降仓) → 严禁** |
+| 10-28 现值 | **0.90**, 与 `MAX_RISK_PCT=0.144` 联解出**每仓名义 0.80~0.90x**: SL 吃满 12% cap 的(61.9%)走风险闸 `0.144/(0.12×1.5)=0.80`; 低 SL 的(38.1%)走本硬顶 0.90 → **加权 0.838x, 4 床 ≈ 3.35x 权益** |
+| 回测口径 | 等效 POSX **0.84** → 全期 MDD **-41.3%** / 2026 -41.8% / 每笔 +0.871% / PF 2.05 / 胜率 84.7% / 3239 笔 2.88/天(TRAIL 1.5/0.2 同口径)。对照: POSX 0.80 = -39.6%, 0.90 = -43.7%, **0.59(=⑪修复前的真实现状) = -30.4%** |
+| 实盘核对(10-22) | 1480 笔 -243.17U; k=1.0 缩放 -191.79U(+51U); 剔同币24h重复后仅 +18.7U, 再剔 10-19 起事故簇仅 **+4.8U** → 定位=保险非利润 |
+| 验收线 | 日志 `[名义硬顶] <币> 名义$X(权益×a)>上限$Y(权益×k), 缩减 m→n张`; 测试 `engine/notional_cap_test.go` 五条 + `engine/pos_budget_shadow_1028_test.go` |
+
+### 8.3 ⑩⑪ 仓位预算双修 (2026-10-28 P1)
+
+**事故**(10-28 06:00:24 `DATA-USDT-SWAP`, 观察模式下当天唯一信号):
+
+```
+[开仓预算] 每仓$480.71 (总权益$961.42)      ← dynamicMargin 按影子权益算
+[杠杆封顶] 7x→4x 保证金$228.34→$399.59      ← 突破 maxPerPos(228.34) = 41.6% 权益
+[风险限额] 通过 最坏风险$35.68 ≤ $138.44     ← 反推实发只有 403 张(名义$566)
+→ 无 [名义硬顶] 行(名义 $566 < 上限 $865, 全程静默)
+```
+
+| 修复 | 位置 | 内容 |
+|---|---|---|
+| **⑩ 杠杆封顶后重夹单仓预算** | `engine/engine_scan.go` `capLeverageKeepNotionalBudget()` | 旧实现只调 `capLeverageKeepNotional`, 把 `maxPerPos` 已封好的保证金又乘 `lever/cap`(7x→4x = ×1.75) → 单仓 41.6% 权益, 4 床需 166% → 总杠杆刹车使 **4 床退化成 2 床**。现封顶后重夹: 保证金恒 ≤ maxPerPos, 名义等比例缩水。优先级 = 单仓预算(风险) > 强平距离(舒适度) |
+| **⑪ 影子权益同源** | `engine/engine_size.go` `calcPositionSizeFixed()` | `e.getTotalEq()` 恒为**真账户**权益, 而 `dynamicMargin` 在观察模式按**影子**权益算 → 张数被真账户砍到 403 张(名义 0.59x, 设计 0.90x), 影子收益系统性低估 26% 且无任何日志。现与 `engine_scan.go` 的 totalEquity 影子覆盖逐字一致 |
+
+| 判据 | 数字 |
+|---|---|
+| 修复前等效仓位 | POSX **0.59** → MDD -30.4%(看似更安全, 实为敞口只有设计的 74%) |
+| 修复后等效仓位 | POSX **0.84** → MDD **-41.3%** |
+| 不夹预算(=动态口径) | MDD **-47.6%**, 逼近 50% 红线 → ⑩ 不可省 |
+| 4 床可达 | 保证金 23.75%/仓 × 4 = **95% 权益** ✓ (修复前 166% → 只开 2 床) |
+| 验收 | `deploy_check.py` ⑩⑪ 两条 + `engine/pos_budget_shadow_1028_test.go` 三条行为测试 |
 
 ## 维护规则
 
 1. 任何参数改动 = 同步改 ①对应配置/代码 ②本表 ③`scripts/backtest/bt_filters2.py` 常量 ④跑 `scripts/deploy_check.py` 直到 D 组全 PASS。
 2. root 与 models/ 下同名 model pack 的 execution 必须逐字段一致 (deploy_check B3), 不一致即 FAIL。
 3. 新参数入表必须写清 file:line 与口径含义, 禁止只写数值。
-4. deploy_check D 组同时钉住 `configs/config.flex.json` gates 整段、`risk.SL_ABS_CAP=6`、`risk.MAX_RISK_PCT=0.12`([10-13] 0.07→0.12 恢复满仓分配)、`max_positions=4`、`mr_fee=0.0004` 及 mr_fee↔cost_bp 一致性; B2 对 `models/model_hash.txt` 只读复核, 不回写。
+4. deploy_check D 组同时钉住 `configs/config.flex.json` gates 整段、`risk.SL_ABS_CAP=6`、`risk.MAX_RISK_PCT=0.144`([10-28 由 0.12 上调, 与 MAX_NOTIONAL 0.90 联解每仓 0.80~0.90x])、`max_positions=4`、`mr_fee=0.0004` 及 mr_fee↔cost_bp 一致性; B2 对 `models/model_hash.txt` 只读复核, 不回写。

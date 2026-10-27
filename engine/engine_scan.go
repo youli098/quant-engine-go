@@ -30,6 +30,29 @@ func capLeverageKeepNotional(lever int, margin float64, cap float64) (int, float
 	return int(cap), margin * float64(lever) / cap
 }
 
+// capLeverageKeepNotionalBudget [2026-10-28 P1 修复] 杠杆封顶 + 单仓预算夹取。
+//
+//	capLeverageKeepNotional 的语义是「名义不变、保证金等比放大、强平距离拉远」, 但它在
+//	maxPerPos(单仓保证金预算 = 权益/槽数×0.95)封顶**之后**执行, 会把已封好的保证金再乘上
+//	lever/cap (7x→4x = ×1.75):
+//	  单仓保证金 $228.34 → $399.59 = 权益的 41.6% (设计 23.75%)
+//	  4 床合计 166% 权益 → 总杠杆刹车(≤100%)让 4 床实际只开 2 床。
+//	实测(10-28 06:00 DATA): 保证金 $399.59 而张数被真实权益口径砍到 403 张, 名义敞口
+//	只有 0.59x(设计 0.90x), 且没有任何日志提示。
+//
+//	本函数在封顶后**重夹预算**: 保证金恒 ≤ maxPerPos, 名义随之等比例缩水。
+//	优先级: 单仓预算(风险约束) > 强平距离(舒适度) —— 宁可名义小, 不可突破预算。
+//	(不夹预算 = 回测器里那条动态口径 MDD -47.6%, 逼近 50% 红线; 夹后 = -41.3%。)
+//
+//	返回 (杠杆, 保证金, 是否被预算夹过)。
+func capLeverageKeepNotionalBudget(lever int, margin, cap, maxPerPos float64) (int, float64, bool) {
+	nl, nm := capLeverageKeepNotional(lever, margin, cap)
+	if maxPerPos > 0 && nm > maxPerPos {
+		return nl, maxPerPos, true
+	}
+	return nl, nm, false
+}
+
 func ddBrakeScale(totalEq, peak float64) float64 {
 	// [2026-10-27 用户要求'增加每仓保证金但压回撤'] 默认开启 12%(8%实测触发53%的单子, 12%只触发43%):
 	//   实测 POSX=0.5: 无刹车 MDD -38.7% → 8%刹车 -25.2%(触发53%) → 12%刹车 -26.4%(触发43%)。
@@ -612,9 +635,16 @@ func (e *Engine) scanCycle() {
 
 		// [2026-10-27] 杠杆封顶: 用户要每仓保证金多一点, 但放大名义会放大回撤。
 		//   这里只降杠杆、等比加保证金 → 名义不变(盈亏/回撤零影响), 强平距离拉远。
-		if nl, nm := capLeverageKeepNotional(lever, dynamicMargin, envFloat("MAX_LEVERAGE_CAP", 4)); nl != lever {
-			e.addLog(fmt.Sprintf("[杠杆封顶] %s %dx→%dx 保证金$%.2f→$%.2f (名义不变 MAX_LEVERAGE_CAP=%.0f)",
-				c.symbol, lever, nl, dynamicMargin, nm, envFloat("MAX_LEVERAGE_CAP", 4)))
+		// [2026-10-28 P1 修复] 封顶后必须重夹单仓预算 maxPerPos —— 见 capLeverageKeepNotionalBudget。
+		//   旧实现让单仓保证金 23.75% → 41.6% 权益, 4 床需 166% → 总杠杆刹车使 4 床退化成 2 床。
+		if nl, nm, budgetCut := capLeverageKeepNotionalBudget(lever, dynamicMargin, envFloat("MAX_LEVERAGE_CAP", 4), maxPerPos); nl != lever || budgetCut {
+			if budgetCut {
+				e.addLog(fmt.Sprintf("[杠杆封顶·夹预算] %s %dx→%dx 保证金$%.2f→$%.2f(封顶后$%.2f超单仓预算), 名义按预算重算 ≈$%.0f",
+					c.symbol, lever, nl, dynamicMargin, nm, dynamicMargin*float64(lever)/math.Max(0.001, float64(nl)), nm*float64(nl)))
+			} else {
+				e.addLog(fmt.Sprintf("[杠杆封顶] %s %dx→%dx 保证金$%.2f→$%.2f (名义不变 MAX_LEVERAGE_CAP=%.0f)",
+					c.symbol, lever, nl, dynamicMargin, nm, envFloat("MAX_LEVERAGE_CAP", 4)))
+			}
 			lever, dynamicMargin = nl, nm
 		}
 

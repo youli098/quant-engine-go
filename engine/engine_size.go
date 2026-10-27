@@ -5,6 +5,7 @@ import (
 	"math"
 	"quant-engine/okx"
 	"quant-engine/signal"
+	"quant-engine/trade"
 	"time"
 )
 
@@ -418,6 +419,18 @@ func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage in
 	totalEq := e.getTotalEq()
 	if totalEq <= 0 {
 		totalEq = e.getPaperBal()
+	}
+	// [2026-10-28 P1 修复 · 影子权益同源] 观察模式下本函数的名额封顶必须与 scanCycle 同源。
+	//
+	//	事故(06:00:24 DATA): dynamicMargin 按影子权益 $961.42 算出 $399.59, 但这里用真实
+	//	账户权益 $148.96 封顶 → size 从 1138 张砍到 403 张(名义 $566), 实际敞口 0.59x 而设计
+	//	0.90x; 又因名义 $566 < 名义硬顶 $865, 连 [名义硬顶] 都不打, 全程无任何异常日志。
+	//	影子的收益率因此被系统性低估 26%, 且总杠杆刹车按虚高保证金提前触发(4 床只能开 2 床)。
+	//	修法: 与 engine_scan.go 里 totalEquity 的影子覆盖逐字一致(getTotalEq 恒为真账户)。
+	if trade.IsObserveOnly() {
+		if seq := e.executor.ShadowEquityOr(totalEq); seq > 0 {
+			totalEq = seq
+		}
 	}
 	maxNotionalByMargin := marginPerPos * float64(leverage)
 	// 改用 totalEq（总权益）而非 paperBal（扣减后可用余额）：
