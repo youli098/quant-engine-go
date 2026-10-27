@@ -20,6 +20,16 @@ import (
 //	DD_BRAKE_PCT  = 触发阈值(权益距峰值的回撤百分比, 0=关闭)
 //	DD_BRAKE_SCALE= 触发后缩放(默认 0.5)
 // 语义: 只减仓不停机; 权益回到峰值上方阈值内自动恢复 1.0。抽成纯函数便于行为级单测。
+// capLeverageKeepNotional [2026-10-27] 杠杆封顶: 只降杠杆, 按比例加保证金,
+// 名义(=保证金×杠杆)保持不变。效果: 盈亏/回撤分毫不变, 但每仓占用保证金更多、
+// 强平距离拉远(6x→4x 强平距离 ×1.5)。cap<=0 或已低于封顶时原样返回。
+func capLeverageKeepNotional(lever int, margin float64, cap float64) (int, float64) {
+	if cap <= 0 || lever <= 0 || margin <= 0 || float64(lever) <= cap {
+		return lever, margin
+	}
+	return int(cap), margin * float64(lever) / cap
+}
+
 func ddBrakeScale(totalEq, peak float64) float64 {
 	// [2026-10-27 用户要求'增加每仓保证金但压回撤'] 默认开启 8%:
 	//   实测 POSX=0.5(生产口径) 全期 MDD -38.7% → 加 8% 刹车 -25.2%, 每笔期望 +1.299% 分毫不差。
@@ -597,6 +607,14 @@ func (e *Engine) scanCycle() {
 			e.addLog(fmt.Sprintf("[跳过] %s 保证金$%.2f < 下限$%.2f, 跳过（碎片化保护）",
 				c.symbol, dynamicMargin, minMarginPerPos))
 			continue
+		}
+
+		// [2026-10-27] 杠杆封顶: 用户要每仓保证金多一点, 但放大名义会放大回撤。
+		//   这里只降杠杆、等比加保证金 → 名义不变(盈亏/回撤零影响), 强平距离拉远。
+		if nl, nm := capLeverageKeepNotional(lever, dynamicMargin, envFloat("MAX_LEVERAGE_CAP", 4)); nl != lever {
+			e.addLog(fmt.Sprintf("[杠杆封顶] %s %dx→%dx 保证金$%.2f→$%.2f (名义不变 MAX_LEVERAGE_CAP=%.0f)",
+				c.symbol, lever, nl, dynamicMargin, nm, envFloat("MAX_LEVERAGE_CAP", 4)))
+			lever, dynamicMargin = nl, nm
 		}
 
 		// 计算张数
