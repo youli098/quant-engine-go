@@ -518,6 +518,7 @@ type ShadowPosBrief struct {
 	Sym    string
 	Side   string
 	PnlPct float64
+	PnlUSD float64 // [2026-10-27] 用户要求: 持仓胶囊除了 % 也要显示具体赚亏多少钱
 	Margin float64
 }
 
@@ -545,7 +546,7 @@ func (r ShadowReport) Brief() string {
 		if i > 0 {
 			s += " "
 		}
-		s += fmt.Sprintf("%s%+.1f%%", p.Sym, p.PnlPct)
+		s += fmt.Sprintf("%s%+.1f%%/%+.1fU", p.Sym, p.PnlPct, p.PnlUSD)
 	}
 	return s
 }
@@ -563,6 +564,7 @@ func (e *Executor) ShadowSnapshot(px map[string]float64) ShadowReport {
 		}
 		r.N++
 		pnl := 0.0
+		pnlUSD := 0.0
 		if pr, ok := px[s]; ok && pr > 0 && p.EntryPrice > 0 {
 			if p.Side == "buy" {
 				pnl = (pr/p.EntryPrice - 1) * 100
@@ -570,9 +572,11 @@ func (e *Executor) ShadowSnapshot(px map[string]float64) ShadowReport {
 				pnl = (1 - pr/p.EntryPrice) * 100
 			}
 			notional := p.Size * p.EntryPrice * p.CtVal
-			r.Unrealized += pnl / 100 * notional
+			pnlUSD = pnl / 100 * notional
+			r.Unrealized += pnlUSD
 		}
-		r.Positions = append(r.Positions, ShadowPosBrief{Sym: s, Side: p.Side, PnlPct: pnl, Margin: p.ShadowMargin})
+		r.Positions = append(r.Positions, ShadowPosBrief{Sym: s, Side: p.Side, PnlPct: pnl,
+			PnlUSD: pnlUSD, Margin: p.ShadowMargin})
 	}
 	return r
 }
