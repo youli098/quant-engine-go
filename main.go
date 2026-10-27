@@ -293,7 +293,7 @@ func main() {
 				logWarn("main", "[排除币] exclude_symbols=%v 在池中零命中, 检查拼写", cfg.ExcludeSymbols)
 			}
 		}
-		logInfo("main", "[LR] mtf7b 接线: %d 币 | 门槛 多p>=%.2f / 空p<%.2f | SL%.0f×ATR(cap%.0f%%) TP%.0f×ATR | hold %dmin",
+		logInfo("main", "[LR] mtf7b 接线: %d 币 | 门槛 多p>=%.2f / 空p<%.2f | [pack声明值·不参与几何] SL%.0f×ATR(cap%.0f%%) TP%.0f×ATR hold%dmin —— 实际几何=config.flex strategies.*.exec(见 v2桥 就绪日志)",
 			pack.CoinCount(), pack.Thresholds.LongP, pack.Thresholds.ShortPLong,
 			pack.Execution.SLAtr, pack.Execution.SLCapPct, pack.Execution.TPAtr,
 			pack.Execution.MaxHoldMin)
@@ -666,6 +666,13 @@ func applyRiskConfig(cfg *config.Config) {
 		applied = append(applied, fmt.Sprintf("%s=%s", k, sv))
 	}
 	logInfo("main", "[配置] risk 段生效 %d 项: %s", len(applied), strings.Join(applied, " "))
+// [TRAIL 2026-10-28] 启动即打印追踪止损开关状态。缺这两行时无法从日志判断 TRAIL 到底有没有生效 —— 参数缺省=0=关闭, 而关闭状态下不会产生任何 [TRAIL] 业务日志, 等于静默。
+	trailArmEnv, trailGapEnv := os.Getenv("TRAIL_ARM_PCT"), os.Getenv("TRAIL_GAP_PCT")
+	if trailArmEnv == "" || trailArmEnv == "0" || trailGapEnv == "" || trailGapEnv == "0" {
+		logInfo("main", "[配置] 追踪止损 TRAIL=关闭 (TRAIL_ARM_PCT=%q TRAIL_GAP_PCT=%q; 在 config.json risk 段加这两个键即启用, 无需重新编译)", trailArmEnv, trailGapEnv)
+	} else {
+		logWarn("main", "[配置] 追踪止损 TRAIL=启用 浮盈达%s%%后启动/从最优价回落%s%%即平 —— 实盘仓与影子仓同一份实现", trailArmEnv, trailGapEnv)
+	}
 	if len(skipped) > 0 {
 		logInfo("main", "[配置] 被 env 覆盖(优先级更高): %s", strings.Join(skipped, " "))
 	}
