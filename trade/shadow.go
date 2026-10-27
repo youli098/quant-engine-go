@@ -12,8 +12,9 @@ import (
 // ===== [2026-10-26 纯影子·占床] =====
 //
 // 用户要求「影子必须和实盘一模一样」。原 observe_only 只打 🟢🟢 日志不开仓, 结果是:
-//   ① 不占床位 -> 影子记的信号比真开多 20~30%;
-//   ② 没有持仓 -> 没有出场、没有连亏、没有冷却 -> 后面所有行为都不可能等价。
+//
+//	① 不占床位 -> 影子记的信号比真开多 20~30%;
+//	② 没有持仓 -> 没有出场、没有连亏、没有冷却 -> 后面所有行为都不可能等价。
 //
 // 本文件的语义: 影子仓位是**真仓位的本地镜像**
 //   - 建仓即写入 e.positions(与真开仓同一张表) -> 占床/slot 复检/一币一仓/配额全部自动生效
@@ -202,7 +203,7 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 			e.shadowMarginUsed = 0
 		}
 	}
-	e.saveShadowLocked()
+	// [2026-10-27] 落盘移到计数之后: 原来先 save 再 ++, 落盘的账本永远少一笔
 	n := len(e.positions)
 	e.shadowClosed++
 	e.shadowPnlSum += pnl
@@ -212,6 +213,7 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	} else {
 		e.shadowLossGross += -pnl
 	}
+	e.saveShadowLocked()
 	e.mu.Unlock()
 
 	notional := p.Size * p.EntryPrice * p.CtVal
@@ -309,8 +311,16 @@ type shadowStateJSON struct {
 	Peak        float64         `json:"peak"`
 	MarginUsed  float64         `json:"marginUsed"`
 	Positions   []shadowPosJSON `json:"positions"` // [2026-10-26] 影子持仓跨重启续跑(否则重启即"放飞"自己的仓)
-	StartedAt   int64           `json:"startedAt"`
-	SavedAt     int64           `json:"savedAt"`
+	// [2026-10-27] 账本累计必须落盘: 原来只活在内存, 每次重启"累计N笔/PF/胜率"全部归零
+	//   (实测 DOOD 止损结算后重启一次, 日志从"累计1笔"退回"累计0笔"),
+	//   28 天考核周期里这种归零等于把战绩洗掉。
+	Closed    int     `json:"closed,omitempty"`
+	PnlSum    float64 `json:"pnlSum,omitempty"`
+	Wins      int     `json:"wins,omitempty"`
+	WinGross  float64 `json:"winGross,omitempty"`
+	LossGross float64 `json:"lossGross,omitempty"`
+	StartedAt int64   `json:"startedAt"`
+	SavedAt   int64   `json:"savedAt"`
 }
 
 func (e *Executor) shadowStatePath() string {
@@ -343,11 +353,19 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 				e.shadowEquity = st.Equity
 				e.shadowMarginUsed = st.MarginUsed
 				e.shadowPeak = st.Peak
+				// [2026-10-27] 账本累计跨重启续跑: 原来只恢复权益, 笔数/PF/胜率每次重启归零
+				//   (实测 DOOD 止损结算后重启 → 日志从"累计1笔"退回"累计0笔")
+				e.shadowClosed = st.Closed
+				e.shadowPnlSum = st.PnlSum
+				e.shadowWins = st.Wins
+				e.shadowWinGross = st.WinGross
+				e.shadowLossGross = st.LossGross
 				if e.shadowPeak < e.shadowEquity {
 					e.shadowPeak = e.shadowEquity
 				}
-				logWarn("executor", "[影子账户·恢复] 启动资金 $%.2f → 当前权益 $%.2f (已用保证金 $%.2f)",
-					e.shadowStartEq, e.shadowEquity, e.shadowMarginUsed)
+				logWarn("executor", "[影子账户·恢复] 启动资金 $%.2f → 当前权益 $%.2f (已用保证金 $%.2f) 累计 %d 笔 合计%+.1f%% PF%.2f 胜率%.1f%%",
+					e.shadowStartEq, e.shadowEquity, e.shadowMarginUsed,
+					e.shadowClosed, e.shadowPnlSum*100, e.shadowPF(), e.shadowWR()*100)
 			}
 		} else {
 			logWarn("executor", "[影子账户·新开] 虚拟启动资金 $%.2f (不读真实权益)", e.shadowEquity)
@@ -453,7 +471,10 @@ func (e *Executor) ShadowEquityOr(_ float64) float64 {
 // saveShadowLocked 落盘影子账户。调用方必须已持 e.mu。
 func (e *Executor) saveShadowLocked() {
 	st := shadowStateJSON{StartEquity: e.shadowStartEq, Equity: e.shadowEquity, Peak: e.shadowPeak,
-		MarginUsed: e.shadowMarginUsed, StartedAt: time.Now().Unix(), SavedAt: time.Now().Unix()}
+		MarginUsed: e.shadowMarginUsed, StartedAt: time.Now().Unix(), SavedAt: time.Now().Unix(),
+		// [2026-10-27] 账本累计一并落盘(跨重启续跑)
+		Closed: e.shadowClosed, PnlSum: e.shadowPnlSum, Wins: e.shadowWins,
+		WinGross: e.shadowWinGross, LossGross: e.shadowLossGross}
 	for _, p := range e.positions { // [2026-10-26] 影子持仓一并落盘
 		if p == nil || !p.Shadow {
 			continue
@@ -557,9 +578,11 @@ func (e *Executor) ShadowSnapshot(px map[string]float64) ShadowReport {
 }
 
 // ShadowTryExit [2026-10-26 跳空口径] 用一条实时价判定影子仓是否触及 SL/TP 并结算。
+//
 //	止损: 正常按"触发价+0.3pp穿仓"; 若价格已跳空越过该价, 按**实际价**结算(不奖赏理想触发价, 防低估亏损)。
 //	止盈: 恒按触发价结算(跳空多给的利润不算)。
 //	数据缺口: 上一次拿到价格距现在 >5min → 原因里带 (数据缺口Xs), 账本可单独统计。
+//
 // 返回 true = 本次已结算。
 func (e *Executor) ShadowTryExit(p *Position, price float64) bool {
 	if p == nil || price <= 0 {
