@@ -85,6 +85,25 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 	// [2026-10-26 纯影子·占床] 影子仓: 交易所侧没有 OCO, 由这里用 WS 实时价按触发价结算(等价于 OCO 服务端触发)。
 	//   其它分支(插针保护/裸奔看门狗/L1兜底)对影子无意义, 直接返回。
 	if pos.Shadow {
+		// [10-28 BUG修复] 影子仓的 HighestPnl 从未被更新过 —— 原实现在 pos.Shadow 分支之后才写,
+		//   而影子在这里就 return, 于是持仓明细日志的"最高"恒为 0.00%(用户可见)。
+		//   实测 ARX 真实峰值 +3.93% 却显示 0.00%, 2026-10-28 差点据此误判"ARX 一开仓就反向、
+		//   TRAIL 救不了"; 实际它和 POET(真实峰值 +1.92%) 都在 TRAIL 的 1.5% 启动线之上。
+		sp := 0.0
+		if pos.EntryPrice > 0 {
+			sp = (price/pos.EntryPrice - 1) * 100
+			if pos.Side == "sell" {
+				sp = -sp
+			}
+			if sp > pos.HighestPnl {
+				peak := sp
+				e.executor.UpdatePositionField(pos.Symbol, func(p *trade.Position) {
+					if peak > p.HighestPnl {
+						p.HighestPnl = peak
+					}
+				})
+			}
+		}
 		// [2026-10-26] 出场判定统一走 trade.ShadowTryExit(触发价/跳空/数据缺口口径唯一真源)
 		if e.executor.ShadowTryExit(pos, price) {
 			return
@@ -94,10 +113,6 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 		//   影子若先判 TRAIL, 同一笔单会在影子/实盘以不同原因、不同价位出场,
 		//   影子账本立刻失去验证实盘的价值。
 		if lvl, hit, justArmed, ok := e.trailStep(pos, price); ok {
-			sp := (price/pos.EntryPrice - 1) * 100
-			if pos.Side == "sell" {
-				sp = -sp
-			}
 			if justArmed {
 				e.addLog(fmt.Sprintf("[TRAIL·影子] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f",
 					pos.Symbol, sp, lvl))
