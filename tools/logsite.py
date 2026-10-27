@@ -14,7 +14,7 @@ buf = deque(maxlen=RING)
 seq = 0
 pos = None
 
-RE_SHADOW = re.compile(r'\[影子账户\]\s*权益\$([\d.]+)\s*\(浮动([+-][\d.]+),\s*保证金\$([\d.]+)(?:,\s*(?:本金|已结算)\$([\d.]+))?\)\s*\|?\s*持仓(\d+)/(\d+)\s*\[([^\]]*)\]')
+RE_SHADOW = re.compile(r'\[影子账户\]\s*权益\$([\d.]+)\s*\(浮动([+-][\d.]+),\s*保证金\$([\d.]+)(?:,\s*(?:本金|已结算)\$([\d.]+))?\)\s*\|?\s*持仓(\d+)/(\d+)\s*\[([^\]]*)\](?:\s*\|\s*累计(\d+)笔\s*合计([+-][\d.]+)%\s*PF([\d.]+)\s*胜率([\d.]+)%)?')
 RE_BAL = re.compile(r'余额已同步:\s*\$([\d.]+)')
 RE_SCAN = re.compile(r'\[扫描摘要\]\s*(.*)')
 
@@ -59,7 +59,8 @@ def stats():
     for ln in reversed(lines):
         m = RE_SHADOW.search(ln)
         if m and out['shadow'] is None:
-            eq, fl, mg, principal, n, cap, plist = m.groups()
+            g_all = m.groups()
+            eq, fl, mg, principal, n, cap, plist = g_all[:7]   # 后 4 组是 累计/合计/PF/胜率(可选)
             eq, fl = float(eq), float(fl)
             if principal is not None:
                 live, start = eq, float(principal)
@@ -71,8 +72,14 @@ def stats():
                 if mm:
                     pos_list.append({'sym': mm.group(1).split('-')[0], 'pnl': float(mm.group(2)),
                                      'usd': float(mm.group(3)) if mm.group(3) else None})
+            g = g_all
             out['shadow'] = {'start': start, 'float': fl, 'margin': float(mg),
-                             'live': round(live, 2), 'n': int(n), 'cap': int(cap), 'pos': pos_list}
+                             'live': round(live, 2), 'n': int(n), 'cap': int(cap), 'pos': pos_list,
+                             # [2026-10-27] 面板显示考核进度: 累计笔数/合计/胜率/PF
+                             'closed': int(g[7]) if len(g) > 7 and g[7] else None,
+                             'sumpct': float(g[8]) if len(g) > 8 and g[8] else None,
+                             'pf': float(g[9]) if len(g) > 9 and g[9] else None,
+                             'wr': float(g[10]) if len(g) > 10 and g[10] else None}
         m = RE_BAL.search(ln)
         if m and out['bal'] is None:
             out['bal'] = float(m.group(1))
@@ -145,6 +152,10 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-family:var(--mono);font-size:12px}
 .chip .s{font-family:var(--sans);font-size:11px;color:var(--dim);letter-spacing:.04em}
 
+.track{display:flex;flex-wrap:wrap;gap:9px;margin-top:7px;font-family:var(--mono);
+font-size:11px;color:var(--dim)}
+.track b{font-weight:600;color:var(--fg)}
+.track .sep{color:var(--line2)}
 .bar{display:flex;gap:7px;margin-top:8px;align-items:center}
 .q{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--fg);
 border-radius:9px;padding:9px 11px;font:13px/1.2 var(--sans);outline:none;
@@ -197,6 +208,7 @@ border-top:1px solid var(--line);color:var(--dim2);font-family:var(--mono);font-
   </div>
 
   <div class="chips" id="chips"><span class="chip"><span class="s">空仓</span></span></div>
+  <div class="track" id="track"></div>
 
   <div class="bar">
     <input class="q" id="q" placeholder="过滤日志：开仓 / 止损 / 币名 / ERROR" autocomplete="off">
@@ -267,6 +279,14 @@ function showStats(s){
     $('fl').innerHTML = money(d.float, true);
     $('np').textContent = d.n + ' / ' + d.cap;
     $('npSub').textContent = '保证金 $' + d.margin.toFixed(0);
+    const tr = [];
+    if (d.closed !== null && d.closed !== undefined) tr.push('累计 <b>'+d.closed+'</b> 笔');
+    if (d.sumpct !== null && d.sumpct !== undefined)
+      tr.push('合计 <b style="color:var('+(d.sumpct>=0?'--up':'--down')+')">'
+              + (d.sumpct>=0?'+':'') + d.sumpct.toFixed(1) + '%</b>');
+    if (d.wr !== null && d.wr !== undefined) tr.push('胜率 <b>'+d.wr.toFixed(0)+'%</b>');
+    if (d.pf !== null && d.pf !== undefined) tr.push('PF <b>'+d.pf.toFixed(2)+'</b>');
+    $('track').innerHTML = tr.length ? tr.join(' <span class="sep">·</span> ') : '';
     $('chips').innerHTML = d.pos.length
       ? d.pos.map(p => '<span class="chip"><span class="s">'+esc(p.sym)+'</span>'
           + '<b style="color:var('+(p.pnl>=0?'--up':'--down')+')">'
