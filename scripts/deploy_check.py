@@ -323,7 +323,7 @@ REGISTRY = [
     ('flex lr_short thr_up(10-26 与 thr 同步 0.34: 不许放宽于基准)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.34'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
-    ('risk MAX_RISK_PCT(10-26用户拍板 0.12: 配合名义0.5x, 单笔最坏亏<=12%权益) == 0.12', '0.12', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.12'),  # 用户要求回到\"几十U保证金\"档, 分仓翻倍
+    ('risk MAX_RISK_PCT(10-28用户拍板仓位0.667->0.80 -> 0.144: 单笔最坏亏(穿仓1.5x)=14.4%权益) == 0.144', '0.144', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.144'),  # 用户要求回到\"几十U保证金\"档, 分仓翻倍
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
     ('mr_fee(记账费率, 口径见parameters.md §5.3)', '0.0004', 'json', 'config.json', 'mr_fee=0.0004'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
@@ -343,7 +343,7 @@ REGISTRY = [
     ('flex lr_long enabled(10-24 关闭: 包A做多-39.2bp/笔)', 'false', 'json', 'configs/config.flex.json', 'strategies.lr_long.enabled=false'),
     ('flex lr_long thr(10-23 C案收紧)', '0.72', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr=0.72'),
     ('flex lr_long thr_hi(10-23 C案:0.72-0.80)', '0.80', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr_hi=0.80'),
-    ('risk MAX_NOTIONAL_X_EQUITY(10-27用户接受50%回撤 -> 0.75: 每仓名义<=75%权益, 回测MDD -35.4%/日+2.10%) == 0.75', '0.75', 'json', 'config.json', 'risk.MAX_NOTIONAL_X_EQUITY=0.75'),
+    ('risk MAX_NOTIONAL_X_EQUITY(10-28 -> 0.90: 与MAX_RISK共同解出每仓0.80x名义, 4床=3.2x权益/保证金占80%/回测MDD -39.6%/日+2.007%) == 0.9', '0.9', 'json', 'config.json', 'risk.MAX_NOTIONAL_X_EQUITY=0.9'),
     ('risk DD_BRAKE_PCT(10-27 回撤刹车: 权益回撤>=12%新仓减半; 15%实测回撤-28.8% vs 12% -26.4%)', '12', 'json', 'config.json', 'risk.DD_BRAKE_PCT=12'),
     ('risk DD_BRAKE_SCALE(10-26 回撤刹车缩放=0.5)', '0.5', 'json', 'config.json', 'risk.DD_BRAKE_SCALE=0.5'),
     ('④名义硬顶在岗(engine_size.go 唯一收口 perTradeRiskGate)', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'MAX_NOTIONAL_X_EQUITY'),
