@@ -451,9 +451,15 @@ func (e *Engine) scanCycle() {
 	if e.getPaperBal() < 1.0 {
 		e.SyncBalance()
 	}
-	if e.getPaperBal() < 0.5 {
-		e.addLog(fmt.Sprintf("[跳过开仓] 可用余额$%.2f < $0.5（本轮已评估 %d 候选）",
-			e.getPaperBal(), len(candidates)))
+	// [2026-10-29 P0] 判据走 gateBalance(): 观察模式=影子权益, 实盘=真账户可用余额。
+	//   改动前用 getPaperBal(): 真账户被打到 $0.01 后, 影子开仓分支(见下方 IsObserveOnly)
+	//   永远走不到 —— 观察模式在账户归零后彻底空转(实证 10-29 06:00~07:02 17 个全闸通过信号全被拦)。
+	if gateBal := e.gateBalance(); gateBal < 0.5 {
+		balTag := "可用余额"
+		if trade.IsObserveOnly() {
+			balTag = "影子可用权益"
+		}
+		e.addLog(fmt.Sprintf("[跳过开仓] %s$%.2f < $0.5（本轮已评估 %d 候选）", balTag, gateBal, len(candidates)))
 		return
 	}
 	numToOpen := len(candidates)
@@ -496,9 +502,10 @@ func (e *Engine) scanCycle() {
 	}
 
 	// 碎片化保护：可用余额不足以开最低保证金仓位时暂停新开仓（只平不开）
-	if totalEquity > 0 && e.getPaperBal() < minMarginPerPos {
+	// [2026-10-29] 同 gateBalance(): 观察模式按影子权益判, 否则真账户 $0 会连这条也踩死。
+	if fragBal := e.gateBalance(); totalEquity > 0 && fragBal < minMarginPerPos {
 		e.addLog(fmt.Sprintf("[跳过] 可用余额$%.2f < 最低保证金$%.2f, 暂停新开仓（碎片化保护）",
-			e.getPaperBal(), minMarginPerPos))
+			fragBal, minMarginPerPos))
 		return
 	}
 
@@ -586,7 +593,9 @@ func (e *Engine) scanCycle() {
 		e.addLog(fmt.Sprintf("[信号] %s %s score=%.2f dev=%.2f%% %s",
 			c.sig.Symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, c.sig.Reason))
 
-		lever := e.calcDynamicLeverage(c.sig, e.getPaperBal(), len(e.executor.GetPositions()))
+		// [2026-10-29] 杠杆余额因子走 gateBalance(): 观察模式=影子权益, 实盘=paperBal(不变)。
+		//   改动前直连 getPaperBal(): 真账户 $0.01 → balFactor 0.6(钱少降杠杆), 影子仓位被腰斩。
+		lever := e.calcDynamicLeverage(c.sig, e.gateBalance(), len(e.executor.GetPositions()))
 
 		// 动态保证金分配：综合信号强度、账户余额、剩余仓位
 		// 1. 信号强度: score越高分越多(基准0.5)

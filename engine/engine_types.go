@@ -191,6 +191,14 @@ func (e *Engine) getDynamicMaxPos() int {
 	if bal <= 0 {
 		bal = e.getPaperBal()
 	}
+	// [2026-10-29 P0] 观察模式的床位必须按影子权益算: 真账户被强平归零后 totalEq=$0.01
+	//   → floor(0.01*0.95/1.5)=0 → 夹到「至少1仓」, 影子最多只能占 1 床(设计 4 床)。
+	//   与 engine_scan 的 totalEquity / engine_size 的 totalEq 同源: 全链路只用一条权益曲线。
+	if trade.IsObserveOnly() && e.executor != nil {
+		if seq := e.executor.ShadowEquityOr(bal); seq > 0 {
+			bal = seq
+		}
+	}
 	// maxPos = min(上限, floor(总权益*0.95 / 1.5))
 	dyn := int(bal * 0.95 / 1.5)
 	if dyn > e.maxPos {
@@ -223,6 +231,25 @@ func (e *Engine) getPaperBal() float64 {
 }
 func (e *Engine) setPaperBal(v float64) {
 	atomic.StoreUint64(&e.paperBalBits, math.Float64bits(v))
+}
+
+// gateBalance 返回「开仓余额闸」使用的余额口径。
+//
+// [2026-10-29 P0] 观察模式下影子账户与真账户资金完全隔离: 真账户可能被强平/划转打到 $0,
+// 而影子仍按自己的权益曲线滚。改动前 engine_scan.go 的两道余额闸直接用 getPaperBal()
+// (真账户可用余额), 真账户一归零就把 ObserveOnly 的影子开仓分支(OpenShadowPosition)饿死:
+//
+//	10-28 20:59 INIT 强平 → 余额 $0.01 → 此后影子 0 笔 / 🟢🟢 0 条
+//	10-29 06:00~07:02 17 个「全闸通过」信号全部死在 [跳过开仓] 可用余额$0.01 < $0.5
+//
+// 实盘模式(observe_only=false)返回 paperBal，与改动前逐位一致 —— 实盘行为零变化。
+func (e *Engine) gateBalance() float64 {
+	if trade.IsObserveOnly() && e.executor != nil {
+		if seq := e.executor.ShadowEquityOr(0); seq > 0 {
+			return seq
+		}
+	}
+	return e.getPaperBal()
 }
 
 // totalEq原子读写 - 总权益(可用+已锁保证金)
