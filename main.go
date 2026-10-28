@@ -469,6 +469,7 @@ func main() {
 
 	// 引擎控制
 	mux.HandleFunc("/api/autotrade/status", handleStatus)
+	mux.HandleFunc("/api/shadow", handleShadow) // [2026-10-29] 影子账户结构化快照(前端面板)
 	mux.HandleFunc("/api/autotrade/start", handleStart)
 	mux.HandleFunc("/api/autotrade/stop", handleStop)
 	mux.HandleFunc("/api/autotrade/log", handleLog)

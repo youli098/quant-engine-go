@@ -8,6 +8,7 @@ import (
 	"quant-engine/signal"
 	"quant-engine/trade"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -685,19 +686,107 @@ func (e *Engine) GetStatus() map[string]interface{} {
 	//   开仓可被交易所限额降档(trade/executor.go OpenPosition 降档后才是真正生效值),
 	//   实值口径见持仓 lever / leverage_actual 与 /api/trades 明细行 leverage (docs/parameters.md §5.2)。
 	return map[string]interface{}{
-		"running":    e.running,
-		"mode":       mode,
-		"tradeType":  "contract",
-		"leverage":   fmt.Sprintf("%d", e.leverage), // 旧字段(保留兼容): intent 口径
-		"leverage_intent": e.leverage,               // [口径标注] intent = 设置值, 非实值
-		"marginMode": "isolated",
-		"balance":    e.getPaperBal(),
-		"totalEq":    e.getTotalEq(),
-		"positions":  len(e.executor.GetPositions()),
-		"symbols":    len(e.symbols),
-		"goroutines": runtime.NumGoroutine(),
-		"logs":       e.logs,
+		"running":         e.running,
+		"mode":            mode,
+		"tradeType":       "contract",
+		"leverage":        fmt.Sprintf("%d", e.leverage), // 旧字段(保留兼容): intent 口径
+		"leverage_intent": e.leverage,                    // [口径标注] intent = 设置值, 非实值
+		"marginMode":      "isolated",
+		"balance":         e.getPaperBal(),
+		"totalEq":         e.getTotalEq(),
+		"positions":       len(e.executor.GetPositions()),
+		"symbols":         len(e.symbols),
+		"goroutines":      runtime.NumGoroutine(),
+		"logs":            e.logs,
 	}
+}
+
+// ShadowReportJSON 观察模式影子账户快照(结构化 JSON, 供前端 /api/shadow)。
+//
+// 与 [影子账户] 日志行同源(ShadowSnapshot), 但补齐日志里没有的字段:
+// 入场价/现价/名义/SL·TP 价格与百分比/TRAIL 最优价与是否上膛/持仓时长/保证金。
+// 注意: equity = 已结算权益(不含浮动), liveEquity = equity + unrealized(用户口径的"实时权益")。
+func (e *Engine) ShadowReportJSON() map[string]interface{} {
+	out := map[string]interface{}{"observeOnly": trade.IsObserveOnly()}
+	if e.executor == nil {
+		return out
+	}
+	px := make(map[string]float64, 8)
+	for sym, p := range e.executor.GetPositions() {
+		if p == nil || !p.Shadow || p.EntryPrice <= 0 {
+			continue
+		}
+		if md := e.freshPrice(sym); md != nil && md.Price > 0 {
+			px[sym] = md.Price
+		}
+	}
+	r := e.executor.ShadowSnapshot(px)
+	out["startEquity"] = e.executor.ShadowStartEquity()
+	out["equity"] = r.Equity
+	out["unrealized"] = r.Unrealized
+	out["liveEquity"] = r.Equity + r.Unrealized
+	out["marginUsed"] = r.Used
+	out["peak"] = e.executor.ShadowPeak()
+	out["n"] = r.N
+	out["maxPos"] = r.MaxPos
+	out["closed"] = r.Closed
+	out["sumPct"] = r.SumPct
+	out["pf"] = r.PF
+	out["wr"] = r.WR * 100
+
+	pos := make([]map[string]interface{}, 0, r.N)
+	for sym, p := range e.executor.GetPositions() {
+		if p == nil || !p.Shadow {
+			continue
+		}
+		cur := px[sym]
+		notional := p.Size * p.EntryPrice * p.CtVal
+		var pnlPct, pnlUSD float64
+		if cur > 0 && p.EntryPrice > 0 {
+			if p.Side == "buy" {
+				pnlPct = (cur/p.EntryPrice - 1) * 100
+			} else {
+				pnlPct = (1 - cur/p.EntryPrice) * 100
+			}
+			pnlUSD = pnlPct / 100 * notional
+		}
+		slPct, tpPct := 0.0, 0.0
+		if p.EntryPrice > 0 {
+			if p.Side == "buy" {
+				if p.StopLoss > 0 {
+					slPct = (1 - p.StopLoss/p.EntryPrice) * 100
+				}
+				if p.TakeProfit > 0 {
+					tpPct = (p.TakeProfit/p.EntryPrice - 1) * 100
+				}
+			} else {
+				if p.StopLoss > 0 {
+					slPct = (p.StopLoss/p.EntryPrice - 1) * 100
+				}
+				if p.TakeProfit > 0 {
+					tpPct = (1 - p.TakeProfit/p.EntryPrice) * 100
+				}
+			}
+		}
+		heldMin := 0
+		if !p.FilledAt.IsZero() {
+			heldMin = int(time.Since(p.FilledAt).Minutes())
+		}
+		pos = append(pos, map[string]interface{}{
+			"symbol": sym, "side": p.Side,
+			"entry": p.EntryPrice, "price": cur,
+			"pnlPct": pnlPct, "pnlUSD": pnlUSD,
+			"size": p.Size, "ctVal": p.CtVal, "notional": notional,
+			"margin": p.ShadowMargin, "lever": p.Leverage,
+			"sl": p.StopLoss, "tp": p.TakeProfit, "slPct": slPct, "tpPct": tpPct,
+			"holdMin": heldMin, "holdMaxMin": p.HoldMaxMin,
+			"trailBest": p.TrailBest, "trailArmed": p.TrailArmed,
+			"entryTime": p.FilledAt.Format("01-02 15:04"),
+		})
+	}
+	sort.Slice(pos, func(i, j int) bool { return pos[i]["symbol"].(string) < pos[j]["symbol"].(string) })
+	out["positions"] = pos
+	return out
 }
 
 // priceStr 通用价格格式化（根据价格大小自动选择精度）

@@ -1,0 +1,539 @@
+/* ============================================================
+   quant-engine 战情板 v2 — 零依赖, 轮询式
+   数据源: /api/autotrade/status · /api/shadow · /api/autotrade/log
+           /api/monitor/stats · /api/trades · /api/trades/stats
+   ============================================================ */
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  running: null,
+  observe: null,
+  mode: '—',
+  shadow: null,       // /api/shadow 或日志回退
+  status: null,
+  monitor: null,
+  trades: [],
+  tradeStats: null,
+  logs: [],
+  logFilter: 'all',
+  logPaused: false,
+  shadowApiOK: true,
+  lastLogKey: '',
+  lastRender: '',
+};
+
+/* ---------------- 工具 ---------------- */
+
+const nf = (v, d = 2) =>
+  (v === null || v === undefined || Number.isNaN(v)) ? '—'
+    : Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+const money = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? '—' : '$' + nf(v, d);
+
+const pct = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? '—'
+  : (v > 0 ? '+' : '') + Number(v).toFixed(d) + '%';
+
+const usd = (v, d = 2) => (v === null || v === undefined || Number.isNaN(v)) ? '—'
+  : (v > 0 ? '+' : '') + Number(v).toFixed(d) + 'U';
+
+function price(v) {
+  if (v === null || v === undefined || !isFinite(v) || v === 0) return '—';
+  const a = Math.abs(v);
+  if (a >= 1000) return v.toFixed(2);
+  if (a >= 100) return v.toFixed(3);
+  if (a >= 1) return v.toFixed(4);
+  if (a >= 0.01) return v.toFixed(5);
+  return v.toPrecision(4).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+const cls = (v) => v > 0 ? 'up' : (v < 0 ? 'down' : 'flat');
+
+async function get(path) {
+  const r = await fetch(path, { cache: 'no-store' });
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  return r.json();
+}
+
+async function post(path, body) {
+  const r = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  const txt = await r.text();
+  let j = null;
+  try { j = JSON.parse(txt); } catch (e) { j = { raw: txt }; }
+  if (!r.ok) throw new Error((j && (j.error || j.msg)) || ('HTTP ' + r.status));
+  return j;
+}
+
+/* ---------------- 主题 (深夜 / 深色 / 浅色) ---------------- */
+
+const THEMES = [
+  { id: 'midnight', label: '深夜', icon: '🌙' },
+  { id: 'dark', label: '深色', icon: '◐' },
+  { id: 'light', label: '浅色', icon: '☀' },
+];
+
+function applyTheme(id) {
+  const t = THEMES.find((x) => x.id === id) || THEMES[0];
+  document.documentElement.setAttribute('data-theme', t.id);
+  const btn = $('btnTheme');
+  if (btn) btn.textContent = t.icon + ' ' + t.label;
+  try { localStorage.setItem('qe-theme', t.id); } catch (e) {}
+}
+
+(function initTheme() {
+  let t = 'midnight';
+  try {
+    const saved = localStorage.getItem('qe-theme');
+    if (saved && THEMES.some((x) => x.id === saved)) t = saved;
+    else if (matchMedia('(prefers-color-scheme: light)').matches) t = 'light';
+  } catch (e) {}
+  applyTheme(t);
+})();
+
+$('btnTheme').addEventListener('click', () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const i = THEMES.findIndex((x) => x.id === cur);
+  applyTheme(THEMES[(i + 1) % THEMES.length].id);
+});
+
+/* ---------------- 时钟 ---------------- */
+
+setInterval(() => {
+  const d = new Date();
+  $('clock').textContent = d.toTimeString().slice(0, 8);
+}, 1000);
+
+/* ---------------- 头部状态 ---------------- */
+
+function renderHeader() {
+  const st = state.status;
+  const running = st ? !!st.running : null;
+
+  const dot = $('dot');
+  dot.className = 'dot ' + (running === null ? '' : (running ? 'on' : 'off'));
+
+  const b = $('badgeRun');
+  if (running === null) { b.className = 'badge'; b.textContent = '连接中…'; }
+  else if (running) { b.className = 'badge ok'; b.textContent = '运行中'; }
+  else { b.className = 'badge bad'; b.textContent = '已停止'; }
+
+  const o = $('badgeObserve');
+  if (state.observe === null) { o.className = 'badge ghost'; o.textContent = '—'; }
+  else if (state.observe) { o.className = 'badge obs'; o.textContent = '观察模式 · 不下单'; }
+  else { o.className = 'badge live'; o.textContent = '实盘 · 真单'; }
+
+  const a = $('badgeAcct');
+  a.className = 'badge ghost';
+  a.textContent = (st && st.mode === 'demo') ? 'DEMO 账户' : (st ? 'LIVE 账户' : '—');
+
+  $('btnStart').disabled = running === true;
+  $('btnStop').disabled = running === false;
+}
+
+/* ---------------- KPI ---------------- */
+
+function renderKPI() {
+  const s = state.shadow || {};
+  const st = state.status || {};
+  const mon = state.monitor || {};
+
+  $('shLive').textContent = money(s.liveEquity);
+  $('shLive').className = 'kpi-value ' + cls(s.unrealized);
+
+  const f = $('shFloat');
+  f.textContent = usd(s.unrealized);
+  f.className = cls(s.unrealized);
+
+  $('shSettled').textContent = money(s.equity);
+  $('shPf').textContent = s.pf ? s.pf.toFixed(2) : '—';
+  $('shPf').className = 'kpi-value ' + (s.pf >= 1.2 ? 'up' : (s.pf && s.pf < 1 ? 'down' : ''));
+
+  $('shClosed').textContent = s.closed ?? '—';
+  $('shWr').textContent = s.wr === undefined || s.wr === null ? '—' : s.wr.toFixed(1) + '%';
+  $('shSum').textContent = s.sumPct === undefined ? '—' : pct(s.sumPct, 1);
+  $('shSum').className = cls(s.sumPct);
+
+  $('posCount').textContent = (s.n ?? st.positions ?? 0) + ' / ' + (s.maxPos ?? 4);
+  $('posMargin').textContent = money(s.marginUsed);
+  $('shPeak').textContent = money(s.peak);
+
+  $('realEq').textContent = money(st.totalEq, 2);
+  $('realBal').textContent = money(st.balance, 2);
+  $('scanSyms').textContent = st.symbols ?? '—';
+
+  $('ver').textContent = mon.version || state.status?.version || ('—');
+  $('uptime').textContent = fmtUptime(mon.uptime);
+}
+
+// Go duration "10m19.7652273s" / "1h2m3.4s" / "45.5s" → 10m19s
+function fmtUptime(s) {
+  if (!s) return '—';
+  const m = String(s).match(/^(?:(\d+)h)?(?:(\d+)m)?([\d.]+)s$/);
+  if (!m) return s;
+  const h = m[1] ? m[1] + 'h' : '';
+  const mm = m[2] ? m[2] + 'm' : '';
+  const ss = Math.floor(parseFloat(m[3])) + 's';
+  return 'uptime ' + h + mm + ss;
+}
+
+/* ---------------- 持仓 ---------------- */
+
+function renderPositions() {
+  const s = state.shadow || {};
+  const list = s.positions || [];
+  const box = $('posList');
+
+  $('posHint').textContent = list.length
+    ? `${list.length} 个影仓 · 名义合计 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`
+    : (state.observe ? '观察模式 · 空仓' : '空仓');
+
+  if (!list.length) {
+    box.innerHTML = `<div class="empty">当前空仓${state.observe ? ' · 影子账户等待信号' : ''}</div>`;
+    return;
+  }
+
+  const html = list.map((p) => {
+    const isShort = p.side === 'sell';
+    const pn = p.pnlPct || 0;
+    const hasGeo = !!p.tpPct;
+    const tp = Math.abs(p.tpPct || 0) || 1;
+    // 进度条: 亏在左 / 盈在右, 满格 = 到 TP
+    const frac = Math.max(-1, Math.min(1, pn / tp));
+    const w = Math.abs(frac) * 50;
+    const left = frac >= 0 ? 50 : 50 - w;
+    const color = pn >= 0 ? 'var(--up)' : 'var(--down)';
+    const hold = p.holdMin ?? 0;
+    const holdMax = p.holdMaxMin || 0;
+
+    const meta = [];
+    if (p.entry) meta.push(`入 <b>${price(p.entry)}</b>`);
+    if (p.price) meta.push(`现 <b>${price(p.price)}</b>`);
+    if (p.notional) meta.push(`名义 <b>${money(p.notional, 0)}</b>`);
+    if (p.margin) meta.push(`保证金 <b>${money(p.margin, 0)}</b>`);
+    if (p.slPct) meta.push(`SL <b>${p.slPct.toFixed(2)}%</b>`);
+    if (p.tpPct) meta.push(`TP <b>${p.tpPct.toFixed(1)}%</b>`);
+    if (p.trailArmed !== undefined) {
+      meta.push(p.trailArmed ? `<span class="trail armed">TRAIL 上膛</span>` : `<span class="trail">TRAIL 待机</span>`);
+    }
+    if (holdMax) meta.push(`持仓 <b>${hold}m</b> / ${holdMax}m`);
+
+    return `
+      <div class="pos shadow">
+        <div class="pos-top">
+          <span class="sym">${p.symbol.replace('-USDT-SWAP', '')}</span>
+          <span class="side ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}</span>
+          <span class="lev">${p.lever}x</span>
+          <span class="spacer"></span>
+          <span class="pnl ${cls(pn)}">${pct(pn, 2)}</span>
+          <span class="pnlu ${cls(p.pnlUSD)}">${usd(p.pnlUSD)}</span>
+        </div>
+        ${hasGeo ? `<div class="bar mid"><i style="left:${left}%;width:${w}%;color:${color}"></i></div>` : ''}
+        <div class="pos-meta">${meta.map((m) => `<span>${m}</span>`).join('')}</div>
+      </div>`;
+  }).join('');
+
+  box.innerHTML = html;
+}
+
+/* ---------------- 漏斗 ---------------- */
+
+const RE_FUNNEL = /\[扫描摘要\] 近5分钟推理(\d+)次: 最大lp=([\d.]+) 最大sp=([\d.]+) \(过阈值 (\d+)\).*?漏斗 评估=(\d+) 出信号=(\d+) 价跳=(\d+) 4h缺=(\d+) 5m旧=(\d+) 4h旧=(\d+) 冷却=(\d+) 信号冷却=(\d+) 持仓=(\d+)/;
+const RE_GATE = /\[v2桥\]\[gate\] (\S+) 闸 5分钟拦 (\d+) 个/;
+
+function renderFunnel() {
+  const box = $('funnel');
+  let last = null;
+  for (let i = state.logs.length - 1; i >= 0; i--) {
+    const m = state.logs[i].match(RE_FUNNEL);
+    if (m) { last = m; break; }
+  }
+
+  if (!last) {
+    box.innerHTML = `<div class="empty">等待扫描摘要…</div>`;
+    renderSysline();
+    return;
+  }
+
+  const infer = +last[1], lp = +last[2], sp = +last[3], pass = +last[4];
+  const evalN = +last[5], sigN = +last[6];
+  const blocks = [
+    ['价跳', +last[7]],
+    ['4h缺', +last[8]],
+    ['5m旧', +last[9]],
+    ['4h旧', +last[10]],
+    ['冷却', +last[11]],
+    ['信号冷', +last[12]],
+    ['持仓', +last[13]],
+  ];
+
+  const bar = (label, val, max, kind, wide) => {
+    const w = max > 0 ? Math.max(1.5, Math.min(100, (val / max) * 100)) : 1.5;
+    return `<div class="frow">
+      <span class="k${wide ? ' wide' : ''}" title="${label}">${label}</span>
+      <span class="track"><i class="fill ${kind || ''}" style="display:block;width:${w}%;height:100%"></i></span>
+      <span class="v">${nf(val, 0)}</span>
+    </div>`;
+  };
+
+  let html = '';
+  html += bar('评估', evalN, evalN, 'mute');
+  html += bar('过阈值', pass, Math.max(evalN, 1), '');
+  html += bar('出信号', sigN, Math.max(evalN, 1), 'acc');
+
+  const blocked = blocks.filter(([, v]) => v > 0);
+  if (blocked.length) {
+    html += `<div class="frow" style="margin-top:2px"><span class="k"></span><span class="hint" style="flex:1">漏斗拦截: ` +
+      blocked.map(([k, v]) => `${k} ${v}`).join(' · ') + `</span></div>`;
+  }
+
+  // 闸拦截榜（[v2桥][gate] xxx 闸 5分钟拦 N 个）
+  const gateMap = new Map();
+  for (let i = state.logs.length - 1; i >= 0; i--) {
+    const g = state.logs[i].match(RE_GATE);
+    if (g && !gateMap.has(g[1])) gateMap.set(g[1], +g[2]);
+  }
+  if (gateMap.size) {
+    const entries = [...gateMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const gmax = Math.max(...entries.map((e) => e[1]), 1);
+    html += `<div class="sep">闸拦截 · 近 5 分钟</div>`;
+    entries.forEach(([k, v]) => { html += bar(k, v, gmax, 'acc', true); });
+  }
+
+  html += `<div class="frow" style="margin-top:2px"><span class="k"></span><span class="hint" style="flex:1">最大 lp ${lp.toFixed(3)} · 最大 sp ${sp.toFixed(3)} · 推理 ${nf(infer, 0)} 次</span></div>`;
+
+  box.innerHTML = html;
+  renderSysline();
+}
+
+function renderSysline() {
+  const mon = state.monitor || {};
+  const ws = mon.ws || {};
+  const eng = mon.engine || {};
+  const el = $('sysline');
+  const parts = [];
+  if (mon.memory_mb) parts.push(`内存 ${mon.memory_mb.toFixed(0)}MB`);
+  if (mon.goroutines) parts.push(`协程 ${mon.goroutines}`);
+  if (ws.connections !== undefined) parts.push(`WS ${ws.connections} 连 · ${ws.cached_symbols ?? '—'} 币`);
+  if (eng.running !== undefined) parts.push(eng.running ? '主循环开' : '主循环停');
+  if (mon.uptime) parts.push(mon.uptime);
+  el.innerHTML = parts.map((p) => `<span>${p}</span>`).join('');
+}
+
+/* ---------------- 成交 ---------------- */
+
+function renderTrades() {
+  const body = $('tradeBody');
+  const st = state.tradeStats;
+
+  if (st) {
+    $('tradeStat').textContent =
+      `全期 ${nf(st.total, 0)} 笔 · 胜率 ${st.win_rate}% · 累计 ${nf(st.pnl, 2)}U`;
+  }
+
+  if (!state.trades.length) {
+    body.innerHTML = `<tr><td colspan="6" class="empty">暂无成交</td></tr>`;
+    return;
+  }
+
+  body.innerHTML = state.trades.slice(0, 14).map((t) => {
+    const pnl = parseFloat(t.pnl);
+    const pp = parseFloat(t.pnl_pct);
+    const isShort = t.side === 'sell';
+    const tstr = (t.exit_time || '').replace(/^20\d\d-/, '').slice(0, 14);
+    const reason = (t.close_reason || '').replace(/\(.*?\)/g, '').slice(0, 18);
+    return `<tr>
+      <td class="reason">${tstr}</td>
+      <td>${(t.symbol || '').replace('-USDT-SWAP', '')}</td>
+      <td><span class="side ${isShort ? 'short' : 'long'}" style="font-size:10.5px">${isShort ? '空' : '多'}</span></td>
+      <td class="r ${cls(pnl)}">${nf(pnl, 2)}</td>
+      <td class="r ${cls(pp)}">${pct(pp, 2)}</td>
+      <td class="reason">${reason}</td>
+    </tr>`;
+  }).join('');
+}
+
+/* ---------------- 日志 ---------------- */
+
+const RE_T = /^\[(\d{2}:\d{2}:\d{2})\]\s?(.*)$/;
+
+function logClass(line) {
+  if (/\[ERROR\]|\[FATAL\]|panic|失败:/.test(line)) return 'err';
+  if (/\[WARN/.test(line)) return 'warn';
+  if (/🟢🟢|观察·满足|开仓·占床|结算|止盈/.test(line)) return 'good';
+  if (/\[影子/.test(line)) return 'shadow';
+  if (/\[排序后\]|\[信号\]|\[扫描摘要\]|\[开仓\]|\[平仓\]/.test(line)) return 'sig';
+  if (/看门狗/.test(line)) return 'patrol';
+  return '';
+}
+
+function passFilter(line) {
+  const f = state.logFilter;
+  if (f === 'all') return true;
+  if (f === 'err') return /\[ERROR\]|\[WARN/.test(line);
+  if (f === 'shadow') return /影子/.test(line);
+  if (f === 'sig') return /\[排序后\]|\[信号\]|观察·满足|开仓|平仓|扫描摘要/.test(line);
+  return true;
+}
+
+function renderLogs() {
+  if (state.logPaused) return;
+  const box = $('log');
+  const rows = state.logs.filter(passFilter).slice(-260);
+
+  const key = rows.length + '|' + (rows[rows.length - 1] || '');
+  if (key === state.lastLogKey) return;
+  state.lastLogKey = key;
+
+  box.innerHTML = rows.map((raw) => {
+    const m = raw.match(RE_T);
+    const t = m ? m[1] : '';
+    const txt = m ? m[2] : raw;
+    return `<div class="ln ${logClass(raw)}"><span class="t">${t}</span> ${escapeHtml(txt)}</div>`;
+  }).join('');
+
+  box.scrollTop = box.scrollHeight;
+}
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+/* ---------------- 数据刷新 ---------------- */
+
+const RE_SHADOW = /\[影子账户\] 权益\$([\d.]+) \(浮动([+-][\d.]+), 保证金\$([\d.]+), 已结算\$([\d.]+)\) \| 持仓(\d+)\/(\d+) \[(.*?)\] \| 累计(\d+)笔 合计([+-][\d.]+)% PF([\d.]+) 胜率([\d.]+)%/;
+
+function shadowFromLogs() {
+  for (let i = state.logs.length - 1; i >= 0; i--) {
+    const m = state.logs[i].match(RE_SHADOW);
+    if (!m) continue;
+    const positions = [];
+    const reP = /([A-Z0-9]+-USDT-SWAP)([+-][\d.]+)%\/([+-][\d.]+)U (\d+)x\$([\d.]+)/g;
+    let pm;
+    while ((pm = reP.exec(m[7])) !== null) {
+      positions.push({
+        symbol: pm[1], side: 'sell',
+        pnlPct: parseFloat(pm[2]), pnlUSD: parseFloat(pm[3]),
+        lever: +pm[4], margin: parseFloat(pm[5]),
+      });
+    }
+    return {
+      liveEquity: parseFloat(m[1]),
+      unrealized: parseFloat(m[2]),
+      marginUsed: parseFloat(m[3]),
+      equity: parseFloat(m[4]),
+      n: +m[5], maxPos: +m[6],
+      closed: +m[8], sumPct: parseFloat(m[9]),
+      pf: parseFloat(m[10]), wr: parseFloat(m[11]),
+      positions,
+      partial: true,
+    };
+  }
+  return null;
+}
+
+async function refreshFast() {
+  try {
+    const [status, logs] = await Promise.all([
+      get('/api/autotrade/status'),
+      get('/api/autotrade/log?lines=400').catch(() => ({ logs: [] })),
+    ]);
+    state.status = status;
+    state.running = !!status.running;
+    state.mode = status.mode || '—';
+    if (Array.isArray(logs.logs)) state.logs = logs.logs;
+
+    // 影子: 优先结构化接口, 404 时回退解析日志
+    if (state.shadowApiOK) {
+      try {
+        state.shadow = await get('/api/shadow');
+        state.observe = !!state.shadow.observeOnly;
+      } catch (e) {
+        state.shadowApiOK = false;
+      }
+    }
+    if (!state.shadowApiOK) {
+      state.shadow = shadowFromLogs() || state.shadow;
+      if (state.shadow) state.observe = state.shadow.n !== undefined;
+    }
+  } catch (e) {
+    state.running = null;
+  }
+
+  renderHeader();
+  renderKPI();
+  renderPositions();
+  renderFunnel();
+  renderLogs();
+}
+
+async function refreshSlow() {
+  try {
+    state.monitor = await get('/api/monitor/stats');
+  } catch (e) {}
+  try {
+    const t = await get('/api/trades?limit=15');
+    state.trades = t.trades || [];
+  } catch (e) {}
+  try {
+    state.tradeStats = await get('/api/trades/stats');
+  } catch (e) {}
+  renderTrades();
+  renderSysline();
+}
+
+/* ---------------- 操作 ---------------- */
+
+$('btnStart').addEventListener('click', async () => {
+  const s = state.status || {};
+  $('btnStart').disabled = true;
+  try {
+    await post('/api/autotrade/start', {
+      mode: s.mode || 'live',
+      symbols: [],
+      scanAll: false,
+      leverage: String(s.leverage_intent || 10),
+      marginMode: 'isolated',
+    });
+  } catch (e) {
+    alert('启动失败: ' + e.message);
+  }
+  setTimeout(refreshFast, 600);
+});
+
+$('btnStop').addEventListener('click', async () => {
+  $('btnStop').disabled = true;
+  try {
+    await post('/api/autotrade/stop', {});
+  } catch (e) {
+    alert('停止失败: ' + e.message);
+  }
+  setTimeout(refreshFast, 600);
+});
+
+document.querySelectorAll('.chip[data-f]').forEach((el) => {
+  el.addEventListener('click', () => {
+    document.querySelectorAll('.chip[data-f]').forEach((x) => x.classList.remove('active'));
+    el.classList.add('active');
+    state.logFilter = el.dataset.f;
+    state.lastLogKey = '';
+    renderLogs();
+  });
+});
+
+$('btnPause').addEventListener('click', (e) => {
+  state.logPaused = !state.logPaused;
+  e.target.classList.toggle('active', state.logPaused);
+  e.target.textContent = state.logPaused ? '继续' : '暂停';
+  if (!state.logPaused) { state.lastLogKey = ''; renderLogs(); }
+});
+
+/* ---------------- 启动 ---------------- */
+
+refreshFast();
+refreshSlow();
+setInterval(refreshFast, 2000);
+setInterval(refreshSlow, 10000);

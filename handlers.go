@@ -33,6 +33,12 @@ func handleStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, eng.GetStatus())
 }
 
+// handleShadow 观察模式影子账户快照(只读): 权益/浮动/保证金/累计 + 逐仓明细。
+// [2026-10-29] 前端重做需要结构化数据, 免得再去正则解析 [影子账户] 日志行。
+func handleShadow(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, eng.ShadowReportJSON())
+}
+
 func handleStart(w http.ResponseWriter, r *http.Request) {
 	// 解析前端参数
 	var body struct {

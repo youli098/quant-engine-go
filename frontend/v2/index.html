@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="midnight">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>quant-engine · 战情板</title>
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <span class="dot" id="dot"></span>
+    <div class="brand-txt">
+      <div class="brand-name">quant-engine</div>
+      <div class="brand-sub"><span id="ver">—</span> · <span id="uptime">—</span></div>
+    </div>
+  </div>
+
+  <div class="badges">
+    <span class="badge" id="badgeRun">连接中…</span>
+    <span class="badge" id="badgeObserve">—</span>
+    <span class="badge ghost" id="badgeAcct">—</span>
+  </div>
+
+  <div class="actions">
+    <button class="btn" id="btnStart">启动</button>
+    <button class="btn danger" id="btnStop">停止</button>
+    <button class="btn icon" id="btnTheme" title="切换主题: 深夜/深色/浅色">🌙 深夜</button>
+    <span class="clock" id="clock">--:--:--</span>
+  </div>
+</header>
+
+<main>
+
+  <!-- 四个大数字 -->
+  <section class="hero">
+    <div class="kpi accent">
+      <div class="kpi-label">影子实时权益 <span class="tag">观察</span></div>
+      <div class="kpi-value" id="shLive">—</div>
+      <div class="kpi-sub"><span id="shFloat" class="flat">—</span> 浮动 · 已结算 <span id="shSettled">—</span></div>
+    </div>
+
+    <div class="kpi">
+      <div class="kpi-label">影子战绩</div>
+      <div class="kpi-value" id="shPf">—</div>
+      <div class="kpi-sub"><span id="shClosed">—</span> 笔 · 胜率 <span id="shWr">—</span> · 合计 <span id="shSum">—</span></div>
+    </div>
+
+    <div class="kpi">
+      <div class="kpi-label">持仓 / 保证金</div>
+      <div class="kpi-value" id="posCount">—</div>
+      <div class="kpi-sub">占用 <span id="posMargin">—</span> · 峰值权益 <span id="shPeak">—</span></div>
+    </div>
+
+    <div class="kpi">
+      <div class="kpi-label">真账户</div>
+      <div class="kpi-value" id="realEq">—</div>
+      <div class="kpi-sub">可用 <span id="realBal">—</span> · 扫描 <span id="scanSyms">—</span> 币</div>
+    </div>
+  </section>
+
+  <!-- 持仓 + 漏斗 -->
+  <section class="grid g-83">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>持仓监控</h2>
+        <span class="hint" id="posHint">—</span>
+      </div>
+      <div class="pos-list" id="posList">
+        <div class="empty">等待数据…</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>扫描漏斗</h2>
+        <span class="hint">近 5 分钟</span>
+      </div>
+      <div class="funnel" id="funnel">
+        <div class="empty">等待扫描摘要…</div>
+      </div>
+      <div class="sysline" id="sysline"></div>
+    </div>
+  </section>
+
+  <!-- 成交 + 日志 -->
+  <section class="grid g-76">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>最近成交</h2>
+        <span class="hint" id="tradeStat">—</span>
+      </div>
+      <div class="table-wrap">
+        <table class="tbl" id="tradeTable">
+          <thead>
+            <tr><th>平仓时间</th><th>币种</th><th>方向</th><th class="r">盈亏</th><th class="r">%</th><th>原因</th></tr>
+          </thead>
+          <tbody id="tradeBody"><tr><td colspan="6" class="empty">—</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel log-panel">
+      <div class="panel-head">
+        <h2>引擎日志</h2>
+        <div class="tools">
+          <button class="chip active" data-f="all">全部</button>
+          <button class="chip" data-f="err">错误</button>
+          <button class="chip" data-f="sig">信号</button>
+          <button class="chip" data-f="shadow">影子</button>
+          <button class="chip" id="btnPause">暂停</button>
+        </div>
+      </div>
+      <div class="log" id="log"><div class="empty">等待日志…</div></div>
+    </div>
+  </section>
+
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

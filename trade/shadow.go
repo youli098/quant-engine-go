@@ -472,6 +472,14 @@ func (e *Executor) ShadowEquityOr(_ float64) float64 {
 	return eq
 }
 
+// ShadowStartEquity 影子账户起始本金(前端算 +x% 用)。
+func (e *Executor) ShadowStartEquity() float64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.shadowAcctLocked()
+	return e.shadowStartEq
+}
+
 // saveShadowLocked 落盘影子账户。调用方必须已持 e.mu。
 func (e *Executor) saveShadowLocked() {
 	st := shadowStateJSON{StartEquity: e.shadowStartEq, Equity: e.shadowEquity, Peak: e.shadowPeak,
