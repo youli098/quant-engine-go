@@ -13,6 +13,7 @@ import (
 	"quant-engine/internal/config"
 	"quant-engine/internal/contract"
 	"quant-engine/internal/risk"
+	"quant-engine/internal/strategies/extreme_dip_long"
 	"quant-engine/internal/strategies/funding_short"
 	"quant-engine/internal/strategies/lgb_long"
 	"quant-engine/internal/strategies/lgb_long_r12"
@@ -30,7 +31,9 @@ type V2Bridge struct {
 	r12     *lgb_long_r12.Strategy
 	lr      *lr_short.Strategy
 	lrl     *lr_long.Strategy // [X21 2026-10-22] LR兼职做多 (0.65-0.90带, SL16/TP24/180min)
-	pipe    *risk.Pipeline
+	// edl [10-29] BTC 极端崩盘接刀做多 (低频事件腿, 一年5-6次)。与 lrl 完全独立: 有信号时优先返回。
+	edl  *extreme_dip_long.Strategy
+	pipe *risk.Pipeline
 	// riskCfg [P1-D 2026-10-21] 构造时固化的 gates→risk.Config(与 pipe 同源)。
 	//   Phase2 方向配额复查(max_long_pos / short_dyn_*)从此透传 —— 与 Phase1 闸同一真源,
 	//   不给 engine 开第二配置通道(双结构体双源漂移教训)。
@@ -69,6 +72,11 @@ type V2Bridge struct {
 	btc6Mu  sync.RWMutex
 	btc6Pct float64
 	btc6OK  bool
+	// [10-29 extreme_dip_long] BTC 24h 涨跌幅(百分点, engine/btc_trend.go refreshBtc24h 灌入)。
+	//   ok=false(预热/拉取失败) → 该策略 fail-closed 不出单 (数据盲区不接刀)。
+	btc24Mu  sync.RWMutex
+	btc24Pct float64
+	btc24OK  bool
 
 	// [S3 2026-10-01] 每币30d趋势供给器 (engine.coinTrendBook 注入)。
 	coinTrendFn func(sym string) (float64, bool)
@@ -142,6 +150,16 @@ func (b *V2Bridge) SetBtc6h(pct float64, ok bool) {
 	b.btc6Mu.Unlock()
 }
 
+// SetBtc24h [10-29] BTC 24h 涨跌幅(百分点) 注入 — engine.refreshBtc24h 调用。
+func (b *V2Bridge) SetBtc24h(pct float64, ok bool) {
+	if b == nil {
+		return
+	}
+	b.btc24Mu.Lock()
+	b.btc24Pct, b.btc24OK = pct, ok
+	b.btc24Mu.Unlock()
+}
+
 // g1ConsensusMin [E34] LR 共识门槛: 副模型 p_up 必须 >= 此值才放多单 ("必须赞成", 非"不反对")。
 const g1ConsensusMin = 0.6
 
@@ -151,7 +169,7 @@ const g1ConsensusMin = 0.6
 //	① 北京 21-23 点禁多 (E19 分桶: 21-23 多单n=63全亏, PF<1)
 //	② BTC30d 涨段才开多 (只涨段; 未知 fail-closed)
 //	③ LR 双模型共识 p_up>=0.6 (g1ConsensusMin, E34 "必须赞成"; 两模型特征独立, 共识降错误相关)
-func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool, exemptBtc30d bool) string {
+func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool, exemptBtc30d bool, exemptConsensus bool) string {
 	// [X25 归因 2026-10-22] exemptBtc30d: LR兼职做多腿豁免 BTC30d 涨段闸 (逐闸回测: 该闸挡掉的
 	//   单合计+411pp/+29bp每笔且两时代同向 = 砍"跌日反弹"正肉 → 仅对 lr_long 豁免; 21-23/共识照查。
 	// [P3 边缘注] 21-23 闸按【bar Ts】的小时判定 (nowMs=最后已收盘 5m bar 的 Ts), 不是墙钟:
@@ -172,6 +190,11 @@ func (b *V2Bridge) g1LongBlock(nowMs int64, lrP float64, lrOK bool, exemptBtc30d
 		if chg <= 0 {
 			return fmt.Sprintf("BTC30d非涨段(%+.2f%%) 只涨段开多", chg*100)
 		}
+	}
+	// [10-29 extreme_dip_long] 崩盘接刀腿豁免 LR 共识: 极端崩盘时 LR 必然看空(p_up 低),
+	//   照查共识该腿永不触发(等于没接)。21-22 禁多闸仍保留(时段是独立风险, 不豁免)。
+	if exemptConsensus {
+		return ""
 	}
 	if !lrOK {
 		return "LR共识缺失(同bar未出分) fail-closed"
@@ -286,6 +309,28 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 		b.funding = funding_short.New(s.Thr, e, nil)
 		logInfo("v2-bridge", "[v2桥] funding_short 就绪 thr=%.4f (含边界>=) SL=%.1f×ATR TP=%.1f×ATR hold=%dmin — 费率>=%0.2f%%/8h做空",
 			s.Thr, e.SLAtr, e.TPAtr, e.MaxHoldMin, s.Thr*100)
+	}
+	// [10-29 extreme_dip_long] BTC 极端崩盘接刀做多 — 低频事件腿(一年5-6次机会)。
+	//   回测(OKX 3年 479币): 前20大 + BTC24h<=-8% + 持13h + SL25%(触发率0.1%≈不设止损)
+	//     → 全期 1341笔 每笔+3.275% 胜率70% | 验证段(2026-01-15后) 349笔 +3.229% 胜率66%
+	//       剔除最好5笔后仍 +2.96% (非肥尾) | 阈值/持有邻域双单调 (-6→-10% / 96→192根)
+	//   池子是这个策略的核心: 同形态套全池 419币 = 每笔 -0.59%(小币接刀是毒), 前20大 +3.23%。
+	//   几何: 用固定百分比而非 ATR 倍数 —— sl_atr/tp_atr 配天文数字(1e6), 由 sl_cap_pct 钳出
+	//     SL=25%, TP>=999 走"不挂止盈"分支; 杠杆由 openLeverageCap 自动落 3.2x
+	//     (100/(25/0.85+300*mmr)), 强平距 32.8% > MAE 最坏 26.8%。
+	if s := cfg.Strategies["extreme_dip_long"]; s.Enabled {
+		e := contract.ExecParams{
+			SLAtr: s.Exec.SLAtr, SLCapPct: s.Exec.SLCapPct, TPAtr: s.Exec.TPAtr,
+			MaxHoldMin: s.Exec.MaxHoldMin, StakePct: cfg.Account.StakePct,
+		}
+		st := extreme_dip_long.New(s.Thr, s.Pool, int64(s.Exec.CooldownMin)*60000, e)
+		if !st.Enabled() {
+			logError("v2-bridge", "[v2桥] extreme_dip_long 池为空(pool 未配或全拼错) → 该腿永不生效(fail-closed)")
+		} else {
+			b.edl = st
+			logWarn("v2-bridge", "[v2桥] extreme_dip_long 就绪 BTC24h<=%.1f%% 池=%d币 SL=%.0f%%(cap) TP>=999(不挂) hold=%dmin 冷却=%dmin — 极端崩盘接刀做多",
+				s.Thr, st.PoolSize(), s.Exec.SLCapPct, s.Exec.MaxHoldMin, s.Exec.CooldownMin)
+		}
 	}
 	if s := cfg.Strategies["lgb_long"]; s.Enabled {
 		e := contract.ExecParams{
@@ -639,7 +684,10 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 	b.feedRegime(symbol, eval)
 	b.btcMu.RLock()
 	btcChg, btcOK := b.btcChg, b.btcOK
-	btc6Pct, btc6OKv := b.btc6Pct, b.btc6OK    // [10-22] 山寨阴跌闸输入
+	btc6Pct, btc6OKv := b.btc6Pct, b.btc6OK // [10-22] 山寨阴跌闸输入
+	b.btc24Mu.RLock()
+	btc24Pct, btc24OKv := b.btc24Pct, b.btc24OK // [10-29] 极端崩盘接刀输入
+	b.btc24Mu.RUnlock()
 	btcER3v, btcER3OKv := b.btcER3, b.btcER3OK // [10-22 招二形态闸] 市场形态输入
 	b.btcMu.RUnlock()
 	coinChg, coinOK := 0.0, false
@@ -662,6 +710,8 @@ func (b *V2Bridge) buildCtx(symbol string, currentPrice float64, eval, c1H, c4H 
 		Btc30dOK:        btcOK,
 		Btc6hPct:        btc6Pct,
 		Btc6hOK:         btc6OKv,
+		Btc24hPct:       btc24Pct,
+		Btc24hOK:        btc24OKv,
 		BtcER3:          btcER3v,
 		BtcER3OK:        btcER3OKv,
 		StockBreadth24h: sbVal,
@@ -699,6 +749,14 @@ func (b *V2Bridge) lrConsensus(sigL *contract.Signal, lrP float64, lrOK bool) (f
 //	与现役回测口径(几何/阈值/时段全不同)不符的旧多头腿。故删回退: lrl 缺席 → logWarn 拒绝, 不猜不补。
 //	行为影响: 仅砍掉"配置复活僵尸腿"这一条非法路径; 现役配置(lr_long 启用)零变化。
 func (b *V2Bridge) evalLong(ctx contract.MarketCtx) *contract.Signal {
+	// [10-29 extreme_dip_long] 极端崩盘接刀优先: 一年 5-6 次的高置信事件腿, 与 lr_long 常态带制腿
+	//   逻辑完全独立(不同触发条件/不同几何/不同持有期)。未启用(enabled=false)时零影响 ——
+	//   下面原路径逐字不变。
+	if b.edl != nil && b.edl.Enabled() {
+		if sig := b.edl.Evaluate(ctx); sig != nil {
+			return sig
+		}
+	}
 	if b.lrl == nil {
 		logWarnThrottled("v2-lrl-nil", 30*time.Minute, "v2-bridge",
 			"[v2桥] lr_long 未加载, 多头侧拒绝出单(僵尸回退已删: lgb_long/lgb_long_r12 不再接替)")
@@ -750,7 +808,8 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	// [U3 2026-10-01] 多头三闸不变 (21-23禁/BTC30d涨段/LR共识) — 多头裁判维持BTC (E28隔离变量口径)
 	if sigL != nil {
 		cP, cOK := b.lrConsensus(sigL, lrP, lrPOK) // [P0-7] lr 缺失 → score 自证放行, 不得硬依赖 lr 实例
-		if why := b.g1LongBlock(nowMs, cP, cOK, sigL.Strategy == "lr_long"); why != "" {
+		isEDL := sigL.Strategy == "extreme_dip_long"
+		if why := b.g1LongBlock(nowMs, cP, cOK, sigL.Strategy == "lr_long", isEDL); why != "" {
 			logInfo("v2-bridge", "[G1多闸] %s 拦截: %s", symbol, why)
 			sigL = nil
 		}

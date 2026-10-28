@@ -853,6 +853,8 @@ func (e *Engine) mainLoop() {
 			e.refreshBtcTrend()
 			// [10-22 山寨阴跌闸] BTC 6h 涨跌幅簿 (内部1分钟节流, 单请求)
 			e.refreshBtc6h()
+			// [10-29 extreme_dip_long] BTC 24h 涨跌幅簿 (5分钟节流, 单请求)
+			e.refreshBtc24h()
 			// [S3 2026-10-01] 每币30d趋势簿轮询 (每分钟2币, 全池≈3.5h一轮)
 			e.refreshCoinTrends()
 		}

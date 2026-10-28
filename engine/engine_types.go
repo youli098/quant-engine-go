@@ -23,22 +23,22 @@ func envFloat(key string, def float64) float64 {
 
 // Engine 量化引擎主类
 type Engine struct {
-	audit               *AuditLogger // 交易审计日志
-	mu                  sync.RWMutex
-	running             bool
-	client              *okx.Client
-	frontendWS          *FrontendWSServer
-	ws                  *WSManager
-	sigEngine           *signal.Engine
-	strategyRouter      *signal.StrategyRouter // 策略路由器(根据市场状态选策略)
-	v2Bridge            *V2Bridge              // [架构接线] v2 可插拔策略桥; 非 nil 时优先于 strategyRouter.Evaluate
-	executor            *trade.Executor
-	symbols             []string
-	allSymbols          []string // OKX全量可交易SWAP合约(实盘~453), 前端"全选"扫描全部币用
-	maxPos              int
-	leverage            int
-	fee                 float64
-	marginPerPosPct     float64 // [P1-5 已弃用] 原每仓目标保证金占总权益比例（config: margin_per_pos_pct）。
+	audit           *AuditLogger // 交易审计日志
+	mu              sync.RWMutex
+	running         bool
+	client          *okx.Client
+	frontendWS      *FrontendWSServer
+	ws              *WSManager
+	sigEngine       *signal.Engine
+	strategyRouter  *signal.StrategyRouter // 策略路由器(根据市场状态选策略)
+	v2Bridge        *V2Bridge              // [架构接线] v2 可插拔策略桥; 非 nil 时优先于 strategyRouter.Evaluate
+	executor        *trade.Executor
+	symbols         []string
+	allSymbols      []string // OKX全量可交易SWAP合约(实盘~453), 前端"全选"扫描全部币用
+	maxPos          int
+	leverage        int
+	fee             float64
+	marginPerPosPct float64 // [P1-5 已弃用] 原每仓目标保证金占总权益比例（config: margin_per_pos_pct）。
 	//   [P2-⑥ 2026-10-21 口径修正] 现役真实 sizing 口径 = 权益×0.5×scoreFactor×balanceFactor,
 	//   再被"权益/槽数×0.95"单仓封顶钳制(engine_scan.go maxPerPos) —— **不是** StakePct 0.10
 	//   (account.stake_pct 只是 config 声明值, 未参与现役计算)。本字段不再参与计算, 仅为兼容保留。
@@ -61,7 +61,8 @@ type Engine struct {
 	_cache5mTs          int64
 	cache1H             map[string][]okx.Candle // 1H K线缓存（方向判断用, 与回测器 cDir=c1 同源: recentUp/Down 走1H闭合）
 	btcTrend            btcTrendBook            // [G1] BTC 30天因果趋势簿 (btc_trend.go)
-	btc6h               btc6hBook              // [10-22] BTC 6h 涨跌幅簿 (longCrashGate 用)
+	btc6h               btc6hBook               // [10-22] BTC 6h 涨跌幅簿 (longCrashGate 用)
+	btc24h              btc6hBook               // [10-29] BTC 24h 涨跌幅簿 (extreme_dip_long 用)
 	coinTrend           coinTrendBook           // [S3] 每币30天因果趋势簿 (coin_trend.go)
 	_cache1HMu          sync.RWMutex
 	_cache1HTs          int64
@@ -155,14 +156,14 @@ type Engine struct {
 		obi         float64
 	}
 	// [P2-10 告警埋点] 数据新鲜度/信号频率/单日亏损告警状态。只打日志, 绝不触发任何交易动作。
-	alertConfig  alertCfg   // [P2-14] vol_target_sizing 开关 + 日亏损告警阈值(config.json/env)
-	alertMu      sync.Mutex // 保护信号频率窗口状态(scan goroutine 与主循环并发)
-	sigHourStart time.Time  // 当前信号计数小时窗口起点
-	sigHourTick  time.Time  // 上次告警检查时间(用于停机空窗检测)
-	sigHourCount int        // 当前小时过线信号数
-	sigHourHist  []float64  // 滑动窗口: 最近24个整小时的信号数(自适应均值基准, 不硬编码)
+	alertConfig  alertCfg             // [P2-14] vol_target_sizing 开关 + 日亏损告警阈值(config.json/env)
+	alertMu      sync.Mutex           // 保护信号频率窗口状态(scan goroutine 与主循环并发)
+	sigHourStart time.Time            // 当前信号计数小时窗口起点
+	sigHourTick  time.Time            // 上次告警检查时间(用于停机空窗检测)
+	sigHourCount int                  // 当前小时过线信号数
+	sigHourHist  []float64            // 滑动窗口: 最近24个整小时的信号数(自适应均值基准, 不硬编码)
 	sigSeen      map[string]time.Time // [2026-09-30] 信号去重: (币|方向)→上次放行时刻(同信号30秒重发曾灌水频率告警54/h)
-	sigZeroRun   int        // 连续0信号的完整小时数
+	sigZeroRun   int                  // 连续0信号的完整小时数
 	// [日亏熔断 2026-10-12] 当日(CST)已实现盈亏快照(60s 缓存): [告警]与[熔断]共用一次 DB 查询。
 	//   原 alertLossChk 节流字段并入本缓存(查询节流即缓存 TTL), 死字段删除。
 	dayPnlMu  sync.Mutex

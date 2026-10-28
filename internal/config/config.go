@@ -16,15 +16,17 @@ type Exec struct {
 	SLCapPct   float64 `json:"sl_cap_pct"`
 	TPAtr      float64 `json:"tp_atr"`
 	MaxHoldMin int     `json:"hold_min"`
+	// CooldownMin [10-29 extreme_dip_long] 同币事件去重窗口(分钟)。仅该策略读取, 0=默认240。
+	CooldownMin int `json:"cooldown_min"`
 }
 
 type Strat struct {
-	Enabled bool    `json:"enabled"`
-	Model   string  `json:"model"`
+	Enabled bool   `json:"enabled"`
+	Model   string `json:"model"`
 	// BlendPack [2026-10-27] 可选集成包路径(v4, 14维); 空=只用 Model 单模型
-	BlendPack string `json:"blend_pack"`
-	Side    string  `json:"side"`
-	Thr     float64 `json:"thr"`
+	BlendPack string  `json:"blend_pack"`
+	Side      string  `json:"side"`
+	Thr       float64 `json:"thr"`
 	// ThrHi [A方案 2026-10-01] 多单分数带上限: thr <= p < thr_hi 才开多 (0.85-0.90带=赚钱带,
 	//   拒 0.90+ 狂热尾巴)。0=无上限。仅 lgb_long_r12 使用。
 	ThrHi float64 `json:"thr_hi"`
@@ -35,7 +37,10 @@ type Strat struct {
 	ThrUp float64 `json:"thr_up"`
 	// ThrStrong G1: 急跌段(池24h<-1%)放宽门槛 (p <= ThrStrong → sell, 含边界, conf>=0.65)。0=关闭。
 	ThrStrong float64 `json:"thr_strong"`
-	Exec      Exec    `json:"exec"`
+	// Pool [10-29 extreme_dip_long] 策略专属币池白名单(裸名或全名均可)。
+	//   仅 extreme_dip_long 读取; 其他策略留空即零影响。空池 = 该策略永不生效(fail-closed)。
+	Pool []string `json:"pool"`
+	Exec Exec     `json:"exec"`
 }
 
 type Account struct {

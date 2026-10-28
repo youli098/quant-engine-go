@@ -27,10 +27,11 @@ func trendFromDaily(ds []okx.Candle) (float64, bool) {
 }
 
 // btcERFromDaily [10-22 招二形态闸] 由日线算 Kaufman 趋势效率比 ER(n日)。纯函数, 无 IO。
-//   口径: |C_last - C_{last-n}| / Σ|C_i - C_{i-1}|, 只用 GetCandles 返回的【已收盘】日线
-//   (okx 客户端丢弃未收盘 bar, 与 trendFromDaily 同源同口径)。
-//   高 = 单边趋势(价格走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
-//   ER(1日) 数学恒等=1、ER(2日)≈1, 故 n 应 >=3 (3 日是滞后最小的可用窗口)。
+//
+//	口径: |C_last - C_{last-n}| / Σ|C_i - C_{i-1}|, 只用 GetCandles 返回的【已收盘】日线
+//	(okx 客户端丢弃未收盘 bar, 与 trendFromDaily 同源同口径)。
+//	高 = 单边趋势(价格走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
+//	ER(1日) 数学恒等=1、ER(2日)≈1, 故 n 应 >=3 (3 日是滞后最小的可用窗口)。
 func btcERFromDaily(ds []okx.Candle, n int) (float64, bool) {
 	if n < 2 || len(ds) < n+1 {
 		return 0, false
@@ -168,5 +169,48 @@ func (e *Engine) refreshBtc6h() {
 	}
 	if ok {
 		logInfo("engine", "[btc6h] 更新: %+.2f%% (5m %d根)", pct, len(cs))
+	}
+}
+
+// btc24hFrom5m [10-29 extreme_dip_long] 由 5m 已收盘 bar 算 BTC 24h 涨跌幅(百分点)。
+//
+//	口径与回测逐位一致: (close[t] / close[t-288] - 1) * 100, 288 = 24h / 5m。
+//	okx.Client.GetCandles 已丢弃未收盘 bar, 天然因果(与 btc6hFrom5m/trendFromDaily 同源)。
+func btc24hFrom5m(cs []okx.Candle) (float64, bool) {
+	if len(cs) < 289 {
+		return 0, false
+	}
+	last := cs[len(cs)-1].Close
+	ref := cs[len(cs)-1-288].Close
+	if last <= 0 || ref <= 0 {
+		return 0, false
+	}
+	return (last/ref - 1) * 100, true
+}
+
+const btc24hRefreshMs = 5 * 60 * 1000 // 5分钟刷一次 (5m bar 收一根才可能变值)
+
+// refreshBtc24h 拉 BTC 5m 更新 24h 簿并推给 v2 桥。失败保留旧值(下轮立即重试)。
+//
+//	[b] 极端崩盘接刀做多的唯一输入: 拿不到就不出单(策略侧 fail-closed), 绝不猜。
+func (e *Engine) refreshBtc24h() {
+	e.btc24h.mu.RLock()
+	last := e.btc24h.last
+	e.btc24h.mu.RUnlock()
+	if last > 0 && time.Now().UnixMilli()-last < btc24hRefreshMs {
+		return
+	}
+	cs, err := e.client.GetCandles("BTC-USDT-SWAP", "5m", 300)
+	if err != nil || len(cs) == 0 {
+		logError("engine", "[btc24h] 5m拉取失败(保留旧值): err=%v n=%d", err, len(cs))
+		return
+	}
+	pct, ok := btc24hFrom5m(cs)
+	e.btc24h.update(pct, ok)
+	if e.v2Bridge != nil {
+		e.v2Bridge.SetBtc24h(pct, ok)
+	}
+	if ok {
+		logInfo("engine", "[btc24h] 更新: %+.2f%% (5m %d根)", pct, len(cs))
 	}
 }

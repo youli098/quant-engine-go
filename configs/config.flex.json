@@ -71,6 +71,40 @@
         "tp_atr": 24,
         "hold_min": 180
       }
+    },
+    "extreme_dip_long": {
+      "enabled": true,
+      "side": "buy",
+      "thr": -8.0,
+      "pool": [
+        "ETH",
+        "BTC",
+        "ZEC",
+        "SOL",
+        "XRP",
+        "NEAR",
+        "DOGE",
+        "PUMP",
+        "HYPE",
+        "WLD",
+        "STRK",
+        "SUI",
+        "UNI",
+        "PEPE",
+        "FIL",
+        "SAND",
+        "TRUMP",
+        "ENA",
+        "ONDO",
+        "AKE"
+      ],
+      "exec": {
+        "sl_atr": 1000000,
+        "sl_cap_pct": 25,
+        "tp_atr": 1000000,
+        "hold_min": 780,
+        "cooldown_min": 240
+      }
     }
   },
   "gates": {

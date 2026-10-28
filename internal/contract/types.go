@@ -105,6 +105,12 @@ type MarketCtx struct {
 	//   Btc6hOK=false = 未知(预热/拉取失败) → longCrashGate fail-open(不拦), 与 StockBreadthOK 同惯例。
 	Btc6hPct float64
 	Btc6hOK  bool
+	// Btc24hPct BTC 24h 涨跌幅(百分点, 最近【已完成】5m bar 对 288 根前) [10-29 extreme_dip_long]。
+	//   用途: 极端崩盘接刀做多的唯一触发条件 (<= -8.0 才开多)。
+	//   Btc24hOK=false = 未知(预热/拉取失败) → 该策略 fail-closed 不出单
+	//   (低频高置信形态, 宁可错过一次崩盘也不在数据盲区接刀)。
+	Btc24hPct float64
+	Btc24hOK  bool
 	// BtcER3 BTC 日线 Kaufman 趋势效率比 ER(3日), 0~1 [10-22 招二形态闸 longRegimeGate]。
 	//   口径: |C_t - C_{t-3}| / Σ|日间变动|, 只用【已收盘】日线(OKX GetCandles 丢未收盘 bar)。
 	//   高 = 单边趋势(走得直); 低 = 来回震荡(走了很多路但净位移≈0)。
