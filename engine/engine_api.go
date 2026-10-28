@@ -701,91 +701,145 @@ func (e *Engine) GetStatus() map[string]interface{} {
 	}
 }
 
-// ShadowReportJSON 观察模式影子账户快照(结构化 JSON, 供前端 /api/shadow)。
+// posView 单个持仓的前端视图(影子仓与实盘仓共用同一套字段)。
 //
-// 与 [影子账户] 日志行同源(ShadowSnapshot), 但补齐日志里没有的字段:
-// 入场价/现价/名义/SL·TP 价格与百分比/TRAIL 最优价与是否上膛/持仓时长/保证金。
-// 注意: equity = 已结算权益(不含浮动), liveEquity = equity + unrealized(用户口径的"实时权益")。
-func (e *Engine) ShadowReportJSON() map[string]interface{} {
-	out := map[string]interface{}{"observeOnly": trade.IsObserveOnly()}
+// 价格 cur 缺失(WS 断流/币太冷)时 pnl 记 0 而不是猜 —— 与 ShadowSnapshot 的口径一致。
+func (e *Engine) posView(sym string, p *trade.Position, cur float64) map[string]interface{} {
+	notional := p.Size * p.EntryPrice * p.CtVal
+	var pnlPct, pnlUSD float64
+	if cur > 0 && p.EntryPrice > 0 {
+		if p.Side == "buy" {
+			pnlPct = (cur/p.EntryPrice - 1) * 100
+		} else {
+			pnlPct = (1 - cur/p.EntryPrice) * 100
+		}
+		pnlUSD = pnlPct / 100 * notional
+	}
+	slPct, tpPct := 0.0, 0.0
+	if p.EntryPrice > 0 {
+		if p.Side == "buy" {
+			if p.StopLoss > 0 {
+				slPct = (1 - p.StopLoss/p.EntryPrice) * 100
+			}
+			if p.TakeProfit > 0 {
+				tpPct = (p.TakeProfit/p.EntryPrice - 1) * 100
+			}
+		} else {
+			if p.StopLoss > 0 {
+				slPct = (p.StopLoss/p.EntryPrice - 1) * 100
+			}
+			if p.TakeProfit > 0 {
+				tpPct = (1 - p.TakeProfit/p.EntryPrice) * 100
+			}
+		}
+	}
+	heldMin := 0
+	if !p.FilledAt.IsZero() {
+		heldMin = int(time.Since(p.FilledAt).Minutes())
+	}
+	margin := p.ShadowMargin
+	if margin <= 0 && p.Leverage > 0 {
+		margin = notional / float64(p.Leverage) // 实盘仓没有常驻保证金字断, 按 名义/杠杆 还原
+	}
+	return map[string]interface{}{
+		"symbol": sym, "side": p.Side, "shadow": p.Shadow,
+		"entry": p.EntryPrice, "price": cur,
+		"pnlPct": pnlPct, "pnlUSD": pnlUSD, "highestPnl": p.HighestPnl,
+		"size": p.Size, "ctVal": p.CtVal, "notional": notional,
+		"margin": margin, "lever": p.Leverage,
+		"sl": p.StopLoss, "tp": p.TakeProfit, "slPct": slPct, "tpPct": tpPct,
+		"holdMin": heldMin, "holdMaxMin": p.HoldMaxMin,
+		"trailBest": p.TrailBest, "trailArmed": p.TrailArmed,
+		"entryTime": p.FilledAt.Format("01-02 15:04"),
+	}
+}
+
+// PositionsReportJSON 账户/持仓总快照(前端主数据源, GET /api/positions)。
+//
+//	观察模式: positions 全是影子仓, shadow 块是主口径;
+//	实盘模式: positions 是真实仓位(本地 SL/TP/TRAIL 只有引擎知道, 交易所侧没有), shadow 块仅作观察期归档。
+//
+// 顶层 equity/balance 恒为真账户(OKX)口径, 由 SyncBalance 维护。
+func (e *Engine) PositionsReportJSON() map[string]interface{} {
+	observe := trade.IsObserveOnly()
+	mode := "live"
+	if atomic.LoadInt32(&e.demoMode) == 1 {
+		mode = "demo"
+	}
+	out := map[string]interface{}{
+		"observeOnly": observe,
+		"mode":        mode,
+		"equity":      e.getTotalEq(),
+		"balance":     e.getPaperBal(),
+	}
 	if e.executor == nil {
+		out["positions"] = []map[string]interface{}{}
 		return out
 	}
-	px := make(map[string]float64, 8)
-	for sym, p := range e.executor.GetPositions() {
-		if p == nil || !p.Shadow || p.EntryPrice <= 0 {
+
+	all := e.executor.GetPositions()
+	px := make(map[string]float64, len(all))
+	for sym, p := range all {
+		if p == nil || p.EntryPrice <= 0 {
 			continue
 		}
 		if md := e.freshPrice(sym); md != nil && md.Price > 0 {
 			px[sym] = md.Price
 		}
 	}
-	r := e.executor.ShadowSnapshot(px)
-	out["startEquity"] = e.executor.ShadowStartEquity()
-	out["equity"] = r.Equity
-	out["unrealized"] = r.Unrealized
-	out["liveEquity"] = r.Equity + r.Unrealized
-	out["marginUsed"] = r.Used
-	out["peak"] = e.executor.ShadowPeak()
-	out["n"] = r.N
-	out["maxPos"] = r.MaxPos
-	out["closed"] = r.Closed
-	out["sumPct"] = r.SumPct
-	out["pf"] = r.PF
-	out["wr"] = r.WR * 100
 
-	pos := make([]map[string]interface{}, 0, r.N)
-	for sym, p := range e.executor.GetPositions() {
-		if p == nil || !p.Shadow {
+	views := make([]map[string]interface{}, 0, len(all))
+	shadowViews := make([]map[string]interface{}, 0, len(all))
+	var realFloat float64
+	for sym, p := range all {
+		if p == nil {
 			continue
 		}
-		cur := px[sym]
-		notional := p.Size * p.EntryPrice * p.CtVal
-		var pnlPct, pnlUSD float64
-		if cur > 0 && p.EntryPrice > 0 {
-			if p.Side == "buy" {
-				pnlPct = (cur/p.EntryPrice - 1) * 100
-			} else {
-				pnlPct = (1 - cur/p.EntryPrice) * 100
-			}
-			pnlUSD = pnlPct / 100 * notional
+		v := e.posView(sym, p, px[sym])
+		views = append(views, v)
+		if p.Shadow {
+			shadowViews = append(shadowViews, v)
+		} else {
+			realFloat += v["pnlUSD"].(float64)
 		}
-		slPct, tpPct := 0.0, 0.0
-		if p.EntryPrice > 0 {
-			if p.Side == "buy" {
-				if p.StopLoss > 0 {
-					slPct = (1 - p.StopLoss/p.EntryPrice) * 100
-				}
-				if p.TakeProfit > 0 {
-					tpPct = (p.TakeProfit/p.EntryPrice - 1) * 100
-				}
-			} else {
-				if p.StopLoss > 0 {
-					slPct = (p.StopLoss/p.EntryPrice - 1) * 100
-				}
-				if p.TakeProfit > 0 {
-					tpPct = (1 - p.TakeProfit/p.EntryPrice) * 100
-				}
-			}
-		}
-		heldMin := 0
-		if !p.FilledAt.IsZero() {
-			heldMin = int(time.Since(p.FilledAt).Minutes())
-		}
-		pos = append(pos, map[string]interface{}{
-			"symbol": sym, "side": p.Side,
-			"entry": p.EntryPrice, "price": cur,
-			"pnlPct": pnlPct, "pnlUSD": pnlUSD,
-			"size": p.Size, "ctVal": p.CtVal, "notional": notional,
-			"margin": p.ShadowMargin, "lever": p.Leverage,
-			"sl": p.StopLoss, "tp": p.TakeProfit, "slPct": slPct, "tpPct": tpPct,
-			"holdMin": heldMin, "holdMaxMin": p.HoldMaxMin,
-			"trailBest": p.TrailBest, "trailArmed": p.TrailArmed,
-			"entryTime": p.FilledAt.Format("01-02 15:04"),
-		})
 	}
-	sort.Slice(pos, func(i, j int) bool { return pos[i]["symbol"].(string) < pos[j]["symbol"].(string) })
-	out["positions"] = pos
+	bySym := func(list []map[string]interface{}) {
+		sort.Slice(list, func(i, j int) bool { return list[i]["symbol"].(string) < list[j]["symbol"].(string) })
+	}
+	bySym(views)
+	bySym(shadowViews)
+
+	out["positions"] = views
+	out["realUnrealized"] = realFloat
+
+	// 影子账户汇总(与 [影子账户] 日志行、/api/shadow 同源)
+	sr := e.executor.ShadowSnapshot(px)
+	out["shadow"] = map[string]interface{}{
+		"startEquity": e.executor.ShadowStartEquity(),
+		"equity":      sr.Equity,
+		"unrealized":  sr.Unrealized,
+		"liveEquity":  sr.Equity + sr.Unrealized,
+		"marginUsed":  sr.Used,
+		"peak":        e.executor.ShadowPeak(),
+		"n":           sr.N,
+		"maxPos":      sr.MaxPos,
+		"closed":      sr.Closed,
+		"sumPct":      sr.SumPct,
+		"pf":          sr.PF,
+		"wr":          sr.WR * 100,
+		"positions":   shadowViews,
+	}
+	return out
+}
+
+// ShadowReportJSON 影子账户快照(/api/shadow, 兼容旧前端)。
+func (e *Engine) ShadowReportJSON() map[string]interface{} {
+	r := e.PositionsReportJSON()
+	out, ok := r["shadow"].(map[string]interface{})
+	if !ok {
+		return map[string]interface{}{"observeOnly": r["observeOnly"]}
+	}
+	out["observeOnly"] = r["observeOnly"]
 	return out
 }
 

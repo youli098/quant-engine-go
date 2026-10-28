@@ -39,6 +39,11 @@ func handleShadow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, eng.ShadowReportJSON())
 }
 
+// handlePositionsReport 账户+持仓总快照(影子/实盘同一套前端字段, 前端主数据源)。
+func handlePositionsReport(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, eng.PositionsReportJSON())
+}
+
 func handleStart(w http.ResponseWriter, r *http.Request) {
 	// 解析前端参数
 	var body struct {

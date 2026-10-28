@@ -197,6 +197,7 @@ main {
   letter-spacing: -.5px;
 }
 .kpi-sub { margin-top: 3px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tag.real { background: var(--acc-soft); color: var(--acc); border-color: color-mix(in srgb, var(--acc) 35%, var(--line)); }
 .tag {
   font-size: 10px; padding: 1px 6px; border-radius: 999px;
   background: var(--shadow-soft); color: var(--shadowc);
@@ -244,6 +245,7 @@ main {
   gap: 7px;
 }
 .pos.shadow { border-left: 3px solid var(--shadowc); }
+.pos.real { border-left: 3px solid var(--acc); }
 
 .pos-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .sym { font-weight: 650; font-size: 13.5px; letter-spacing: .2px; }

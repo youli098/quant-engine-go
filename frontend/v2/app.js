@@ -18,7 +18,9 @@ const state = {
   logs: [],
   logFilter: 'all',
   logPaused: false,
+  reportApiOK: true,
   shadowApiOK: true,
+  report: null,
   lastLogKey: '',
   lastRender: '',
 };
@@ -137,33 +139,67 @@ function renderHeader() {
 /* ---------------- KPI ---------------- */
 
 function renderKPI() {
-  const s = state.shadow || {};
+  const rep = state.report || {};
+  const s = state.shadow || rep.shadow || {};
   const st = state.status || {};
   const mon = state.monitor || {};
+  const ts = state.tradeStats || {};
+  const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
 
-  $('shLive').textContent = money(s.liveEquity);
-  $('shLive').className = 'kpi-value ' + cls(s.unrealized);
+  const realPos = (rep.positions || []).filter((x) => !x.shadow);
+  const realMargin = realPos.reduce((a, x) => a + (x.margin || 0), 0);
+  const float = observe ? (s.unrealized ?? 0) : (rep.realUnrealized ?? 0);
 
-  const f = $('shFloat');
-  f.textContent = usd(s.unrealized);
-  f.className = cls(s.unrealized);
+  // 卡1: 主权益
+  if (observe) {
+    $('k1Label').textContent = '影子实时权益';
+    $('k1Tag').textContent = '观察';
+    $('shLive').textContent = money(s.liveEquity);
+    $('k1Sub').innerHTML = `<span class="${cls(float)}">${usd(float)}</span> 浮动 · 已结算 ${money(s.equity)}`;
+  } else {
+    $('k1Label').textContent = '账户总权益';
+    $('k1Tag').textContent = '实盘';
+    $('shLive').textContent = money(rep.equity ?? st.totalEq);
+    $('k1Sub').innerHTML = `<span class="${cls(float)}">${usd(float)}</span> 浮动 · 可用 ${money(rep.balance ?? st.balance)}`;
+  }
+  $('shLive').className = 'kpi-value ' + cls(float);
 
-  $('shSettled').textContent = money(s.equity);
-  $('shPf').textContent = s.pf ? s.pf.toFixed(2) : '—';
-  $('shPf').className = 'kpi-value ' + (s.pf >= 1.2 ? 'up' : (s.pf && s.pf < 1 ? 'down' : ''));
+  // 卡2: 战绩(观察=影子 / 实盘=全期成交)
+  if (observe) {
+    $('k2Label').textContent = '影子战绩';
+    $('shPf').textContent = s.pf ? s.pf.toFixed(2) : '—';
+    $('shPf').className = 'kpi-value ' + (s.pf >= 1.2 ? 'up' : (s.pf && s.pf < 1 ? 'down' : ''));
+    $('k2Sub').innerHTML = `${s.closed ?? '—'} 笔 · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'} · 合计 <span class="${cls(s.sumPct)}">${s.sumPct == null ? '—' : pct(s.sumPct, 1)}</span>`;
+  } else {
+    $('k2Label').textContent = '实盘战绩 · 全期';
+    $('shPf').textContent = money(ts.pnl, 2);
+    $('shPf').className = 'kpi-value ' + cls(parseFloat(ts.pnl));
+    $('k2Sub').innerHTML = `${ts.total ?? '—'} 笔 · 胜率 ${ts.win_rate ?? '—'}% · 每笔 ${ts.total ? ((parseFloat(ts.pnl) / ts.total).toFixed(2)) : '—'}U`;
+  }
 
-  $('shClosed').textContent = s.closed ?? '—';
-  $('shWr').textContent = s.wr === undefined || s.wr === null ? '—' : s.wr.toFixed(1) + '%';
-  $('shSum').textContent = s.sumPct === undefined ? '—' : pct(s.sumPct, 1);
-  $('shSum').className = cls(s.sumPct);
+  // 卡3: 持仓/保证金
+  $('k3Label').textContent = '持仓 / 保证金';
+  const nPos = observe ? (s.n ?? (rep.positions || []).length) : realPos.length;
+  $('posCount').textContent = nPos + ' / ' + (s.maxPos ?? 4);
+  $('posCount').className = 'kpi-value';
+  if (observe) {
+    $('k3Sub').innerHTML = `占用 ${money(s.marginUsed)} · 峰值权益 ${money(s.peak)}`;
+  } else {
+    $('k3Sub').innerHTML = `占用 ${money(realMargin)} · 可用 ${money(rep.balance ?? st.balance)}`;
+  }
 
-  $('posCount').textContent = (s.n ?? st.positions ?? 0) + ' / ' + (s.maxPos ?? 4);
-  $('posMargin').textContent = money(s.marginUsed);
-  $('shPeak').textContent = money(s.peak);
-
-  $('realEq').textContent = money(st.totalEq, 2);
-  $('realBal').textContent = money(st.balance, 2);
-  $('scanSyms').textContent = st.symbols ?? '—';
+  // 卡4: 另一侧账户
+  if (observe) {
+    $('k4Label').textContent = '真账户';
+    $('realEq').textContent = money(rep.equity ?? st.totalEq, 2);
+    $('realEq').className = 'kpi-value';
+    $('k4Sub').innerHTML = `可用 ${money(rep.balance ?? st.balance, 2)} · 扫描 ${st.symbols ?? '—'} 币`;
+  } else {
+    $('k4Label').textContent = '影子账户 · 归档';
+    $('realEq').textContent = money(s.liveEquity);
+    $('realEq').className = 'kpi-value ' + cls(s.sumPct);
+    $('k4Sub').innerHTML = `观察期 ${s.closed ?? '—'} 笔 · PF ${s.pf ? s.pf.toFixed(2) : '—'} · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'}`;
+  }
 
   $('ver').textContent = mon.version || state.status?.version || ('—');
   $('uptime').textContent = fmtUptime(mon.uptime);
@@ -183,16 +219,20 @@ function fmtUptime(s) {
 /* ---------------- 持仓 ---------------- */
 
 function renderPositions() {
-  const s = state.shadow || {};
-  const list = s.positions || [];
+  const rep = state.report || {};
+  const s = state.shadow || rep.shadow || {};
+  const list = rep.positions || s.positions || [];
   const box = $('posList');
+  const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
+  const nSh = list.filter((x) => x.shadow).length;
+  const nReal = list.length - nSh;
 
   $('posHint').textContent = list.length
-    ? `${list.length} 个影仓 · 名义合计 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`
-    : (state.observe ? '观察模式 · 空仓' : '空仓');
+    ? `${list.length} 仓（影 ${nSh} / 实 ${nReal}）· 名义 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`
+    : (observe ? '观察模式 · 空仓' : '空仓');
 
   if (!list.length) {
-    box.innerHTML = `<div class="empty">当前空仓${state.observe ? ' · 影子账户等待信号' : ''}</div>`;
+    box.innerHTML = `<div class="empty">当前空仓${observe ? ' · 影子账户等待信号' : ' · 引擎等待信号'}</div>`;
     return;
   }
 
@@ -222,11 +262,12 @@ function renderPositions() {
     if (holdMax) meta.push(`持仓 <b>${hold}m</b> / ${holdMax}m`);
 
     return `
-      <div class="pos shadow">
+      <div class="pos ${p.shadow ? 'shadow' : 'real'}">
         <div class="pos-top">
           <span class="sym">${p.symbol.replace('-USDT-SWAP', '')}</span>
           <span class="side ${isShort ? 'short' : 'long'}">${isShort ? '空' : '多'}</span>
           <span class="lev">${p.lever}x</span>
+          <span class="tag ${p.shadow ? '' : 'real'}">${p.shadow ? '影子' : '实盘'}</span>
           <span class="spacer"></span>
           <span class="pnl ${cls(pn)}">${pct(pn, 2)}</span>
           <span class="pnlu ${cls(p.pnlUSD)}">${usd(p.pnlUSD)}</span>
@@ -319,7 +360,7 @@ function renderSysline() {
   if (mon.goroutines) parts.push(`协程 ${mon.goroutines}`);
   if (ws.connections !== undefined) parts.push(`WS ${ws.connections} 连 · ${ws.cached_symbols ?? '—'} 币`);
   if (eng.running !== undefined) parts.push(eng.running ? '主循环开' : '主循环停');
-  if (mon.uptime) parts.push(mon.uptime);
+  if (mon.uptime) parts.push(fmtUptime(mon.uptime).replace('uptime ', '运行 '));
   el.innerHTML = parts.map((p) => `<span>${p}</span>`).join('');
 }
 
@@ -446,18 +487,31 @@ async function refreshFast() {
     state.mode = status.mode || '—';
     if (Array.isArray(logs.logs)) state.logs = logs.logs;
 
-    // 影子: 优先结构化接口, 404 时回退解析日志
-    if (state.shadowApiOK) {
+    // 持仓/账户: /api/positions(影子+实盘通吃) → /api/shadow(旧) → 日志解析
+    if (state.reportApiOK) {
+      try {
+        state.report = await get('/api/positions');
+        state.shadow = state.report.shadow || state.shadow;
+        state.observe = !!state.report.observeOnly;
+      } catch (e) {
+        state.reportApiOK = false;
+      }
+    }
+    if (!state.reportApiOK && state.shadowApiOK) {
       try {
         state.shadow = await get('/api/shadow');
         state.observe = !!state.shadow.observeOnly;
+        state.report = { observeOnly: state.observe, shadow: state.shadow, positions: state.shadow.positions || [] };
       } catch (e) {
         state.shadowApiOK = false;
       }
     }
-    if (!state.shadowApiOK) {
+    if (!state.reportApiOK && !state.shadowApiOK) {
       state.shadow = shadowFromLogs() || state.shadow;
-      if (state.shadow) state.observe = state.shadow.n !== undefined;
+      if (state.shadow) {
+        state.observe = state.shadow.n !== undefined;
+        state.report = { observeOnly: state.observe, shadow: state.shadow, positions: state.shadow.positions || [] };
+      }
     }
   } catch (e) {
     state.running = null;
