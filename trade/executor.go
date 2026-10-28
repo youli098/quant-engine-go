@@ -56,25 +56,25 @@ type Executor struct {
 	orderByClOrdID      func(instID, clOrdID string) (exists bool, filled bool, accFillSz string, err error)
 	orderPlaceTimeout   time.Duration // 0=15s 默认; 单测缩短模拟超时
 	// entryTimeCache [必修①] fills反推开仓时刻的TTL缓存(30s), 避免每轮CheckPositions/看门狗打API。
-	entryTimeMu     sync.Mutex
-	entryTimeCache  map[string]entryTimeRec
-	entryWarned     map[string]bool // EntryTimeApprox反推失败logWarn一次(每symbol)
-	noPosRounds     map[string]int  // [2026-08-15 对症修复] 某symbol连续2轮OKX返回0持仓才删本地记录, 防SyncFromOKX查询抖动误删成孤儿单
-	mu              sync.RWMutex
-	positions       map[string]*Position // 当前持仓
-	cooldowns       map[string]time.Time // 冷却计时
-	lossStreak      map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
-	recentPnl       []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
+	entryTimeMu    sync.Mutex
+	entryTimeCache map[string]entryTimeRec
+	entryWarned    map[string]bool // EntryTimeApprox反推失败logWarn一次(每symbol)
+	noPosRounds    map[string]int  // [2026-08-15 对症修复] 某symbol连续2轮OKX返回0持仓才删本地记录, 防SyncFromOKX查询抖动误删成孤儿单
+	mu             sync.RWMutex
+	positions      map[string]*Position // 当前持仓
+	cooldowns      map[string]time.Time // 冷却计时
+	lossStreak     map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
+	recentPnl      []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
 	// [10-22 招二形态闸] 各币当日(CST自然日)累计已实现亏损(U, 只累负, 盈利不清零)。
 	//   longRegimeGate 用 SymDayLossU[sym]/Equity 判"该币今天已经亏掉多少个点权益"。
 	//   日期按 CST 切换时整表重置; nil = 当日无平仓。
 	coinDayLoss    map[string]float64
 	coinDayLossDay string
-	blacklist       map[string]time.Time // 黑名单
-	dailyHaltDay    string               // [日亏熔断 2026-10-12] 熔断触发日 "2006-01-02"(CST, ""=未熔断), 随 risk_state.json 落盘
-	_cooldownSnap   atomic.Value         // [2026-08-18 Fix] 冷却/黑名单快照（atomic无锁读取，消除data race）
-	maxPos          int
-	fee             float64
+	blacklist      map[string]time.Time // 黑名单
+	dailyHaltDay   string               // [日亏熔断 2026-10-12] 熔断触发日 "2006-01-02"(CST, ""=未熔断), 随 risk_state.json 落盘
+	_cooldownSnap  atomic.Value         // [2026-08-18 Fix] 冷却/黑名单快照（atomic无锁读取，消除data race）
+	maxPos         int
+	fee            float64
 	// [2026-10-26 纯影子·占床] 影子账本累计(受 e.mu 保护): 交易笔数/合计%/胜负毛额
 	shadowClosed    int
 	shadowPnlSum    float64
@@ -82,24 +82,24 @@ type Executor struct {
 	shadowWinGross  float64
 	shadowLossGross float64
 	// [2026-10-26 影子独立资金曲线] 影子账户自己的权益/占用保证金(与真账户隔离, 落盘续跑)
-	shadowEquity     float64
-	shadowMarginUsed float64
-	shadowStartEq    float64
-	shadowPeak       float64
+	shadowEquity      float64
+	shadowMarginUsed  float64
+	shadowStartEq     float64
+	shadowPeak        float64
 	shadowPosRestored bool
 	shadowLastSyncN   int64 // [日志降噪] 上次只读同步看到的 OKX 持仓个数
-	shadowInited     bool
-	db              *TradeDB     // 交易记录数据库
-	onCloseSync     func()       // 平仓成功后回调
-	onCloseLog      func(string) // 平仓日志回调（推送到前端）
-	defaultSLPct    float64      // 默认止损%（从config读）
-	defaultTPPct    float64      // 默认止盈%（从config读）
-	maxHoldMinLong  int          // 做多最大持仓分钟(从config读)
-	maxHoldMinShort int          // 做空最大持仓分钟(从config读)
-	pendingCount    int32        // 本地pending限价单计数（避免每5秒调API，atomic操作）
-	maxSpreadPct    float64      // 盘口差价上限%（从config读，不写死）
-	Version         string       // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
-	CfgHash         string       // [2026-09-14 配置指纹] sha256(模型+阈值+risk段)[:12]; version只反映代码,
+	shadowInited      bool
+	db                *TradeDB     // 交易记录数据库
+	onCloseSync       func()       // 平仓成功后回调
+	onCloseLog        func(string) // 平仓日志回调（推送到前端）
+	defaultSLPct      float64      // 默认止损%（从config读）
+	defaultTPPct      float64      // 默认止盈%（从config读）
+	maxHoldMinLong    int          // 做多最大持仓分钟(从config读)
+	maxHoldMinShort   int          // 做空最大持仓分钟(从config读)
+	pendingCount      int32        // 本地pending限价单计数（避免每5秒调API，atomic操作）
+	maxSpreadPct      float64      // 盘口差价上限%（从config读，不写死）
+	Version           string       // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
+	CfgHash           string       // [2026-09-14 配置指纹] sha256(模型+阈值+risk段)[:12]; version只反映代码,
 	//                                  换模型/改阈值/改risk都不改version, 故必须另记指纹才可分组看PF
 	recentCloses   map[string]int64     // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
 	recentClosesMu sync.Mutex           // 保护recentCloses
@@ -124,23 +124,23 @@ type Executor struct {
 
 // Position 持仓记录
 type Position struct {
-	Symbol            string
-	Side              string // buy/sell
-	EntryPrice        float64
-	Size              float64
-	StopLoss          float64
-	TakeProfit        float64
-	AlgoID            string // OCO单ID
-	EntryTime         time.Time
-	HoldMaxMin        int       // 最大持仓分钟
-	HoldFixed         bool      // [2026-10-21 超时口径修复] true=HoldMaxMin 是策略声明值(lr_long180/lr_short360), 超时检查不吃ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env碾压
-	EntryATR          float64   // 入场时ATR%（动态持仓用）
-	HighestPnl        float64   // 最高盈利%
+	Symbol     string
+	Side       string // buy/sell
+	EntryPrice float64
+	Size       float64
+	StopLoss   float64
+	TakeProfit float64
+	AlgoID     string // OCO单ID
+	EntryTime  time.Time
+	HoldMaxMin int     // 最大持仓分钟
+	HoldFixed  bool    // [2026-10-21 超时口径修复] true=HoldMaxMin 是策略声明值(lr_long180/lr_short360), 超时检查不吃ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env碾压
+	EntryATR   float64 // 入场时ATR%（动态持仓用）
+	HighestPnl float64 // 最高盈利%
 	// TrailBest [2026-10-28] 追踪止损累计最优价: 空头=开仓以来最低价, 多头=最高价。
 	//   0=未初始化(首个tick以EntryPrice起算, 对应回测第0根 prev=e)。口径真源 engine/trail.go
 	TrailBest float64
 	// TrailArmed [2026-10-28] 追踪止损是否已启动(浮盈曾达 TRAIL_ARM_PCT)。一旦 true 永久保持
-	TrailArmed bool
+	TrailArmed        bool
 	PinProtectedCount int       // 插针保护暂停计数（>0时暂停止损）
 	PinProtectedTotal int       // 插针保护累计使用次数（防止连续急变造成永久豁免）
 	Closing           bool      // 正在平仓中，防重入
@@ -3704,24 +3704,39 @@ func (e *Executor) setCooldownByPnl(symbol string, pnl float64, side string) {
 	e.setCooldownByPnlLocked(symbol, pnl, side)
 }
 
+// reentryCooldownMin [2026-10-28] 平仓后同币重开冷却 —— 与回测口径对齐。
+//
+//	回测器(bt_live_1026 / bt_mom_1028b): 出场后 free_after[ci] = 出场根 + GAP(6根5m)
+//	= **30 分钟, 不分盈亏**。
+//	引擎旧实现: 盈利 3 分钟(=1根) / 亏损(空) 15 分钟 —— 比回测宽 10 倍 / 2 倍。
+//
+//	后果(实盘实证 2026-10-27~28): TRAIL 让盈利平仓变多, 每笔只锁 3 分钟 ->
+//	同一币反复开仓(DOOD 一天 7 次 / APR 6 次), 每笔多付一次往返费,
+//	且第 6 次 APR 撞上反向暴走 -12.52%, 把前 5 次 +7.04% 全吐回。
+//	实盘单量结构因此系统性偏离回测 = 回测成绩不可复现的第二大原因(第一是 tick 级 TRAIL)。
+//
+//	现改 30 分钟(env 可覆盖, 便于将来回测验证新值后再调):
+//
+//	WIN_REENTRY_CD_MIN       盈利平仓(默认 30 分钟)
+//	LOSS_REENTRY_CD_MIN      亏损平仓·空单(默认 30 分钟)
+//	LONG_REENTRY_CD_H        亏损平仓·多单(默认 4 小时; 10-22 回测: 多单 30分-2h 重开胜率仅 6%)
+func reentryCooldownMin(pnl float64, side string) time.Duration {
+	if pnl >= 0 {
+		return time.Duration(envFloat("WIN_REENTRY_CD_MIN", 30) * float64(time.Minute))
+	}
+	if side == "buy" {
+		return time.Duration(envFloat("LONG_REENTRY_CD_H", 4) * float64(time.Hour))
+	}
+	return time.Duration(envFloat("LOSS_REENTRY_CD_MIN", 30) * float64(time.Minute))
+}
+
 // setCooldownByPnlLocked 同 setCooldownByPnl, 但调用方必须已持有 e.mu。
 // [10-09] 给 SyncFromOKX 补记路径专用: 原来为防死锁整段跳过冷却/连亏计数 ->
 //
 //	OKX端止损(OCO触发)平仓后 无冷却无连亏计数, MAGIC 22:32亏平 22:41 就重开再挨一刀(-15U/h)。
 //	连亏冷却对止损路径失效 = 最常见的亏损路径全裸奔, 必须补记。
 func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64, side string) {
-	cooldown := 15 * time.Minute
-	if pnl >= 0 {
-		cooldown = 3 * time.Minute // 盈利 3 分钟（=1根5m）
-	} else if side == "buy" {
-		// [10-22 多单重开冷却] 回测(真实成本, lr_long 现役几何):
-		//   同币平仓后 30分-2h 内重开 -> 胜率仅 6%(上次止损)/8%(上次盈利), 合计 -563U;
-		//   4h 冷却(禁全部重开)使多单 -477.3 -> +72.2U; 8h 又回落。
-		//   实盘 GRVT: 09:13 止损 -16.59 后 10:47 重开再亏 -33.14(间隔 1.5h, 4h 冷却可拦)。
-		//   空单反向证据: 止损后 4-8h 重开每笔 +544bp(胜率76%)是最好的一档,
-		//   任何冷却都使空单 -10.6%~-27.8%, 故冷却只对多单生效。
-		cooldown = time.Duration(envFloat("LONG_REENTRY_CD_H", 4) * float64(time.Hour))
-	}
+	cooldown := reentryCooldownMin(pnl, side)
 	if e.lossStreak == nil { // 防御: 不经 NewExecutor 构造的实例(含单测)也安全
 		e.lossStreak = make(map[string]int)
 	}

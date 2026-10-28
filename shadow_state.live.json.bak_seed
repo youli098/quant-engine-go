@@ -1,0 +1,49 @@
+{
+ "startEquity": 1000,
+ "equity": 935.8442600000002,
+ "peak": 1000,
+ "marginUsed": 349.18265,
+ "positions": [
+  {
+   "symbol": "GRVT-USDT-SWAP",
+   "side": "sell",
+   "entry": 0.21041,
+   "size": 237,
+   "ctVal": 10,
+   "sl": 0.22875719976354503,
+   "tp": 0.12784760106404738,
+   "margin": 83.11195,
+   "filledAt": 1793055472,
+   "holdMin": 360,
+   "lev": 6
+  },
+  {
+   "symbol": "ARX-USDT-SWAP",
+   "side": "sell",
+   "entry": 0.2317,
+   "size": 215,
+   "ctVal": 10,
+   "sl": 0.25847011817666377,
+   "tp": 0.11123446820501297,
+   "margin": 99.631,
+   "filledAt": 1793060561,
+   "holdMin": 360,
+   "lev": 5
+  },
+  {
+   "symbol": "ALAB-USDT-SWAP",
+   "side": "sell",
+   "entry": 264.19,
+   "size": 1.8900000000000001,
+   "ctVal": 1,
+   "sl": 274.84037485685565,
+   "tp": 232.2388754294331,
+   "margin": 166.43970000000002,
+   "filledAt": 1793064719,
+   "holdMin": 360,
+   "lev": 3
+  }
+ ],
+ "startedAt": 1793064723,
+ "savedAt": 1793064723
+}

@@ -1,0 +1,10 @@
+logpush 启动 → http://192.168.31.252:18765/ingest (backfill=800)
+基线推送 800 行 → seq=800
+[重试] URLError(ConnectionRefusedError(10061, '由于目标计算机积极拒绝，无法连接。', None, 10061, None))
+[重试] URLError(ConnectionRefusedError(10061, '由于目标计算机积极拒绝，无法连接。', None, 10061, None))
+logpush 启动 → http://192.168.31.252:18765/ingest (backfill=800)
+基线推送 800 行 → seq=808
+logpush 启动 → http://192.168.31.252:18765/ingest (backfill=900)
+基线推送 900 行 → seq=900
+logpush 启动 → http://192.168.31.252:18765/ingest (backfill=600)
+基线推送 600 行 → seq=604

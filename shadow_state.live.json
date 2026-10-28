@@ -1,0 +1,57 @@
+{
+ "startEquity": 1000,
+ "equity": 999.7415585600003,
+ "peak": 1051.0068891200003,
+ "marginUsed": 506.7583925,
+ "positions": [
+  {
+   "symbol": "SIMO-USDT-SWAP",
+   "side": "sell",
+   "entry": 210.39,
+   "size": 3.21,
+   "ctVal": 1,
+   "sl": 225.3757499687982,
+   "tp": 142.95412514040794,
+   "margin": 168.837975,
+   "filledAt": 1793171166,
+   "holdMin": 360,
+   "lev": 4,
+   "trailBest": 209.74
+  },
+  {
+   "symbol": "GEV-USDT-SWAP",
+   "side": "sell",
+   "entry": 882.01,
+   "size": 0.767,
+   "ctVal": 1,
+   "sl": 984.4705266706616,
+   "tp": 420.9376299820233,
+   "margin": 169.1254175,
+   "filledAt": 1793182052,
+   "holdMin": 360,
+   "lev": 4,
+   "trailBest": 877.04
+  },
+  {
+   "symbol": "VRT-USDT-SWAP",
+   "side": "sell",
+   "entry": 242,
+   "size": 2.79,
+   "ctVal": 1,
+   "sl": 271.04,
+   "tp": 12.265383615177315,
+   "margin": 168.79500000000002,
+   "filledAt": 1793184364,
+   "holdMin": 360,
+   "lev": 4,
+   "trailBest": 240.29
+  }
+ ],
+ "closed": 32,
+ "pnlSum": -0.04215550866054625,
+ "wins": 25,
+ "winGross": 0.39092795273035535,
+ "lossGross": 0.4330834613909018,
+ "startedAt": 1793186615,
+ "savedAt": 1793186615
+}
