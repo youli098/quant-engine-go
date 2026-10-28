@@ -188,6 +188,23 @@ func handleStart(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// [2026-10-29] 幂等: 已在运行且模式相同 = 直接返回成功, 不再 400。
+	//   原行为: Start() 返回"引擎已在运行" -> 400 -> 前端弹"启动失败",
+	//   但用户往往只是 10-20s 等待中又点了一次(updateSymbols 10s 超时拖慢), 属误报。
+	if eng.IsRunning() {
+		cur := "live"
+		if eng.IsDemo() {
+			cur = "demo"
+		}
+		want := body.Mode
+		if want == "" {
+			want = cur
+		}
+		if want == cur {
+			writeJSON(w, map[string]interface{}{"status": "already_running", "mode": cur})
+			return
+		}
+	}
 	if err := eng.Start(); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, map[string]interface{}{"error": err.Error()})

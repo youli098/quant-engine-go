@@ -21,6 +21,7 @@ const state = {
   reportApiOK: true,
   shadowApiOK: true,
   report: null,
+  starting: false,
   lastLogKey: '',
   lastRender: '',
 };
@@ -132,7 +133,9 @@ function renderHeader() {
   a.className = 'badge ghost';
   a.textContent = (st && st.mode === 'demo') ? 'DEMO 账户' : (st ? 'LIVE 账户' : '—');
 
-  $('btnStart').disabled = running === true;
+  // [2026-10-29] 启动请求要 10-20s(updateSymbols 两次 10s 超时), 期间轮询会把按钮重新点亮
+  //  -> 用户再点一次就撞 "引擎已在运行"。用 starting 标志把整个等待期锁住。
+  $('btnStart').disabled = running === true || state.starting === true;
   $('btnStop').disabled = running === false;
 }
 
@@ -439,6 +442,17 @@ function renderLogs() {
   box.scrollTop = box.scrollHeight;
 }
 
+let toastTimer = null;
+
+function toast(msg, kind) {
+  const el = $('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.className = 'toast show ' + (kind || '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = 'toast'; }, 3200);
+}
+
 function escapeHtml(s) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
@@ -542,18 +556,27 @@ async function refreshSlow() {
 /* ---------------- 操作 ---------------- */
 
 $('btnStart').addEventListener('click', async () => {
+  if (state.starting) return;
   const s = state.status || {};
+  state.starting = true;
   $('btnStart').disabled = true;
+  $('btnStart').textContent = '启动中…';
   try {
-    await post('/api/autotrade/start', {
+    const r = await post('/api/autotrade/start', {
       mode: s.mode || 'live',
       symbols: [],
       scanAll: false,
-      leverage: String(s.leverage_intent || 10),
+      // [2026-10-29] 不覆盖杠杆意图: 回传引擎当前值(空=不改). 原来写死 10 会在日志里
+      // 把 intent 从 'auto' 改成 '10', 看着像引擎自己变了(实际值本来就一直是 10)。
+      leverage: s.leverage ? String(s.leverage) : '',
       marginMode: 'isolated',
     });
+    toast(r && r.status === 'already_running' ? '引擎已在运行（未重复启动）' : '引擎已启动', 'ok');
   } catch (e) {
-    alert('启动失败: ' + e.message);
+    toast('启动失败: ' + e.message, 'err');
+  } finally {
+    state.starting = false;
+    $('btnStart').textContent = '启动';
   }
   setTimeout(refreshFast, 600);
 });
@@ -562,8 +585,9 @@ $('btnStop').addEventListener('click', async () => {
   $('btnStop').disabled = true;
   try {
     await post('/api/autotrade/stop', {});
+    toast('引擎已停止', 'ok');
   } catch (e) {
-    alert('停止失败: ' + e.message);
+    toast('停止失败: ' + e.message, 'err');
   }
   setTimeout(refreshFast, 600);
 });

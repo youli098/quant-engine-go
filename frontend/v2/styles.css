@@ -381,3 +381,25 @@ main {
   .kpi-value { font-size: 22px; }
   .log-panel .log { max-height: 340px; }
 }
+/* ---------------- toast ---------------- */
+.toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 99;
+  max-width: 380px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity .18s, transform .18s;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast.ok { border-color: color-mix(in srgb, var(--up) 55%, var(--line)); color: var(--up); }
+.toast.err { border-color: color-mix(in srgb, var(--down) 55%, var(--line)); color: var(--down); }
