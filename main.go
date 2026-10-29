@@ -209,9 +209,13 @@ func main() {
 		cfg.AtrFloorLong, cfg.AtrFloorShort, cfg.SlFloorPct)
 	sigEngine.SetClient(client)   // [2026-08-13 B2] 注入 OKX client 供 OBI 实时因子使用(默认 LONG_OBI_MIN=0 关闭)
 	sigEngine.SetOIClient(client) // [2026-08-13 测量期] 注入 OKX client 供 OI/多空比因子(仅打日志不拦截)
-	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
+	// [2026-10-29 影子冷却跨重启] SetObserveOnly 必须早于 NewExecutor:
+	//   NewExecutor 内部 LoadRiskState → riskStatePath 按 observeOnly 选择文件名
+	//   (观察模式读 shadow_risk.<acct>.json, 实盘读 risk_state.<acct>.json)。
+	//   原先在 NewExecutor 之后设置 → 加载时 observeOnly 仍是 false → 观察模式会读实盘冷却文件。
 	// [2026-10-24 观察模式] config.json observe_only=true → 只打日志不开仓/不平仓, 保护单照常
 	trade.SetObserveOnly(cfg.ObserveOnly)
+	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
 	// [2026-10-26 纯影子] 观察模式 = 交易所写操作全禁(fail-closed): 下单/撤单/挂OCO/改杠杆/加保证金/划转
 	okx.SetShadowNoWrite(cfg.ObserveOnly)
 	// [2026-10-26 影子虚拟资金] 影子账户不读真实权益, 用配置的虚拟启动资金(默认100U)
@@ -469,7 +473,7 @@ func main() {
 
 	// 引擎控制
 	mux.HandleFunc("/api/autotrade/status", handleStatus)
-	mux.HandleFunc("/api/shadow", handleShadow) // [2026-10-29] 影子账户结构化快照(前端面板)
+	mux.HandleFunc("/api/shadow", handleShadow)             // [2026-10-29] 影子账户结构化快照(前端面板)
 	mux.HandleFunc("/api/positions", handlePositionsReport) // [2026-10-29] 账户+持仓总快照(影子/实盘通吃)
 	mux.HandleFunc("/api/autotrade/start", handleStart)
 	mux.HandleFunc("/api/autotrade/stop", handleStop)
@@ -668,7 +672,7 @@ func applyRiskConfig(cfg *config.Config) {
 		applied = append(applied, fmt.Sprintf("%s=%s", k, sv))
 	}
 	logInfo("main", "[配置] risk 段生效 %d 项: %s", len(applied), strings.Join(applied, " "))
-// [TRAIL 2026-10-28] 启动即打印追踪止损开关状态。缺这两行时无法从日志判断 TRAIL 到底有没有生效 —— 参数缺省=0=关闭, 而关闭状态下不会产生任何 [TRAIL] 业务日志, 等于静默。
+	// [TRAIL 2026-10-28] 启动即打印追踪止损开关状态。缺这两行时无法从日志判断 TRAIL 到底有没有生效 —— 参数缺省=0=关闭, 而关闭状态下不会产生任何 [TRAIL] 业务日志, 等于静默。
 	trailArmEnv, trailGapEnv := os.Getenv("TRAIL_ARM_PCT"), os.Getenv("TRAIL_GAP_PCT")
 	if trailArmEnv == "" || trailArmEnv == "0" || trailGapEnv == "" || trailGapEnv == "0" {
 		logInfo("main", "[配置] 追踪止损 TRAIL=关闭 (TRAIL_ARM_PCT=%q TRAIL_GAP_PCT=%q; 在 config.json risk 段加这两个键即启用, 无需重新编译)", trailArmEnv, trailGapEnv)

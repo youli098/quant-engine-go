@@ -1170,12 +1170,15 @@ func applyOpenLeverageCap(leverage int, size, slPct, mmr, marginBudget, px, ctVa
 //	SetLeverage(5s×3)+GetBestBidAsk(2s)+PlaceOrder(15s)+51004重试(无超时45s)
 //	= 最坏 80s 持锁, SyncFromOKX/GetPositions/ClosePosition/看门狗/前端全部阻塞。
 //	改为: 锁只包内存读写(状态检查+记录持仓), 网络调用一律锁外执行。
+//
 // ===== [2026-10-24 观察模式 observe_only] =====
 // 用户要求: 从现在开始系统不再进行任何开仓/平仓操作, 只弹日志(满足全部开仓条件时打绿圆圈),
 // 但保护单(OCO)照常识别与挂单。
-//   生效范围: OpenPosition / ClosePosition / ClosePositionLimit 三处入口全部短路。
-//   不受影响: placeOCO / CheckProtectCoverage / CheckNakedPositions 的"挂单/补挂"动作,
-//             以及 SyncFromOKX 的持仓同步(OKX 侧 OCO 触发后的记账照常)。
+//
+//	生效范围: OpenPosition / ClosePosition / ClosePositionLimit 三处入口全部短路。
+//	不受影响: placeOCO / CheckProtectCoverage / CheckNakedPositions 的"挂单/补挂"动作,
+//	          以及 SyncFromOKX 的持仓同步(OKX 侧 OCO 触发后的记账照常)。
+//
 // 由 main 从 config.json 的 observe_only 注入; 进程级, 改配置需重启。
 var observeOnly atomic.Bool
 
@@ -3955,15 +3958,29 @@ type riskStateJSON struct {
 	SavedAt    int64            `json:"savedAt"`
 }
 
-// riskStateFileName [2026-10-11 E组] 文件名带账户后缀: risk_state.demo.json / risk_state.live.json。
-// demo↔live 是两个账户, 共用一份文件 = 状态串账户。
+// riskStateFileName 风险状态文件名。[2026-10-11 E组] 带账户后缀: demo↔live 状态不串。
+//
+// [2026-10-29 影子冷却跨重启] 观察模式用独立文件 shadow_risk.<acct>.json:
+//
+//	2026-10-26 的版本在 observeOnly 时直接 return 不落盘, 防住了"影子连亏冷却切回实盘
+//	把真仓锁死(最长 24h 幽灵冷却)", 但引入了新缺陷: 冷却是纯内存 → 每次重启归零 →
+//	刚平仓的币立刻重复开仓, 违反 reentryCooldownMin 的 30 分钟再入冷却(实测 MVLL 16 分钟、
+//	SAMSUNG 4 分钟即重开), 影子统计因此被污染。
+//
+// 分成两个文件后两侧意图同时成立: 实盘文件绝不被影子写入; 影子冷却/连亏跨重启可恢复。
 func (e *Executor) riskStateFileName() string {
+	if observeOnly.Load() {
+		return "shadow_risk." + e.accountTag() + ".json"
+	}
 	return "risk_state." + e.accountTag() + ".json"
 }
 
 // riskStatePath 风险状态文件的绝对路径: 优先 trades.db 同目录(生产 db=exeRelative("trades.db")),
 // 无 db 时退 os.Executable() 目录, 都取不到才退相对名(仅兜底)。读写必须走同一函数, 防读写两个文件。
 func (e *Executor) riskStatePath() string {
+	if d := os.Getenv("RISK_STATE_DIR"); d != "" { // 单测隔离用(与 SHADOW_STATE_DIR 同款)
+		return filepath.Join(d, e.riskStateFileName())
+	}
 	if e.db != nil {
 		if p := e.db.Path(); p != "" {
 			return filepath.Join(filepath.Dir(p), e.riskStateFileName())
@@ -3988,11 +4005,10 @@ var riskFileMu sync.Mutex
 //	网络(GetFills/GetInstruments/GetTickerPrice/下单/查询)一律锁外预取后带数据进锁。
 //	本函数是唯一允许的锁内IO例外(纯本地 json 落盘, 毫秒级), 不得在此加任何网络调用。
 func (e *Executor) saveRiskStateLocked() {
-	// [2026-10-26 纯影子·占床] 影子模式下的冷却/连亏只活在内存里, 绝不落盘:
-	//   否则影子跑几天积累的"连亏24h冷却"会在切回真交易时把真仓一起锁死(最长 24h 幽灵冷却)。
-	if observeOnly.Load() {
-		return
-	}
+	// [2026-10-26 纯影子·占床] 原版在此处 `if observeOnly.Load() { return }` 完全不落盘,
+	//   防住了"影子连亏冷却切回实盘锁死真仓", 但影子自己的冷却/连亏也随之每次重启归零。
+	// [2026-10-29] 改为文件名分流: 观察模式写 shadow_risk.<acct>.json, 实盘写 risk_state.<acct>.json
+	//   (见 riskStateFileName), 两个意图同时成立 —— 实盘文件绝不被影子写, 影子状态跨重启可恢复。
 	out := riskStateJSON{
 		Cooldowns:  map[string]int64{},
 		Blacklist:  map[string]int64{},
@@ -4180,9 +4196,10 @@ func (e *Executor) RecentPnls() []float64 {
 var execCST = time.FixedZone("CST", 8*3600)
 
 // noteCoinDayLossLocked [10-22 招二形态闸] 记录本币当日累计已实现亏损(U)。
-//   只累负: 盈利不清零 —— 语义是"这个币今天已经亏过多少钱", 不是净盈亏。
-//   北京自然日切换时整表重置(与 DayPnl/HaltDay 同口径)。
-//   纯内存无 IO, 裸实例(不经 NewExecutor)安全; 调用方持 e.mu。
+//
+//	只累负: 盈利不清零 —— 语义是"这个币今天已经亏过多少钱", 不是净盈亏。
+//	北京自然日切换时整表重置(与 DayPnl/HaltDay 同口径)。
+//	纯内存无 IO, 裸实例(不经 NewExecutor)安全; 调用方持 e.mu。
 func (e *Executor) noteCoinDayLossLocked(symbol string, pnl float64) {
 	day := time.Now().In(execCST).Format("2006-01-02")
 	if e.coinDayLossDay != day {
@@ -4198,8 +4215,9 @@ func (e *Executor) noteCoinDayLossLocked(symbol string, pnl float64) {
 }
 
 // CoinDayLossU 返回各币当日累计已实现亏损(U)快照。[10-22 招二形态闸]
-//   供 engine 组 risk.PortfolioState.SymDayLossU; 拷贝返回, 无锁外引用。
-//   跨日未写时视为空(下一次 noteCoinDayLossLocked 会重置整表), 不必在此清状态。
+//
+//	供 engine 组 risk.PortfolioState.SymDayLossU; 拷贝返回, 无锁外引用。
+//	跨日未写时视为空(下一次 noteCoinDayLossLocked 会重置整表), 不必在此清状态。
 func (e *Executor) CoinDayLossU() map[string]float64 {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -5052,9 +5070,11 @@ func (e *Executor) SyncFromOKX() error {
 //
 // [2026-10-27 影子仓不是幽灵] 影子仓(Shadow=true)只存在于本地镜像, 交易所永远查不到;
 // 旧实现把本地所有不在 OKX 的币都当幽灵仓删掉, 于是影子仓会在下一次同步时凭空消失:
-//   ① 仓位没了但 6h 超时/止损/止盈全部失效(不会再有平仓日志, 用户只看到"仨变俩")
-//   ② shadowMarginUsed 不释放 → 每重启/每同步累积一次, 实测 2 仓真实占用 $208 显示 $748
-//   ③ 重新开仓时 FilledAt 变成当前时刻 → 持仓时间重置
+//
+//	① 仓位没了但 6h 超时/止损/止盈全部失效(不会再有平仓日志, 用户只看到"仨变俩")
+//	② shadowMarginUsed 不释放 → 每重启/每同步累积一次, 实测 2 仓真实占用 $208 显示 $748
+//	③ 重新开仓时 FilledAt 变成当前时刻 → 持仓时间重置
+//
 // 因此: 影子仓一律不参与幽灵判定。
 func ghostSymsFrom(local map[string]*Position, okxSyms map[string]bool) map[string]bool {
 	out := make(map[string]bool)
