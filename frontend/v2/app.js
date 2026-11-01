@@ -374,7 +374,6 @@ function renderSysline() {
 function renderTrades() {
   const body = $('tradeBody');
   const st = state.tradeStats;
-  const sh = state.shadow || (state.report && state.report.shadow) || {};
 
   // [2026-11-01] 实盘 + 影子合并, 按平仓时间倒序 —— 「最近成交」= 最近发生的成交, 不分账本。
   //   来源标记走 _src (live/shadow), 只影响前端上色与筛选, 不改变任何后端口径。
@@ -385,8 +384,14 @@ function renderTrades() {
   const f = state.tradeFilter || 'all';
   if (f !== 'all') merged = merged.filter((t) => t._src === f);
 
-  const shTxt = (sh.closed != null)
-    ? `影子 ${sh.closed} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · ${sh.sumPct == null ? '—' : pct(sh.sumPct, 1)}`
+  // 影子汇总按**列表本身**算(与上面渲染的行同一批样本), 不混用账本计数:
+  //   账本 Closed 在 10-29 恢复 shadow_state 备份时回退过 8 笔, 直接用会出现
+  //   "表里 14 行影子、表头写 110 笔"的口径打架。
+  const shN = shadow.length;
+  const shWins = shadow.filter((t) => parseFloat(t.pnl) > 0).length;
+  const shSum = shadow.reduce((a, t) => a + (parseFloat(t.pnl_pct) || 0), 0);
+  const shTxt = shN
+    ? `影子 近 ${nf(shN, 0)} 笔 · 胜率 ${(100 * shWins / shN).toFixed(1)}% · 合计 ${pct(shSum, 1)}`
     : '';
   if (st) {
     const liveTxt = `实盘 ${nf(st.total, 0)} 笔 · 胜率 ${st.win_rate}% · ${nf(st.pnl, 2)}U`;
@@ -620,6 +625,15 @@ document.querySelectorAll('.chip[data-f]').forEach((el) => {
     state.lastLogKey = '';
     renderLogs();
   });
+});
+
+// 深链: /?tf=live|shadow|all 直接进对应视图(也方便无头浏览器验收筛选分支)
+try {
+  const tf0 = new URLSearchParams(location.search).get('tf');
+  if (tf0 === 'live' || tf0 === 'shadow' || tf0 === 'all') state.tradeFilter = tf0;
+} catch (e) {}
+document.querySelectorAll('.chip[data-tf]').forEach((x) => {
+  x.classList.toggle('active', x.dataset.tf === state.tradeFilter);
 });
 
 document.querySelectorAll('.chip[data-tf]').forEach((el) => {

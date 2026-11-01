@@ -373,7 +373,7 @@ func handleTradeHistory(w http.ResponseWriter, r *http.Request) {
 	//   老页面(app_v49.js)/外部脚本读 trades 的口径一个字都不变(零回归),
 	//   而 v2 战情板自己把 trades + shadow_trades 合并按时间排序渲染。
 	//   影子只读本地账本, 不查 trades.db, 不参与 /api/trades/stats。
-	shadowTrades := ex.GetRecentShadowTrades(50)
+	shadowTrades := ex.GetRecentShadowTrades(200) // 给全(账本上限 200 笔), 表头汇总才是全量口径
 	if shadowTrades == nil {
 		shadowTrades = []map[string]interface{}{}
 	}
@@ -518,12 +518,13 @@ func handleTrade(w http.ResponseWriter, r *http.Request) {
 // handleTradeContract 手动合约下单。
 //
 // [P0-C3 修复] 原实现是裸 `client.PlaceOrder("market")`, 绕过全部防线:
-//   不查 _posSyncUnknown(同步未知期重复开仓)、不查 e.positions(同币重复点=重复开仓)、
-//   不进 maxPos 槽位计数、下单后不写 e.positions、不挂 OCO —— 手动单成交即"裸奔仓"
-//   (无止损止盈, 强平前无人管), 且引擎侧完全看不见这笔仓。
-//   现统一走 executor.OpenPosition 包装(与策略开仓同一条流水线), 构造 signal.Signal
-//   传入: 同步未知期真仓核验 + 同币拒开 + maxPos 槽位闸 + 持仓登记(e.positions) +
-//   OCO 止损止盈挂单 + 强平距离 SL 夹取, 全部生效。
+//
+//	不查 _posSyncUnknown(同步未知期重复开仓)、不查 e.positions(同币重复点=重复开仓)、
+//	不进 maxPos 槽位计数、下单后不写 e.positions、不挂 OCO —— 手动单成交即"裸奔仓"
+//	(无止损止盈, 强平前无人管), 且引擎侧完全看不见这笔仓。
+//	现统一走 executor.OpenPosition 包装(与策略开仓同一条流水线), 构造 signal.Signal
+//	传入: 同步未知期真仓核验 + 同币拒开 + maxPos 槽位闸 + 持仓登记(e.positions) +
+//	OCO 止损止盈挂单 + 强平距离 SL 夹取, 全部生效。
 func handleTradeContract(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Symbol   string  `json:"symbol"`
