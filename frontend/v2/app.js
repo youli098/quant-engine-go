@@ -378,21 +378,29 @@ function renderTrades() {
   // [2026-11-01] 实盘 + 影子合并, 按平仓时间倒序 —— 「最近成交」= 最近发生的成交, 不分账本。
   //   来源标记走 _src (live/shadow), 只影响前端上色与筛选, 不改变任何后端口径。
   const live = state.trades.map((t) => Object.assign({}, t, { _src: 'live' }));
-  const shadow = (state.shadowTrades || []).map((t) => Object.assign({}, t, { _src: 'shadow' }));
+  // 10-27 是影子 bug 期(幽灵删除/止损不触发/账本少记), 那 8 笔已在 10-29 整体剔除;
+  // 回填文件里若还残留, 前端按起算日再截一次, 保证列表与账本同为 110 笔。
+  const SHADOW_LEDGER_START = '2026-10-28 00:00:00';
+  const shadow = (state.shadowTrades || [])
+    .filter((t) => String(t.exit_time || '') >= SHADOW_LEDGER_START)
+    .map((t) => Object.assign({}, t, { _src: 'shadow' }));
   let merged = live.concat(shadow)
     .sort((a, b) => String(b.exit_time || '').localeCompare(String(a.exit_time || '')));
   const f = state.tradeFilter || 'all';
   if (f !== 'all') merged = merged.filter((t) => t._src === f);
 
-  // 影子汇总按**列表本身**算(与上面渲染的行同一批样本), 不混用账本计数:
-  //   账本 Closed 在 10-29 恢复 shadow_state 备份时回退过 8 笔, 直接用会出现
-  //   "表里 14 行影子、表头写 110 笔"的口径打架。
-  const shN = shadow.length;
-  const shWins = shadow.filter((t) => parseFloat(t.pnl) > 0).length;
-  const shSum = shadow.reduce((a, t) => a + (parseFloat(t.pnl_pct) || 0), 0);
-  const shTxt = shN
-    ? `影子 近 ${nf(shN, 0)} 笔 · 胜率 ${(100 * shWins / shN).toFixed(1)}% · 合计 ${pct(shSum, 1)}`
-    : '';
+  // 影子汇总用**账本口径**(/api/positions 的 shadow.closed/wr/sumPct) = 单一真源:
+  //   10-27 那批 bug 期坏账已在 10-29 剔除, 账本 110 笔才是真值; 列表只是明细。
+  //   账本字段缺失时退化为按列表自算(离线/降级路径)。
+  const sh = state.shadow || (state.report && state.report.shadow) || {};
+  let shTxt = '';
+  if (sh.closed != null) {
+    shTxt = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 合计 ${sh.sumPct == null ? '—' : pct(sh.sumPct, 1)}`;
+  } else if (shadow.length) {
+    const wins = shadow.filter((t) => parseFloat(t.pnl) > 0).length;
+    const sum = shadow.reduce((a, t) => a + (parseFloat(t.pnl_pct) || 0), 0);
+    shTxt = `影子 ${shadow.length} 笔 · 胜率 ${(100 * wins / shadow.length).toFixed(1)}% · 合计 ${pct(sum, 1)}`;
+  }
   if (st) {
     const liveTxt = `实盘 ${nf(st.total, 0)} 笔 · 胜率 ${st.win_rate}% · ${nf(st.pnl, 2)}U`;
     $('tradeStat').textContent = shTxt ? `${liveTxt} ｜ ${shTxt}` : liveTxt;

@@ -23,6 +23,21 @@ import (
 // 失败模式: 读写失败只打一行日志, 绝不影响开仓/平仓主流程(与影子账本同一条底线)。
 const shadowTradeKeep = 200
 
+// shadowLedgerStartMs 影子账本的起算时刻(2026-10-28 00:00:00 CST)。
+//
+// 为什么有这条硬线: 10-27 是影子 bug 期 —— 当天连修四个 P0(幽灵仓被判而删除 / SL-TP 从不触发 /
+// 账本累计跨重启归零 / 落盘顺序少一笔), 那天的 8 笔平仓是坏账(合计 -0.21%、PF 0.99)。
+// 10-29 09:49 已把它们整体剔除(见 shadow_state.live.json.bak_before_1027_removal_20261029_094937),
+// 剔除后账本才与真账对齐: 110 笔 / 合计 +48.0% / PF 1.71。
+//
+// 任何回填、重载、对外输出都必须在此时刻截断 —— 否则那 8 笔会重新混进来,
+// 把 PF 1.71 拉成 1.57、笔数 110 变 118(2026-11-01 实测过)。
+const shadowLedgerStartMs int64 = 1793116800000
+
+func shadowTradeInLedger(t ShadowTrade) bool {
+	return t.ExitMs >= shadowLedgerStartMs
+}
+
 // ShadowTrade 一笔已平影子仓(落盘结构; 新增字段一律 omitempty 以兼容旧文件)。
 type ShadowTrade struct {
 	Symbol    string  `json:"symbol"`
@@ -109,9 +124,19 @@ func (e *Executor) loadShadowTradesLocked() {
 		logWarn("executor", "[影子成交] 历史读取失败(忽略, 从空开始): %v", err)
 		return
 	}
-	e.shadowTrades = st.Trades
+	kept := make([]ShadowTrade, 0, len(st.Trades))
+	for _, t := range st.Trades {
+		if shadowTradeInLedger(t) {
+			kept = append(kept, t)
+		}
+	}
+	dropped := len(st.Trades) - len(kept)
+	e.shadowTrades = kept
 	if n := len(e.shadowTrades); n > shadowTradeKeep {
 		e.shadowTrades = e.shadowTrades[n-shadowTradeKeep:]
+	}
+	if dropped > 0 {
+		logInfo("executor", "[影子成交] 剔除起算日(%s)之前的 %d 笔 bug 期坏账", time.UnixMilli(shadowLedgerStartMs).Format("2006-01-02"), dropped)
 	}
 	if len(e.shadowTrades) > 0 {
 		logInfo("executor", "[影子成交·恢复] 历史 %d 笔 (文件 %s)", len(e.shadowTrades), e.shadowTradesPath())
@@ -126,7 +151,12 @@ func (e *Executor) loadShadowTradesLocked() {
 // 只读 + 只取副本, 不参与任何统计与风控。
 func (e *Executor) GetRecentShadowTrades(limit int) []map[string]interface{} {
 	e.mu.RLock()
-	src := append([]ShadowTrade(nil), e.shadowTrades...)
+	src := make([]ShadowTrade, 0, len(e.shadowTrades))
+	for _, t := range e.shadowTrades {
+		if shadowTradeInLedger(t) { // 起算日之前的坏账一律不对外输出
+			src = append(src, t)
+		}
+	}
 	e.mu.RUnlock()
 	if limit > 0 && len(src) > limit {
 		src = src[len(src)-limit:]

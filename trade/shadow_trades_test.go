@@ -20,17 +20,17 @@ func TestShadowTradeLedgerCapAndPersist(t *testing.T) {
 		e.mu.Lock()
 		e.recordShadowTradeLocked(ShadowTrade{
 			Symbol: "S-USDT-SWAP", Side: "sell", Entry: 100, Exit: 99,
-			PnlPct: 1.5, PnlU: 12, ExitMs: int64(1000 + i),
+			PnlPct: 1.5, PnlU: 12, ExitMs: shadowLedgerStartMs + int64(i),
 		})
 		e.mu.Unlock()
 	}
 	if n := len(e.shadowTrades); n != shadowTradeKeep {
 		t.Fatalf("上限应为 %d 笔, 实际 %d", shadowTradeKeep, n)
 	}
-	if got := e.shadowTrades[len(e.shadowTrades)-1].ExitMs; got != int64(1000+shadowTradeKeep+4) {
+	if got := e.shadowTrades[len(e.shadowTrades)-1].ExitMs; got != shadowLedgerStartMs+int64(shadowTradeKeep+4) {
 		t.Fatalf("最后一条必须是最新的, ExitMs=%d", got)
 	}
-	if got := e.shadowTrades[0].ExitMs; got != int64(1000+5) {
+	if got := e.shadowTrades[0].ExitMs; got != shadowLedgerStartMs+5 {
 		t.Fatalf("最早 5 条应被挤出, 保留起点 ExitMs=%d", got)
 	}
 
