@@ -90,14 +90,19 @@
     <div class="panel">
       <div class="panel-head">
         <h2>最近成交</h2>
+        <div class="tools">
+          <button class="chip active" data-tf="all">全部</button>
+          <button class="chip" data-tf="live">实盘</button>
+          <button class="chip" data-tf="shadow">影子</button>
+        </div>
         <span class="hint" id="tradeStat">—</span>
       </div>
       <div class="table-wrap">
         <table class="tbl" id="tradeTable">
           <thead>
-            <tr><th>平仓时间</th><th>币种</th><th>方向</th><th class="r">盈亏</th><th class="r">%</th><th>原因</th></tr>
+            <tr><th>平仓时间</th><th>源</th><th>币种</th><th>方向</th><th class="r">盈亏</th><th class="r">%</th><th>原因</th></tr>
           </thead>
-          <tbody id="tradeBody"><tr><td colspan="6" class="empty">—</td></tr></tbody>
+          <tbody id="tradeBody"><tr><td colspan="7" class="empty">—</td></tr></tbody>
         </table>
       </div>
     </div>

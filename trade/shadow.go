@@ -213,10 +213,24 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	} else {
 		e.shadowLossGross += -pnl
 	}
+	// [2026-11-01] 影子成交明细落盘(前端「最近成交」要把影子一起显示)。
+	//   与记账同锁域: 这里 e.mu 已持有, 直接走 Locked 变体。
+	entryAt := p.FilledAt
+	if entryAt.IsZero() {
+		entryAt = p.EntryTime
+	}
+	entryStr := ""
+	if !entryAt.IsZero() {
+		entryStr = entryAt.Format("2006-01-02 15:04:05")
+	}
+	e.recordShadowTradeLocked(ShadowTrade{
+		Symbol: p.Symbol, Side: p.Side, Entry: p.EntryPrice, Exit: price,
+		PnlPct: pnl * 100, PnlU: pnl * notional0, Size: p.Size, CtVal: p.CtVal,
+		Leverage: p.Leverage, Reason: reason, EntryTime: entryStr,
+	})
 	e.saveShadowLocked()
 	e.mu.Unlock()
-
-	notional := p.Size * p.EntryPrice * p.CtVal
+	notional := notional0 // 口径不变: 名义 = 张数×入场价×ctVal (ctVal 缺失时退化为张数×价)
 	logWarn("executor", "[影子平仓] %s %s 入=%s 出=%s 盈亏=%+.2f%%≈%+.2fU 原因=%s 持仓=%d/%d | 影子累计 %d笔 合计%+.1f%% PF%.2f 胜率%.1f%%",
 		p.Symbol, p.Side, formatPrice(p.EntryPrice), formatPrice(price), pnl*100, pnl*notional, reason, n, e.maxPos,
 		e.shadowClosed, e.shadowPnlSum*100, e.shadowPF(), e.shadowWR()*100)
@@ -375,6 +389,8 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 			logWarn("executor", "[影子账户·新开] 虚拟启动资金 $%.2f (不读真实权益)", e.shadowEquity)
 			e.saveShadowLocked()
 		}
+		// [2026-11-01] 影子成交明细一并恢复(前端「最近成交」要显示影子历史)
+		e.loadShadowTradesLocked()
 	}
 	// [2026-10-26] 影子持仓跨重启恢复(重启不清床, 与实盘"重启后仓位还在"一致)
 	if !e.shadowPosRestored {

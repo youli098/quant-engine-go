@@ -24,3 +24,5 @@ alerts.log
 *.exe~
 proxy-watchdog/
 risk_state.json
+shadow_trades.*.json
+shadow_trades.*.json.tmp

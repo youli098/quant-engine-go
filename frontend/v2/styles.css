@@ -327,6 +327,9 @@ main {
 .tbl .r, .tbl thead th.r { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .tbl .reason { color: var(--dim); font-size: 11.5px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 
+/* [2026-11-01] 影子成交行: 左侧一道影子色竖条, 与实盘行区分(不抢盈亏红绿) */
+.tbl tr.sh-row td:first-child { box-shadow: inset 2px 0 0 var(--shadowc); }
+
 /* ---------------- 日志 ---------------- */
 
 .log-panel .log {

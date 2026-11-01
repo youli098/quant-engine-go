@@ -89,17 +89,20 @@ type Executor struct {
 	shadowPosRestored bool
 	shadowLastSyncN   int64 // [日志降噪] 上次只读同步看到的 OKX 持仓个数
 	shadowInited      bool
-	db                *TradeDB     // 交易记录数据库
-	onCloseSync       func()       // 平仓成功后回调
-	onCloseLog        func(string) // 平仓日志回调（推送到前端）
-	defaultSLPct      float64      // 默认止损%（从config读）
-	defaultTPPct      float64      // 默认止盈%（从config读）
-	maxHoldMinLong    int          // 做多最大持仓分钟(从config读)
-	maxHoldMinShort   int          // 做空最大持仓分钟(从config读)
-	pendingCount      int32        // 本地pending限价单计数（避免每5秒调API，atomic操作）
-	maxSpreadPct      float64      // 盘口差价上限%（从config读，不写死）
-	Version           string       // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
-	CfgHash           string       // [2026-09-14 配置指纹] sha256(模型+阈值+risk段)[:12]; version只反映代码,
+	// [2026-11-01 前端最近成交要显示影子] 最近 N 笔已平影子仓明细(受 e.mu 保护,
+	//   独立文件 shadow_trades.<acct>.json 落盘; 与 trades.db 完全隔离, 不参与统计/风控)
+	shadowTrades    []ShadowTrade
+	db              *TradeDB     // 交易记录数据库
+	onCloseSync     func()       // 平仓成功后回调
+	onCloseLog      func(string) // 平仓日志回调（推送到前端）
+	defaultSLPct    float64      // 默认止损%（从config读）
+	defaultTPPct    float64      // 默认止盈%（从config读）
+	maxHoldMinLong  int          // 做多最大持仓分钟(从config读)
+	maxHoldMinShort int          // 做空最大持仓分钟(从config读)
+	pendingCount    int32        // 本地pending限价单计数（避免每5秒调API，atomic操作）
+	maxSpreadPct    float64      // 盘口差价上限%（从config读，不写死）
+	Version         string       // [2026-08-14 版本标识] 当前引擎git tag, 写入trades.db区分版本数据
+	CfgHash         string       // [2026-09-14 配置指纹] sha256(模型+阈值+risk段)[:12]; version只反映代码,
 	//                                  换模型/改阈值/改risk都不改version, 故必须另记指纹才可分组看PF
 	recentCloses   map[string]int64     // 最近平仓的币种 → 时间戳（防幽灵仓重新导入）
 	recentClosesMu sync.Mutex           // 保护recentCloses

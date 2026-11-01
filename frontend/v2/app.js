@@ -13,7 +13,9 @@ const state = {
   shadow: null,       // /api/shadow 或日志回退
   status: null,
   monitor: null,
-  trades: [],
+  trades: [],          // 实盘成交 (/api/trades)
+  shadowTrades: [],    // 影子成交 (/api/trades 的 shadow_trades, 2026-11-01)
+  tradeFilter: 'all',  // 最近成交筛选: all | live | shadow
   tradeStats: null,
   logs: [],
   logFilter: 'all',
@@ -372,25 +374,42 @@ function renderSysline() {
 function renderTrades() {
   const body = $('tradeBody');
   const st = state.tradeStats;
+  const sh = state.shadow || (state.report && state.report.shadow) || {};
 
+  // [2026-11-01] 实盘 + 影子合并, 按平仓时间倒序 —— 「最近成交」= 最近发生的成交, 不分账本。
+  //   来源标记走 _src (live/shadow), 只影响前端上色与筛选, 不改变任何后端口径。
+  const live = state.trades.map((t) => Object.assign({}, t, { _src: 'live' }));
+  const shadow = (state.shadowTrades || []).map((t) => Object.assign({}, t, { _src: 'shadow' }));
+  let merged = live.concat(shadow)
+    .sort((a, b) => String(b.exit_time || '').localeCompare(String(a.exit_time || '')));
+  const f = state.tradeFilter || 'all';
+  if (f !== 'all') merged = merged.filter((t) => t._src === f);
+
+  const shTxt = (sh.closed != null)
+    ? `影子 ${sh.closed} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · ${sh.sumPct == null ? '—' : pct(sh.sumPct, 1)}`
+    : '';
   if (st) {
-    $('tradeStat').textContent =
-      `全期 ${nf(st.total, 0)} 笔 · 胜率 ${st.win_rate}% · 累计 ${nf(st.pnl, 2)}U`;
+    const liveTxt = `实盘 ${nf(st.total, 0)} 笔 · 胜率 ${st.win_rate}% · ${nf(st.pnl, 2)}U`;
+    $('tradeStat').textContent = shTxt ? `${liveTxt} ｜ ${shTxt}` : liveTxt;
+  } else if (shTxt) {
+    $('tradeStat').textContent = shTxt;
   }
 
-  if (!state.trades.length) {
-    body.innerHTML = `<tr><td colspan="6" class="empty">暂无成交</td></tr>`;
+  if (!merged.length) {
+    body.innerHTML = `<tr><td colspan="7" class="empty">暂无成交</td></tr>`;
     return;
   }
 
-  body.innerHTML = state.trades.slice(0, 14).map((t) => {
+  body.innerHTML = merged.slice(0, 14).map((t) => {
     const pnl = parseFloat(t.pnl);
     const pp = parseFloat(t.pnl_pct);
     const isShort = t.side === 'sell';
+    const isShadow = t._src === 'shadow';
     const tstr = (t.exit_time || '').replace(/^20\d\d-/, '').slice(0, 14);
-    const reason = (t.close_reason || '').replace(/\(.*?\)/g, '').slice(0, 18);
-    return `<tr>
+    const reason = (t.close_reason || '').replace(/\(.*?\)/g, '').slice(0, 16);
+    return `<tr class="${isShadow ? 'sh-row' : ''}">
       <td class="reason">${tstr}</td>
+      <td><span class="tag ${isShadow ? '' : 'real'}" style="font-size:9.5px">${isShadow ? '影子' : '实盘'}</span></td>
       <td>${(t.symbol || '').replace('-USDT-SWAP', '')}</td>
       <td><span class="side ${isShort ? 'short' : 'long'}" style="font-size:10.5px">${isShort ? '空' : '多'}</span></td>
       <td class="r ${cls(pnl)}">${nf(pnl, 2)}</td>
@@ -545,6 +564,7 @@ async function refreshSlow() {
   try {
     const t = await get('/api/trades?limit=15');
     state.trades = t.trades || [];
+    state.shadowTrades = t.shadow_trades || []; // 影子成交(后端独立字段, trades 口径不变)
   } catch (e) {}
   try {
     state.tradeStats = await get('/api/trades/stats');
@@ -599,6 +619,15 @@ document.querySelectorAll('.chip[data-f]').forEach((el) => {
     state.logFilter = el.dataset.f;
     state.lastLogKey = '';
     renderLogs();
+  });
+});
+
+document.querySelectorAll('.chip[data-tf]').forEach((el) => {
+  el.addEventListener('click', () => {
+    document.querySelectorAll('.chip[data-tf]').forEach((x) => x.classList.remove('active'));
+    el.classList.add('active');
+    state.tradeFilter = el.dataset.tf;
+    renderTrades();
   });
 });
 

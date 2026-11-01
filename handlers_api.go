@@ -249,13 +249,13 @@ func handlePortfolio(w http.ResponseWriter, r *http.Request) {
 		// [口径标注 2026-10-01] lever/leverage_actual = 实值(OKX 持仓实际生效杠杆,
 		// 降档后); 与 GetStatus 的 leverage(intent 设置值)是两个口径 (docs/parameters.md §5.2)。
 		items = append(items, map[string]interface{}{
-			"symbol":   p.Symbol,
-			"side":     p.Side,
-			"size":     p.Size,
-			"avgPrice": p.AvgPrice,
-			"upl":      p.UnrealizedPnl,
-			"lever":    p.Leverage,          // 旧字段(保留兼容): 实值口径
-			"leverage_actual": p.Leverage,   // [口径标注] 实值 = 实际生效杠杆
+			"symbol":          p.Symbol,
+			"side":            p.Side,
+			"size":            p.Size,
+			"avgPrice":        p.AvgPrice,
+			"upl":             p.UnrealizedPnl,
+			"lever":           p.Leverage, // 旧字段(保留兼容): 实值口径
+			"leverage_actual": p.Leverage, // [口径标注] 实值 = 实际生效杠杆
 		})
 	}
 	writeJSON(w, map[string]interface{}{
@@ -338,8 +338,8 @@ func handleMLStats(w http.ResponseWriter, r *http.Request) {
 	//   SUM(pnl))而不是百分比。前端已按字符串消费该键, 旧字段保留兼容(值不动)。
 	//   正名键 trade_pnl_usdt 同值; 真实盈亏百分比(保证金收益率口径)见 /api/trades 明细行
 	//   pnl_pct_real。三口径详见 docs/parameters.md §5.1。
-	stats["trade_pnl_pct"] = fmt.Sprintf("%.2f", pnl)   // 旧字段(实为 USD 累计盈亏), 保留兼容
-	stats["trade_pnl_usdt"] = fmt.Sprintf("%.2f", pnl)  // 正名: 美元口径累计盈亏
+	stats["trade_pnl_pct"] = fmt.Sprintf("%.2f", pnl)  // 旧字段(实为 USD 累计盈亏), 保留兼容
+	stats["trade_pnl_usdt"] = fmt.Sprintf("%.2f", pnl) // 正名: 美元口径累计盈亏
 	writeJSON(w, stats)
 }
 
@@ -360,12 +360,24 @@ func handleAlerts(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleTradeHistory(w http.ResponseWriter, r *http.Request) {
-	trades := eng.GetExecutor().GetRecentTrades(50)
+	ex := eng.GetExecutor()
+	trades := ex.GetRecentTrades(50)
 	if trades == nil {
 		trades = []map[string]interface{}{}
 	}
+	for _, t := range trades {
+		t["source"] = "live" // [2026-11-01] 前端按来源上色/筛选(实盘行)
+	}
 	enrichTradesFeeLeverage(trades) // 补 fee / leverage / pnl_pct_real (真实盈亏%), 旧字段不动
-	writeJSON(w, map[string]interface{}{"trades": trades})
+	// [2026-11-01] 影子成交走**独立字段**返回, 不并进 trades:
+	//   老页面(app_v49.js)/外部脚本读 trades 的口径一个字都不变(零回归),
+	//   而 v2 战情板自己把 trades + shadow_trades 合并按时间排序渲染。
+	//   影子只读本地账本, 不查 trades.db, 不参与 /api/trades/stats。
+	shadowTrades := ex.GetRecentShadowTrades(50)
+	if shadowTrades == nil {
+		shadowTrades = []map[string]interface{}{}
+	}
+	writeJSON(w, map[string]interface{}{"trades": trades, "shadow_trades": shadowTrades})
 }
 
 // === /api/trades 明细行口径补全 (fee / leverage / pnl_pct_real) ===
@@ -441,7 +453,7 @@ func enrichTradesFeeLeverage(trades []map[string]interface{}) {
 		if !ok {
 			continue
 		}
-		t["fee"] = e.fee          // 口径见上: 未对账=费率估算, 对账后=OKX 真实费(USD)
+		t["fee"] = e.fee // 口径见上: 未对账=费率估算, 对账后=OKX 真实费(USD)
 		if e.lev > 0 {
 			t["leverage"] = e.lev // 实值: 开仓实际生效杠杆
 			if pctStr, ok := t["pnl_pct"].(string); ok {

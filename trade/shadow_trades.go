@@ -1,0 +1,153 @@
+package trade
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// ===== 影子成交明细账本 (2026-11-01) =====
+//
+// 用户诉求: 前端「最近成交」只显示实盘, 影子账户的成交一笔都看不到 —— 观察模式跑几天,
+// 面板上永远是"暂无成交", 而影子其实已经平了几十上百笔。
+//
+// 为什么不写进 trades.db:
+//
+//	trades.db 是实盘账 —— /api/trades/stats 的 PF/胜率/累计U、日亏熔断的当日已实现盈亏
+//	全都从它算。影子笔混进去 = 用虚拟钱污染真实战绩与风控输入。
+//	故影子明细单独落盘 shadow_trades.<acct>.json(与 shadow_state.<acct>.json 同目录、
+//	同账户标签), /api/trades 只把它当**另一个字段**返回, 不参与任何统计、不参与任何闸。
+//
+// 失败模式: 读写失败只打一行日志, 绝不影响开仓/平仓主流程(与影子账本同一条底线)。
+const shadowTradeKeep = 200
+
+// ShadowTrade 一笔已平影子仓(落盘结构; 新增字段一律 omitempty 以兼容旧文件)。
+type ShadowTrade struct {
+	Symbol    string  `json:"symbol"`
+	Side      string  `json:"side"`
+	Entry     float64 `json:"entry"`
+	Exit      float64 `json:"exit"`
+	PnlPct    float64 `json:"pnlPct"` // 价格口径% (含双边手续费, 与实盘 pnl_pct 同口径)
+	PnlU      float64 `json:"pnlU"`   // U (pnlPct × 名义)
+	Size      float64 `json:"size,omitempty"`
+	CtVal     float64 `json:"ctVal,omitempty"`
+	Leverage  int     `json:"leverage,omitempty"`
+	Reason    string  `json:"reason,omitempty"`
+	EntryTime string  `json:"entryTime,omitempty"`
+	ExitTime  string  `json:"exitTime,omitempty"`
+	ExitMs    int64   `json:"exitMs,omitempty"` // 排序用(毫秒), 不依赖字符串比较
+}
+
+type shadowTradesJSON struct {
+	Trades  []ShadowTrade `json:"trades"`
+	SavedAt int64         `json:"savedAt,omitempty"`
+}
+
+// shadowTradesPath 与 shadowStatePath 同目录同账户标签, 单测用 SHADOW_STATE_DIR 一起隔离。
+func (e *Executor) shadowTradesPath() string {
+	name := "shadow_trades." + e.accountTag() + ".json"
+	if d := os.Getenv("SHADOW_STATE_DIR"); d != "" {
+		return filepath.Join(d, name)
+	}
+	if e.db != nil {
+		if p := e.db.Path(); p != "" {
+			return filepath.Join(filepath.Dir(p), name)
+		}
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		return filepath.Join(filepath.Dir(exe), name)
+	}
+	return name
+}
+
+// recordShadowTradeLocked 追加一笔影子成交并落盘。
+// 调用方必须已持 e.mu(与 saveShadowLocked 同一个锁域, 平仓路径里就是那段 Lock 区间)。
+func (e *Executor) recordShadowTradeLocked(t ShadowTrade) {
+	now := time.Now()
+	if t.ExitMs <= 0 {
+		t.ExitMs = now.UnixMilli()
+	}
+	if t.ExitTime == "" {
+		t.ExitTime = time.UnixMilli(t.ExitMs).Format("2006-01-02 15:04:05")
+	}
+	e.shadowTrades = append(e.shadowTrades, t)
+	if n := len(e.shadowTrades); n > shadowTradeKeep {
+		// 只留最近 N 笔: 前端"最近成交"用不到更多, 文件也不会无限长
+		kept := make([]ShadowTrade, shadowTradeKeep)
+		copy(kept, e.shadowTrades[n-shadowTradeKeep:])
+		e.shadowTrades = kept
+	}
+	e.saveShadowTradesLocked()
+}
+
+func (e *Executor) saveShadowTradesLocked() {
+	b, err := json.MarshalIndent(shadowTradesJSON{Trades: e.shadowTrades, SavedAt: time.Now().Unix()}, "", " ")
+	if err != nil {
+		return
+	}
+	p := e.shadowTradesPath()
+	tmp := p + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		logWarn("executor", "[影子成交] 落盘失败(%s): %v", p, err)
+		return
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		logWarn("executor", "[影子成交] 落盘改名失败(%s): %v", p, err)
+	}
+}
+
+// loadShadowTradesLocked 启动恢复影子成交明细。文件不存在/损坏 = 从空开始, 不报错阻塞启动。
+func (e *Executor) loadShadowTradesLocked() {
+	b, err := os.ReadFile(e.shadowTradesPath())
+	if err != nil {
+		return
+	}
+	var st shadowTradesJSON
+	if err := json.Unmarshal(b, &st); err != nil {
+		logWarn("executor", "[影子成交] 历史读取失败(忽略, 从空开始): %v", err)
+		return
+	}
+	e.shadowTrades = st.Trades
+	if n := len(e.shadowTrades); n > shadowTradeKeep {
+		e.shadowTrades = e.shadowTrades[n-shadowTradeKeep:]
+	}
+	if len(e.shadowTrades) > 0 {
+		logInfo("executor", "[影子成交·恢复] 历史 %d 笔 (文件 %s)", len(e.shadowTrades), e.shadowTradesPath())
+	}
+}
+
+// GetRecentShadowTrades 最近影子成交(前端「最近成交」用)。
+// 形状与 GetRecentTrades 逐键对齐(symbol/side/pnl/pnl_pct/close_reason/exit_time 都是字符串),
+//
+//	这样前端 merge 后可以用同一套渲染代码; 另加 shadow/source 两个标记位供前端上色与筛选。
+//
+// 只读 + 只取副本, 不参与任何统计与风控。
+func (e *Executor) GetRecentShadowTrades(limit int) []map[string]interface{} {
+	e.mu.RLock()
+	src := append([]ShadowTrade(nil), e.shadowTrades...)
+	e.mu.RUnlock()
+	if limit > 0 && len(src) > limit {
+		src = src[len(src)-limit:]
+	}
+	out := make([]map[string]interface{}, 0, len(src))
+	for _, t := range src {
+		out = append(out, map[string]interface{}{
+			"symbol":       t.Symbol,
+			"side":         t.Side,
+			"entry_price":  t.Entry,
+			"exit_price":   t.Exit,
+			"pnl":          fmt.Sprintf("%.4f", t.PnlU),
+			"pnl_pct":      fmt.Sprintf("%.2f", t.PnlPct),
+			"close_reason": t.Reason,
+			"exit_time":    t.ExitTime,
+			"entry_time":   t.EntryTime,
+			"leverage":     t.Leverage,
+			"size":         t.Size,
+			"shadow":       true,
+			"source":       "shadow",
+		})
+	}
+	return out
+}
