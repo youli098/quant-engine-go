@@ -914,7 +914,7 @@ func (e *Engine) scanCycle() {
 				}
 			}
 			if err := e.executor.OpenShadowPosition(c.symbol, c.sig.Direction, size, c.price,
-				c.sig.SLPct, c.sig.TPPct, lever, holdMin); err != nil {
+				c.sig.SLPct, c.sig.TPPct, lever, holdMin, c.sig.LossExtend); err != nil {
 				e.addLog(fmt.Sprintf("[影子跳过] %s %v", c.symbol, err))
 				continue
 			}

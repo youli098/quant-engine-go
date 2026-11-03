@@ -72,7 +72,7 @@ func TestShadowCloseRecordsLedgerEntry(t *testing.T) {
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
 
-	if err := e.OpenShadowPosition("X-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360); err != nil {
+	if err := e.OpenShadowPosition("X-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
 		t.Fatal(err)
 	}
 	p := e.positions["X-USDT-SWAP"]
