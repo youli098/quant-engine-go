@@ -312,7 +312,7 @@ REGISTRY = [
     ('成本 cost_bp', '21.32', 'json', 'model_pack_mtf7b.json', 'execution.cost_bp=21.32'),
     ('flex 账户成本 cost_bp', '21.32', 'json', 'configs/config.flex.json', 'account.cost_bp=21.32'),
     ('flex 杠杆 leverage', '10', 'json', 'configs/config.flex.json', 'account.leverage=10'),
-    ('flex funding_short enabled', 'True', 'json', 'configs/config.flex.json', 'strategies.funding_short.enabled=true'),
+    ('flex funding_short enabled', 'False', 'json', 'configs/config.flex.json', 'strategies.funding_short.enabled=false'),
     ('flex funding_short thr(含边界>=)', '0.001', 'json', 'configs/config.flex.json', 'strategies.funding_short.thr=0.001'),
     ('flex funding_short hold_min', '360', 'json', 'configs/config.flex.json', 'strategies.funding_short.exec.hold_min=360'),
     # [10-29 extreme_dip_long] BTC 极端崩盘接刀做多 (低频事件腿)
@@ -381,7 +381,7 @@ REGISTRY = [
     ('PlaceTriggerOrder硬阻断留档(51205死路)', 'okx/client.go', 'grep', 'okx/client.go', '51205死路禁止调用'),
     ('几何唯一源calcStopsRef(首挂/重试/补保护同源)', 'trade/executor.go', 'grep', 'trade/executor.go', r'calcStopsRef\(fillPrice, refClosed'),
     ('checkOrderResp全行扫描不提前return(P0-3)', 'okx/client.go', 'grep', 'okx/client.go', '先扫完所有行收集结果'),
-    ('flex 拉盘禁空阈值(10-24 重启: 0.36口径复测 收益-5.1% 换 MDD -23.1→-14.8)', '45.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=45.0'),
+    ('flex 拉盘禁空阈值(11-02 改: 45→80, 阈值单调+MTM回撤双改善)', '80.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=80.0'),
     ('拉盘禁空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortPumpMom24Gate\{pct: cfg\.ShortPumpMom24Pct'),
     ('flex 空单时段禁开已解禁(10-23 放开6点档)', '', 'json', 'configs/config.flex.json', 'gates.short_block_hours='),
     ('空单时段闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortHourBlockGate\{spec: cfg\.ShortBlockHours'),
@@ -557,7 +557,7 @@ FLEX_GATES_EXPECTED = {
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
-    'short_pump_mom24_pct': 45.0,  # [10-24 重启] 0.36口径复测: 关掉只多赚 5.1% 却让 MDD -14.8→-23.1; 旧「关掉+27%」是 0.34 口径, thr 放宽后失效
+    'short_pump_mom24_pct': 80.0,  # [11-02] 45→80: 阈值单调性 0.30/0.45/0.60/0.80/1.20/关 = 收益 +1133/+1382/+1444/+1540/+1607/+1667%; MTM回撤 -13.9→-12.0%; 边际单1207笔 +60.9bp 胜率91.9%
     'short_block_hours': '',  # [10-23 解禁] C门槛(0.27)回测: 放开6点档 全期+19%/MDD改善27%; 旧0.30口径"-112U"结论作废
     'daily_loss_halt_pct': 30,  # [日亏熔断 2026-10-15 上线] 当日已实现亏损<=-30%×权益 → 多空禁开新仓至次日0点(CST)
     'long_stock_block': True,     # [多单禁美股 2026-10-12] 美股代币禁开多(3年283笔每笔-0.86%合计-242%); 空单零影响

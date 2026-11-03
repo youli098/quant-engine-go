@@ -899,6 +899,11 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 	//   sortSigResults 的币序(Seq)分支对多头恒失效(LGB_long 组内走异常度), 且 "LGB_long" 字典序
 	//   恒小于 "LR_mtf7b" → 多单在满仓竞争时恒抢空床(与"保空单床位"设计相反)。
 	strategyName := cs.Strategy
+	// [2026-11-03] 超时亏损续期资格: 仅 lr_short。
+	//   必须在这里取——下面 `if cs.Side == SideSell` 会把**所有**空单的 Strategy 改写成
+	//   signal.LRStrategyName, 之后就无法区分 lr_short 与 funding_short 了。
+	//   本标记只放行 360min 空腿; extreme_dip_long(780min 买) / funding_short 一律 false。
+	lossExtend := cs.Strategy == "lr_short"
 	if strategyName == "" {
 		strategyName = lrLongStrategyName
 	}
@@ -940,6 +945,7 @@ func (b *V2Bridge) Evaluate(symbol string, currentPrice float64, c5m, c1H, c4H [
 		Seq:       seq,
 		RefPx:     refPx,
 		HoldMin:   ex.MaxHoldMin, // [2026-10-21 超时口径修复] 策略声明值进持仓记录(lr_long=180), 不再被全局env 360碾压
+		LossExtend: lossExtend,   // [2026-11-03] 仅 lr_short=true, 其余(含 funding_short/extreme_dip_long)一律 false
 	}
 }
 

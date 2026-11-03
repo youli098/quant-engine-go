@@ -321,6 +321,9 @@ type shadowPosJSON struct {
 	//   不落盘则重启后已启动的追踪止损退回未armed, 影子出场行为与实盘漂移。
 	TrailBest  float64 `json:"trailBest,omitempty"`
 	TrailArmed bool    `json:"trailArmed,omitempty"`
+	// LossExtend [2026-11-03] 超时亏损续期资格跨重启续跑。不落盘则重启后刚开的
+	//   lr_short 仓会退回"到点就平"(与回测口径漂移), 且无法从行情反推策略来源。
+	LossExtend bool `json:"lossExtend,omitempty"`
 }
 
 type shadowStateJSON struct {
@@ -422,7 +425,8 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 						EntryPrice: sp.Entry, Size: sp.Size, CtVal: sp.CtVal, StopLoss: sp.SL, TakeProfit: sp.TP,
 						AlgoID: "SHADOW", EntryTime: fa, FilledAt: fa, Filled: true, HoldMaxMin: hm,
 						HoldFixed: true, Leverage: lev, Shadow: true, ShadowMargin: sp.Margin,
-						ShadowLastPx: time.Now(), TrailBest: sp.TrailBest, TrailArmed: sp.TrailArmed}
+						ShadowLastPx: time.Now(), TrailBest: sp.TrailBest, TrailArmed: sp.TrailArmed,
+						LossExtend: sp.LossExtend}
 					n++
 				}
 				if n > 0 {
@@ -514,7 +518,7 @@ func (e *Executor) saveShadowLocked() {
 		st.Positions = append(st.Positions, shadowPosJSON{Symbol: p.Symbol, Side: p.Side,
 			Entry: p.EntryPrice, Size: p.Size, CtVal: p.CtVal, SL: p.StopLoss, TP: p.TakeProfit,
 			Margin: p.ShadowMargin, FilledAt: fa, HoldMin: p.HoldMaxMin, Lev: p.Leverage,
-			TrailBest: p.TrailBest, TrailArmed: p.TrailArmed})
+			TrailBest: p.TrailBest, TrailArmed: p.TrailArmed, LossExtend: p.LossExtend})
 	}
 	b, err := json.MarshalIndent(st, "", " ")
 	if err != nil {

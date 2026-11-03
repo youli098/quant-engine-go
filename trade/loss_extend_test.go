@@ -44,3 +44,47 @@ func TestShouldExtendLoss_NaN与Inf(t *testing.T) {
 		t.Fatal("+Inf(多单入场价0) 必须按达线落袋")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// [2026-11-03] 超时亏损续期: 默认倍数 + 作用范围(只认 lr_short 资格)
+// ---------------------------------------------------------------------------
+
+// TestDefaultLossExtX_Pinned 钉住参数: 改它必须同时改本测试与回测结论。
+// X=2 → lr_short hold_max 360min × 3 = 1080min(18h)。
+// 回测: 关闭 3403笔/+0.630%/MDD-47.1% → X=2 3237笔/+0.710%/MDD-41.6%(配对 t=3.4, 独立实现 t=4.0)。
+// X≥4 时全期 MDD 崩到 -51.8%, 所以上限必须 ≤24h 且本常量不得 >3。
+func TestDefaultLossExtX_Pinned(t *testing.T) {
+	if defaultLossExtX != 2.0 {
+		t.Fatalf("默认续期倍数被改动: 期望 2.0, 实际 %v —— 改参数前先重跑回测并更新 defaultLossExtX 的注释", defaultLossExtX)
+	}
+	if defaultLossExtX > 3.0 {
+		t.Fatalf("续期倍数 %v > 3 会把上限推到 24h 以上(X=4 实测全期MDD -51.8%%)", defaultLossExtX)
+	}
+	if got := int(360 * (1 + defaultLossExtX)); got != 1080 {
+		t.Fatalf("lr_short 续期上限应为 1080min, 实际 %d", got)
+	}
+}
+
+// TestShouldExtendLossFor_作用范围
+// 未被回测过的腿(extreme_dip_long 780min / funding_short / 恢复仓 / 手动仓)
+// 的 LossExtend 恒为 false —— 无论浮亏多少都不得续期, 否则它们的出场行为会被静默改掉。
+func TestShouldExtendLossFor_作用范围(t *testing.T) {
+	if shouldExtendLossFor(false, 2, -10.0) {
+		t.Fatal("无资格仓位(extreme_dip_long/funding_short/恢复仓)不得续期")
+	}
+	if shouldExtendLossFor(false, 2, 2.9) {
+		t.Fatal("无资格仓位即便浮盈<3%也不得续期")
+	}
+	if !shouldExtendLossFor(true, 2, -10.0) {
+		t.Fatal("lr_short 浮亏必须续期")
+	}
+	if !shouldExtendLossFor(true, 2, 2.9) {
+		t.Fatal("lr_short 浮盈<3%必须续期")
+	}
+	if shouldExtendLossFor(true, 2, 3.0) {
+		t.Fatal("浮盈刚好 3% 必须落袋")
+	}
+	if shouldExtendLossFor(true, 0, -10.0) {
+		t.Fatal("LOSS_EXT_X=0 必须彻底关闭续期")
+	}
+}

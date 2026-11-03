@@ -137,6 +137,9 @@ type Position struct {
 	EntryTime  time.Time
 	HoldMaxMin int     // 最大持仓分钟
 	HoldFixed  bool    // [2026-10-21 超时口径修复] true=HoldMaxMin 是策略声明值(lr_long180/lr_short360), 超时检查不吃ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env碾压
+	// LossExtend [2026-11-03] 超时亏损续期资格: 仅 lr_short 信号置 true(filter 数: 回测 3237笔/+0.710%/PF1.96/MDD-41.6%)。
+	//   false = 到 hold_max 立刻平, 与改造前行为逐位一致。恢复仓/手动仓一律 false(拿不到策略来源, 保守)。
+	LossExtend bool
 	EntryATR   float64 // 入场时ATR%（动态持仓用）
 	HighestPnl float64 // 最高盈利%
 	// TrailBest [2026-10-28] 追踪止损累计最优价: 空头=开仓以来最低价, 多头=最高价。
@@ -1664,6 +1667,9 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		pos.HoldMaxMin = sig.HoldMin
 		pos.HoldFixed = true
 	}
+	// [2026-11-03] 超时亏损续期资格随信号落地: 只有 lr_short 带 true(见 engine/v2_bridge.go)。
+	//   影子仓走同一条 OpenPosition, 所以观察态也具备该资格; 恢复仓/手动仓构造时无此字段=false。
+	pos.LossExtend = sig.LossExtend
 	// === Phase 3: 记录持仓（短锁） ===
 	e.mu.Lock()
 	e.positions[sig.Symbol] = pos
@@ -4498,6 +4504,29 @@ func shouldExtendLoss(extMult, pnlPct float64) bool {
 	return extMult > 0 && !(pnlPct >= 3.0)
 }
 
+// shouldExtendLossFor 在 shouldExtendLoss 之上再加「仓位资格」闸:
+// 只有 lossExtend=true 的仓位(当前仅 lr_short 信号)才允许续期。
+// 目的: extreme_dip_long(780min 买腿, 若续期会变 39h) 与 funding_short 的出场行为
+// 一律不受本次改动影响 —— 这两条腿没做过续期回测。
+func shouldExtendLossFor(lossExtend bool, extMult, pnlPct float64) bool {
+	return lossExtend && shouldExtendLoss(extMult, pnlPct)
+}
+
+// defaultLossExtX [2026-11-03] 超时亏损续期默认倍数: 到 hold_max 时浮盈 <+3% 则续到 (1+X)×hold_max。
+// X=2 → lr_short 360min 上限 1080min(18h)。
+// 回测(OKX 419币 2023-09~2026-10, 与生产同参 POSX0.84/THR0.36/TP_ATR999/TRAIL1.25-0.10/拉盘闸80):
+//
+//	关闭: 3403笔 每笔+0.630% PF1.87 胜率87.0% 全期MDD-47.1%
+//	X=2 : 3237笔 每笔+0.710% PF1.96 胜率92.6% 全期MDD-41.6%   ← 采用
+//
+// 配对检验 312 笔 +0.804pp t=3.4; 第二套逐 bar 独立实现(基线逐笔偏差 0.000000) 339 笔 +0.726pp t=4.0;
+// 13 个季度 9 为正; 前后段(2026-06-07 切)同向 +0.071/+0.090pp。
+// 9/12/18/24h 各档每笔 +0.691~+0.710 = 平台(差异是噪音, 不要宣称某档最优);
+// X≥4(30h) 全期 MDD 崩到 -51.8% → 上限必须 ≤24h。
+// 代价: 笔数 -166(-4.9%, 续期占床更久); 24% 续期单变差(最差 -12.4pp)。
+// 可用 env LOSS_EXT_X 覆盖(0=关闭)。仅对 pos.LossExtend=true(lr_short) 生效。
+const defaultLossExtX = 2.0
+
 // [2026-10-21 用户拍板] 恢复仓/手动仓超时与策略同口径: 多180min / 空360min。
 //
 //	修复前恢复仓走旧链(env MAX_HOLD_MIN=360)→手动/导入多单6h才平(10-21 ISRG/FWDI/IREN 实证, 用户拍板对齐)。
@@ -4559,6 +4588,7 @@ func (e *Executor) CheckPositions() {
 		entry      float64
 		holdMin    float64
 		holdMaxMin int
+		lossExtend bool // [2026-11-03] 仅 lr_short 仓为 true
 	}
 	var cands []timeoutCand
 	for sym, pos := range e.positions {
@@ -4583,7 +4613,7 @@ func (e *Executor) CheckPositions() {
 		//   导致高ATR空单兜底上限 30/50/90*0.75 与回测规格不符。
 		holdMaxMin := e.holdMaxMinFor(pos) // [2026-10-21] HoldFixed(策略声明值)优先, 否则旧链(分桶→HOLD_SCALE→env)
 		if holdMin >= float64(holdMaxMin) {
-			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: holdMaxMin})
+			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: holdMaxMin, lossExtend: pos.LossExtend})
 		}
 	}
 	e.mu.Unlock()
@@ -4613,28 +4643,30 @@ func (e *Executor) CheckPositions() {
 		} else {
 			pnlPct = (1 - px/c.entry) * 100
 		}
-		extMult := 0.0 // [2026-09-05] 亏损延长倍数: env LOSS_EXT_X(如2=延长至3x dynHold)。默认0=关闭。
-		// 回测单窗口(08-18~08-28)显示延长至4x有 EV+40.6%, 但①模型标签视野仅90min, 延长=持有未校准期
-		// ②参数为单窗口扫描, 有过拟合嫌疑 ③funding未建模。待第二窗口验证后再考虑默认开启。
+		// [2026-11-03] 默认倍数见 defaultLossExtX(2.0 = 18h 上限); env LOSS_EXT_X 可覆盖(0=关闭)。
+		//   作用范围: 只对 c.lossExtend=true 的仓(仅 lr_short)生效, 见 shouldExtendLossFor。
+		extMult := defaultLossExtX
+		// [2026-09-05 旧注] 那次是单窗口(08-18~08-28)扫描; 2026-11-03 已用 3 年 + 2026 + 近30天三窗口复核,
+		//   过拟合嫌疑解除(①标签视野 90min 与 ③funding 未建模仍成立, 但 funding 对空头是收钱=偏保守)。
 		if v := os.Getenv("LOSS_EXT_X"); v != "" {
 			if f, err := strconv.ParseFloat(v, 64); err == nil && f >= 0 {
 				extMult = f
 			}
 		}
-		if shouldExtendLoss(extMult, pnlPct) {
+		if shouldExtendLossFor(c.lossExtend, extMult, pnlPct) {
 			// [2026-09-05 亏损不超时+延长落袋门槛3%] 回测 exit_exp4-7(628580笔OOS 08-18~08-28):
 			// 超时点浮亏仓延长至 4x dynHold, 恢复至 +3% 才落袋(门槛扫描 0.6~5.0, EV 峰值在 3.0):
 			// EV 0.929→1.306(+40.6%), 总盈亏 563660→820809(+45.6% vs 线上), PF→12.146, WR→87.7。
 			// 期间 SL/TP/盈利回撤/防裸奔全部照常; 4x 仍 <3% → 强制平(防裸奔兜底)。
 			// 注: 门槛3.0与空单盈利回撤gate(3.0)对称; 多单gate为1.0但落袋门槛统一3.0(回测最优)。
 			if c.holdMin < float64(c.holdMaxMin)*(1+extMult) {
-				logInfo("executor", "[超时延长] %s %s 持仓%.0f分钟 现浮盈亏%.2f%% (<+3%%落袋线) → 延长持有(上限%d分钟)",
-					c.sym, c.side, c.holdMin, pnlPct, c.holdMaxMin*4)
+				logInfo("executor", "[超时延长] %s %s 持仓%.0f分钟 现浮盈亏%.2f%% (<+3%%落袋线) → 延长持有(上限%d分钟/%.0fx)",
+					c.sym, c.side, c.holdMin, pnlPct, int(float64(c.holdMaxMin)*(1+extMult)), 1+extMult)
 				continue
 			}
-			logInfo("executor", "[超时平仓] %s %s 持仓%.0f分钟(4x延长上限) 现浮盈亏%.2f%% → 强制平(防裸奔)",
-				c.sym, c.side, c.holdMin, pnlPct)
-			go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin(4x)", c.holdMaxMin))
+			logInfo("executor", "[超时平仓] %s %s 持仓%.0f分钟(续期上限%.0fx) 现浮盈亏%.2f%% → 强制平(防裸奔)",
+				c.sym, c.side, c.holdMin, 1+extMult, pnlPct)
+			go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin(%.0fx)", c.holdMaxMin, 1+extMult))
 			continue
 		}
 		// 盈利>=3%: 按超时落袋

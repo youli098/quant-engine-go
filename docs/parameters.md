@@ -42,10 +42,11 @@
 
 | 项 | 值/语义 | 位置 | 证据 |
 |---|---|---|---|
-| 拉盘禁空 `short_pump_mom24_pct` | **45.0** (%), 全天 24h 涨幅 > 45% 禁开空(只拦空; 严格大于, 恰等于放行; 无24h数据 fail-open) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortPumpMom24Gate`; 接线 `internal/risk/gate.go` | 12窗两时代: C45 组合连乘 1176→4583; 单臂邻域 35/40/45/50 全胜基线(30 反噬); DOOD 10-21 三连损 -119U(mom24 +12/+76/+87%); 10-24 0.36口径复测: 45 vs off = 收益 -5.1% 换 MDD -23.1→-14.8(邻域 35/40/45/55 四档同向, 旧"关掉+27%"是 0.34 口径, 阈值放宽后已失效) |
+| 拉盘禁空 `short_pump_mom24_pct` | **80.0** (%), 全天 24h 涨幅 > 45% 禁开空(只拦空; 严格大于, 恰等于放行; 无24h数据 fail-open) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortPumpMom24Gate`; 接线 `internal/risk/gate.go` | 12窗两时代: C45 组合连乘 1176→4583; 单臂邻域 35/40/45/50 全胜基线(30 反噬); DOOD 10-21 三连损 -119U(mom24 +12/+76/+87%); 10-24 0.36口径复测: 45 vs off = 收益 -5.1% 换 MDD -23.1→-14.8(邻域 35/40/45/55 四档同向, 旧"关掉+27%"是 0.34 口径, 阈值放宽后已失效) |
 | 空单时段禁开 `short_block_hours` | **""（空 = 关闭；10-23 解禁）** (语义 [a,b) 含头不含尾; 只拦空; 坏串 fail-closed) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortHourBlockGate` | 10-23 C门槛(0.27)回测: 放开 6 点档 全期 +19% / MDD 改善 27%; 10-24 包A 0.36 三臂复测: 砍 06:00-06:15 每笔 -8.3bp 且 MDD -23.1→-32.4, 06-07 全禁 每笔 -16.8bp, 移到 08:00 每笔 -12.2bp → **维持解禁**; 旧 0.30 口径「6 点档 -112U」结论作废 |
 | 持仓超时(策略声明值) | lr_long **180min** / lr_short 360min / funding_short 360min; 策略声明值权威(HoldFixed), 不吃 ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env 碾压 | `signal/signal.go` `HoldMin`; `engine/v2_bridge.go` 接线; `trade/executor.go` `holdMaxMinFor` | 修复前 config.lr_long.hold_min=180 从未生效(X21判决出场几何没落地), 实盘一切多单 360min 才平 |
 | 持仓超时(未声明, 含手动/恢复仓) | **多180min / 空360min**(2026-10-21 用户拍板同口径; HoldFixed 权威值; 重启导入即生效, 已过180的多单会在启动后立刻到点平) | `trade/executor.go` `recoveredHoldMinLong/Short` + 导入路径 `HoldFixed: true` | 修复前恢复仓走旧链(env 360)→手动多单 6h 才平(ISRG/FWDI/IREN 实证) |
+| **超时亏损续期** `defaultLossExtX` | **2.0** → 到 hold_max 时浮盈 <**+3%** 则续到 (1+2)×hold_max; lr_short 360min → **上限 1080min(18h)**。期间回到 +3% 落袋、到上限强制平; SL/TP/TRAIL/防裸奔照常。**只对 `pos.LossExtend=true`(仅 lr_short 信号)生效**, extreme_dip_long(780min)/funding_short/恢复仓/手动仓一律不续期。env `LOSS_EXT_X` 可覆盖(0=关) | `trade/executor.go` `defaultLossExtX` / `shouldExtendLossFor` / 超时分支; 资格接线 `engine/v2_bridge.go`(须在 sell 覆盖前取 `cs.Strategy=="lr_short"`)、`signal/signal.go` `LossExtend`、影子落盘 `trade/shadow.go` | 2026-11-03 三窗口回测: 关 3403笔 +0.630% PF1.87 胜率87.0% MDD-47.1% → X=2 3237笔 **+0.710% PF1.96 胜率92.6% MDD-41.6%**(近30天 +0.408→+0.492)。配对 t=3.4(312笔+0.804pp), 第二套逐bar独立实现(基线逐笔偏差 0.000000) t=4.0(339笔+0.726pp); 13季度9正、前后段同向。9/12/18/24h 是平台(每笔+0.691~+0.710=噪音), **X≥4(30h) MDD 崩到 -51.8%** |
 | TP 价可挂单保证(10-21 IRYS事故) | 空单 TP 价钳到 ≥1% 入场价(99% TP); TP=999 保留"不挂止盈"标记但挂单层用极远TP占位(空=1%价/多=2×价)走双腿OCO; **单腿 trigger 路径废止**(OKX 拒 trigger+reduceOnly=51205 必败) | `trade/executor.go` `calcStopsRef` + `placeholderTP`; `okx/client.go` `PlaceTriggerOrder` 留档勿用 | IRYS ATR3.53%→TP=36×ATR=127%→TP价=0→trigger 51205×4→裸奔12s被看门狗强平(开仓58秒被平, -0.6U) |
 
 ## 1.6 lr_long X21 出场几何 (2026-10-22 X21 终测落地; [P1-H 2026-10-21] 入档)
@@ -387,7 +388,7 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 | `stock_panic_breadth_pct` | 0.7 | **小数(0.7=70%)** | ★ 名字带 _PCT 却是小数; 板块上涨占比上沿; 0=off |
 | `stock_panic_breadth_low_pct` | 0.6 | **小数** | ★ 同上; 毒带下沿; 0=旧单点模式; **必须 < pct**(违者红字+按单点处理) |
 | `short_top_prox_pct` | 0.01 | **小数(0.01=1%)** | ★ 名字带 _PCT 却是小数(距 24h 高点距离); 0=off |
-| `short_pump_mom24_pct` | 45.0 | **百分点** | 24h 涨 45% 禁空; 0=off |
+| `short_pump_mom24_pct` | 80.0 | **百分点** | 24h 涨 80% 禁空; 0=off (11-02 由 45 上调, 依据: 阈值单调 + MTM 回撤 −13.9→−12.0%) |
 | `short_block_hours` | `""`（关） | 窗口串 | `""`=off |
 | `daily_loss_halt_pct` | 30.0 | **百分点** | 当日亏 ≤ -30%×权益 熔断; 0=off |
 | `short_dyn_cap` | 2 | 个(空单并发) | 0=off |
@@ -399,6 +400,7 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 |---|---|---|---|
 | `thr` / `thr_hi` / `thr_up` / `thr_strong` | 0.30 / 0.90 / 0.30 / 0.35 | **小数(概率 p_long)** | 出线含边界 p≤thr; `thr_hi` 上限不含 |
 | `funding_short.thr` | 0.001 | **小数(费率)** | 0.001 = 0.1%/8h, 含边界 rate≥thr |
+| `funding_short.enabled` | **false（2026-11-03 关闭）** | bool | 关闭理由: ①单腿回撤 −56.1%（98天/504笔）②共享床位时每笔仅 +0.015%（lr_short 同期 +0.69%）③实盘 7 笔 −2.8U，1 笔 −52.56U 吃掉 6 笔盈利。代价: 单量 −7%（≈1.25 笔/天）。**注意回测信号量比实盘高 7 倍**（实盘 1.25 笔/天 vs 回测 8.6），床位挤占影响以实盘为准 |
 | `exec.sl_atr` (pack `sl_atr`) | 12 (lr_long=16) | **ATR 倍** | SL=sl_atr×ATR14% |
 | `exec.sl_cap_pct` (pack `sl_cap_pct`) | 8 | **百分点** | SL 上限 8%(价格 %) |
 | `exec.tp_atr` (pack `tp_atr`) | 36 (lr_long=24) | **ATR 倍** | TP=tp_atr×ATR14% |
