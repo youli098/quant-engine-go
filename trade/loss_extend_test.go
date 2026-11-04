@@ -54,14 +54,17 @@ func TestShouldExtendLoss_NaN与Inf(t *testing.T) {
 // 回测: 关闭 3403笔/+0.630%/MDD-47.1% → X=2 3237笔/+0.710%/MDD-41.6%(配对 t=3.4, 独立实现 t=4.0)。
 // X≥4 时全期 MDD 崩到 -51.8%, 所以上限必须 ≤24h 且本常量不得 >3。
 func TestDefaultLossExtX_Pinned(t *testing.T) {
-	if defaultLossExtX != 2.0 {
-		t.Fatalf("默认续期倍数被改动: 期望 2.0, 实际 %v —— 改参数前先重跑回测并更新 defaultLossExtX 的注释", defaultLossExtX)
+	if defaultLossExtX != 0.0 {
+		t.Fatalf("默认续期倍数被改动: 期望 0.0(2026-11-05 关闭), 实际 %v —— 改参数前先重跑回测并更新 defaultLossExtX 的注释", defaultLossExtX)
 	}
 	if defaultLossExtX > 3.0 {
 		t.Fatalf("续期倍数 %v > 3 会把上限推到 24h 以上(X=4 实测全期MDD -51.8%%)", defaultLossExtX)
 	}
-	if got := int(360 * (1 + defaultLossExtX)); got != 1080 {
-		t.Fatalf("lr_short 续期上限应为 1080min, 实际 %d", got)
+	if got := int(360 * (1 + defaultLossExtX)); got != 360 {
+		t.Fatalf("关闭后续期上限应等于 hold_max 360min, 实际 %d", got)
+	}
+	if shouldExtendLoss(defaultLossExtX, -10.0) {
+		t.Fatal("默认倍数 0 必须彻底关闭续期")
 	}
 }
 
