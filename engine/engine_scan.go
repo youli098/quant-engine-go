@@ -53,6 +53,37 @@ func capLeverageKeepNotionalBudget(lever int, margin, cap, maxPerPos float64) (i
 	return nl, nm, false
 }
 
+// sizePlan [2026-11-04] 单仓尺寸最终决策结果。
+type sizePlan struct {
+	Lever     int
+	Margin    float64
+	BudgetCut bool
+}
+
+// planPositionSize [2026-11-04 顺序修复] 按固定顺序算单仓最终 (杠杆, 保证金)：
+//
+//	① 杠杆封顶 + 单仓预算夹取（capLeverageKeepNotionalBudget：只降杠杆、名义不变、封顶后重夹预算）
+//	② 回撤刹车（缩名义 = 同一杠杆下缩保证金）
+//
+// 为什么刹车必须排在①之后（旧顺序是反的，等于没刹）：
+//
+//	①的语义是「名义 = 保证金 × 杠杆 保持不变」，它按 lever/cap 等比放大保证金 —— 8x→4x 放大 2 倍。
+//	若先刹车把保证金砍半（$301.14→$150.57），①立刻乘回 $301.14，名义敞口分毫未减。
+//	2026-11-04 12:24 COST 实测：刹车 $301.14→$150.57，紧接封顶 $150.57→$301.14，
+//	最终名义仍是 $1204 = 权益×0.95，刹车归零。
+//
+//	刹车要缩的是「敞口」；同一杠杆下缩保证金即缩名义，因此必须放在①之后。
+//
+// brakeScale ∈ (0,1) 才生效；<=0 或 >=1 视为不刹（与 ddBrakeScale 的返回值契约一致）。
+func planPositionSize(lever int, margin, maxPerPos, levCap, brakeScale float64) sizePlan {
+	nl, nm, cut := capLeverageKeepNotionalBudget(lever, margin, levCap, maxPerPos)
+	out := sizePlan{Lever: nl, Margin: nm, BudgetCut: cut}
+	if brakeScale > 0 && brakeScale < 1 {
+		out.Margin *= brakeScale
+	}
+	return out
+}
+
 func ddBrakeScale(totalEq, peak float64) float64 {
 	// [2026-10-27 用户要求'增加每仓保证金但压回撤'] 默认开启 12%(8%实测触发53%的单子, 12%只触发43%):
 	//   实测 POSX=0.5: 无刹车 MDD -38.7% → 8%刹车 -25.2%(触发53%) → 12%刹车 -26.4%(触发43%)。
@@ -619,42 +650,47 @@ func (e *Engine) scanCycle() {
 		if dynamicMargin > maxPerPos {
 			dynamicMargin = maxPerPos
 		}
-		// [2026-10-26 回撤刹车] 权益从峰值回撤 ≥ DD_BRAKE_PCT% → 新仓保证金 × DD_BRAKE_SCALE(默认0.5),
-		//   回到接近峰值自动恢复。语义: 不是熔断(照常开仓/照常平仓), 只是减半减小敞口。
-		//   依据: 包A原样(1.0x名义)全期回撤 -79.2%; 加该刹车 → -57.2%(同 2259 笔, 每笔不变)。
+		// ===== 单仓 (杠杆, 保证金) 最终决策 =====
+		// [2026-11-04 顺序修复] 固定顺序: ①杠杆封顶+预算夹取 ②回撤刹车 ③下限检查。
+		//   旧顺序(刹车→封顶)会让封顶为了"名义不变"把刹车减掉的保证金按 lever/cap 等比放大回去
+		//   (8x→4x 即 ×2), 名义敞口分毫未减 → 刹车等于没踩。现场: 2026-11-04 12:24 COST
+		//   刹车 $301.14→$150.57, 紧接封顶 $150.57→$301.14, 最终名义仍 $1204 = 权益×0.95。
 		// [2026-10-26] 观察模式下峰值必须取影子账户的(真账户峰值与影子权益不同源, 会误触发刹车)
 		pk := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
 		pk = e.executor.ShadowPeakOr(pk)
-		if true {
-			if sc := ddBrakeScale(totalEquity, pk); sc < 1 {
-				orig := dynamicMargin
-				dynamicMargin *= sc
-				if nowMs := time.Now().Unix(); nowMs-atomic.LoadInt64(&lastDDBrakeLog) > 300 {
-					atomic.StoreInt64(&lastDDBrakeLog, nowMs)
-					e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓保证金 ×%.2f ($%.2f→$%.2f) DD_BRAKE_PCT=%.0f%%",
-						totalEquity, pk, sc, orig, dynamicMargin, envFloat("DD_BRAKE_PCT", 12)))
-				}
+		brake := ddBrakeScale(totalEquity, pk)
+		plan := planPositionSize(lever, dynamicMargin, maxPerPos, envFloat("MAX_LEVERAGE_CAP", 4), brake)
+		// [2026-10-27] 杠杆封顶: 只降杠杆、等比加保证金 → 名义不变(盈亏/回撤零影响), 强平距离拉远。
+		// [2026-10-28 P1 修复] 封顶后必须重夹单仓预算 maxPerPos —— 见 capLeverageKeepNotionalBudget。
+		//   旧实现让单仓保证金 23.75% → 41.6% 权益, 4 床需 166% → 总杠杆刹车使 4 床退化成 2 床。
+		if plan.Lever != lever || plan.BudgetCut {
+			if plan.BudgetCut {
+				e.addLog(fmt.Sprintf("[杠杆封顶·夹预算] %s %dx→%dx 保证金$%.2f→$%.2f(封顶后$%.2f超单仓预算), 名义按预算重算 ≈$%.0f",
+					c.symbol, lever, plan.Lever, dynamicMargin, plan.Margin, dynamicMargin*float64(lever)/math.Max(0.001, float64(plan.Lever)), plan.Margin*float64(plan.Lever)))
+			} else {
+				e.addLog(fmt.Sprintf("[杠杆封顶] %s %dx→%dx 保证金$%.2f→$%.2f (名义不变 MAX_LEVERAGE_CAP=%.0f)",
+					c.symbol, lever, plan.Lever, dynamicMargin, plan.Margin, envFloat("MAX_LEVERAGE_CAP", 4)))
 			}
+		}
+		lever, dynamicMargin = plan.Lever, plan.Margin
+		// [2026-10-26 回撤刹车] 权益从峰值回撤 ≥ DD_BRAKE_PCT% → 新仓敞口 × DD_BRAKE_SCALE(默认0.5)。
+		//   语义: 不是熔断(照常开仓/照常平仓), 只减新仓敞口; 权益回到 峰值×(1-pct) 以上自动恢复。
+		//   必须在杠杆封顶之后执行, 否则被"名义不变"抵消(见上)。
+		if brake < 1 {
+			origMargin := dynamicMargin
+			if nowMs := time.Now().Unix(); nowMs-atomic.LoadInt64(&lastDDBrakeLog) > 300 {
+				atomic.StoreInt64(&lastDDBrakeLog, nowMs)
+				recoverEquity := pk * (1 - envFloat("DD_BRAKE_PCT", 12)/100)
+				e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓敞口×%.2f: 名义$%.0f→$%.0f (保证金$%.2f→$%.2f) DD_BRAKE_PCT=%.0f%% 恢复线$%.2f",
+					totalEquity, pk, brake, origMargin*float64(lever), origMargin*brake*float64(lever), origMargin, origMargin*brake,
+					envFloat("DD_BRAKE_PCT", 12), recoverEquity))
+			}
+			dynamicMargin *= brake
 		}
 		if dynamicMargin < minMarginPerPos {
 			e.addLog(fmt.Sprintf("[跳过] %s 保证金$%.2f < 下限$%.2f, 跳过（碎片化保护）",
 				c.symbol, dynamicMargin, minMarginPerPos))
 			continue
-		}
-
-		// [2026-10-27] 杠杆封顶: 用户要每仓保证金多一点, 但放大名义会放大回撤。
-		//   这里只降杠杆、等比加保证金 → 名义不变(盈亏/回撤零影响), 强平距离拉远。
-		// [2026-10-28 P1 修复] 封顶后必须重夹单仓预算 maxPerPos —— 见 capLeverageKeepNotionalBudget。
-		//   旧实现让单仓保证金 23.75% → 41.6% 权益, 4 床需 166% → 总杠杆刹车使 4 床退化成 2 床。
-		if nl, nm, budgetCut := capLeverageKeepNotionalBudget(lever, dynamicMargin, envFloat("MAX_LEVERAGE_CAP", 4), maxPerPos); nl != lever || budgetCut {
-			if budgetCut {
-				e.addLog(fmt.Sprintf("[杠杆封顶·夹预算] %s %dx→%dx 保证金$%.2f→$%.2f(封顶后$%.2f超单仓预算), 名义按预算重算 ≈$%.0f",
-					c.symbol, lever, nl, dynamicMargin, nm, dynamicMargin*float64(lever)/math.Max(0.001, float64(nl)), nm*float64(nl)))
-			} else {
-				e.addLog(fmt.Sprintf("[杠杆封顶] %s %dx→%dx 保证金$%.2f→$%.2f (名义不变 MAX_LEVERAGE_CAP=%.0f)",
-					c.symbol, lever, nl, dynamicMargin, nm, envFloat("MAX_LEVERAGE_CAP", 4)))
-			}
-			lever, dynamicMargin = nl, nm
 		}
 
 		// 计算张数
