@@ -893,27 +893,41 @@ var stockTokenSet = map[string]bool{
 	"TZ":      true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
 	"XIAOMI":  true, // [10-09官方x清单补全] OKX统一代币化股票(x前缀)官方名单
 	"AAOI":    true, "AAPL": true, "ADBE": true, "AEHR": true, "ALAB": true, "AMAT": true, "AMD": true, "AMZN": true,
-	"APLD": true, "APP": true, "ASML": true, "ASTS": true, "AVGO": true, "AXTI": true, "BILL": true, "BMNR": true,
+	"APLD": true, "APP": true, "ASML": true, "ASTS": true, "AVGO": true, "AXTI": true, "BMNR": true,
 	"BX": true, "CGNX": true, "CIEN": true, "COHR": true, "COIN": true, "COST": true, "CRCL": true, "CRDO": true,
-	"CRM": true, "CRWD": true, "CSCO": true, "CVX": true, "DELL": true, "DKNG": true, "F": true, "FLNC": true,
+	"CRM": true, "CRWD": true, "CSCO": true, "DELL": true, "DKNG": true, "FLNC": true,
 	"GEV": true, "GLW": true, "GME": true, "GOOGL": true, "HIMS": true, "HPE": true, "HYUNDAI": true, "IBM": true,
 	"INTC": true, "IREN": true, "ISRG": true, "JNJ": true, "KIOXIA": true, "KLAC": true, "LLY": true, "LRCX": true,
-	"LUNR": true, "MEGA": true, "META": true, "MRVL": true, "MSFT": true, "MSTR": true, "MU": true, "NBIS": true,
+	"LUNR": true, "META": true, "MRVL": true, "MSFT": true, "MSTR": true, "MU": true, "NBIS": true,
 	"NFLX": true, "NOK": true, "NOW": true, "NVDA": true, "ON": true, "ORCL": true, "OSCR": true, "PLTR": true,
-	"POET": true, "QCOM": true, "RDDT": true, "RDW": true, "RE": true, "RIVN": true, "RKLB": true, "ROK": true,
+	"POET": true, "QCOM": true, "RDDT": true, "RDW": true, "RIVN": true, "RKLB": true, "ROK": true,
 	"SAMSUNG": true, "SHLD": true, "SIMO": true, "SKHY": true, "SKHYNIX": true, "SMCI": true, "SNDK": true,
 	"SNOW": true, "SOFTBANK": true, "SONY": true, "SPCX": true, "TSEM": true, "TSLA": true, "TSM": true,
-	"TTMI": true, "TTWO": true, "TWLO": true, "UB": true, "UNH": true, "USAR": true, "VRT": true, "WDC": true,
+	"TTMI": true, "TTWO": true, "TWLO": true, "UNH": true, "USAR": true, "VRT": true, "WDC": true,
 	"WEN": true, "ZM": true, "ANTHROPIC": true, "OPENAI": true, "MINIMAX": true, "ZHIPU": true,
 	"KR200": true, "EWJ": true, "EWT": true, "EWY": true, "EWZ": true, "IWM": true, "QQQ": true, "SPY": true,
-	"XBI": true, "XLE": true, "SMH": true, "SLX": true, "TMF": true, "TQQQ": true, "SOXL": true, "SOXS": true,
+	"XBI": true, "XLE": true, "SMH": true, "TMF": true, "TQQQ": true, "SOXL": true, "SOXS": true,
 	"SQQQ": true, "UVXY": true, "USO": true, "URNM": true, "XAU": true, "XAG": true, "XPT": true, "XPD": true,
-	"XCU": true, "BSB": true, "FWDI": true,
+	"XCU": true, "FWDI": true,
 	// [10-17官方x清单补漏] OKX统一代币化股票x家族补漏(xFLY=Firefly Aerospace 等):
 	// 这批 x 现货 2026-10-12~15 才上线, 10-09 双轨建清单时官方轨无现货可查、行为轨活跃比<1.8 漏判(FLY 周末衰减0.30实为美股形态)。
 	// FLY 周末 12:38 被开空实证漏网后果(周末窗 00:00-24:00 本应全禁)。swap 上市 2026-07~09, 池内 FLY/RAM 直接可交易。
 	"AMC": true, "FLY": true, "IONQ": true, "LYTE": true, "PURR": true,
 	"RAM": true, "SHOP": true, "SPCH": true, "TSLL": true,
+	// [2026-11-05 官方轨对账补齐] OKX instruments instCategory=3 实际 227 个,
+	// 原清单只有 175 条且含 8 个加密币误判, 池内命中: 漏 CXMT/NET/RIOT, 误禁 BSB/F/SLX。
+	// 本条由 API 快照一次性补齐(74 个), 并移除 category=1 的 BILL/BSB/CVX/F/MEGA/RE/SLX/UB。
+	// 商品代币(XAU/XAG/XCU/XPD/XPT/NG, category=4)保守保留: 其休市时段与美股同族, 误禁成本仅少做单。
+	"ABBV": true, "ACN": true, "ADI": true, "AMGN": true, "BAC": true, "BIDU": true, "BWET": true, "CEG": true,
+	"CRML": true, "CSOPSAMSUNG2L": true, "CSOPSKHYNIX2L": true, "CVNA": true, "CXMT": true, "CYPH": true, "DDOG": true, "FLEX": true,
+	"GE": true, "GIGADEV": true, "GILD": true, "GS": true, "GTLB": true, "HANMI": true, "HUT": true, "IBKR": true,
+	"JP225": true, "JPM": true, "KSTR": true, "LGELECTRONICS": true, "MARA": true, "MCD": true, "MELI": true, "MOONSHOT": true,
+	"MP": true, "MPWR": true, "MRK": true, "MRNA": true, "MSTU": true, "MURATA": true, "NAVER": true, "NET": true,
+	"NKE": true, "NVDL": true, "NVO": true, "OKLO": true, "OURA": true, "OXY": true, "PANW": true, "PDD": true,
+	"PEP": true, "PFE": true, "PYPL": true, "RIOT": true, "RUM": true, "SECZ": true, "SKDD": true, "SKUU": true,
+	"SMR": true, "SOFI": true, "TEAM": true, "TEM": true, "TLT": true, "TWST": true, "TXN": true, "UMC": true,
+	"UNITREE": true, "US100": true, "US500": true, "V": true, "VICR": true, "VST": true, "WMT": true, "WUXIBIO": true,
+	"XOM": true, "ZHONGJI": true,
 }
 
 func (g stockTokenBlockGate) Name() string { return "us_open_stock_block" }

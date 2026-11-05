@@ -86,7 +86,7 @@ func Load(path string) (*Config, error) {
 		MRMaxHoldMin:      30, // 兼容旧字段默认(若未单独配置long/short则用此值)
 		MRMaxHoldMinLong:  30, // [P0 Fix] 对齐回测最优30min(20币OOS PF=1.985)
 		MRMaxHoldMinShort: 30, // [P0 Fix] 对齐回测最优30min
-		MRFee:             0.0004,
+		MRFee:             0.0005,
 		// ATR自适应参数（config唯一权威源，对齐原signal.go const默认值）
 		SlAtrMult:       6.0,  // 做空止损倍数
 		SlAtrMultLong:   12.0, // 做多止损倍数
