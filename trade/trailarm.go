@@ -23,7 +23,11 @@ import (
 )
 
 // TrailArmForScore 开仓时按 (策略, 信号分) 定本仓 TRAIL 启动线(%浮盈)。
-// 0=不覆盖(全局档); >0=本仓档。score 为 LR 的 p(越低空信号越强)。
+// 0=不覆盖(全局档); >0=本仓档。
+// ⚠️ score 是 LR 信号的 conf = 1-p(strategy.go: conf := 1.0-p 后 NewSignal), 越高=空信号越强。
+//    split 是 p 空间阈值(回测 pv<=P_SPLIT 同口径), 强空 ⟺ p<=split ⟺ score>=1-split。
+//    [11-07 修复] 首版误按 score<=split 判(p 空间), 而 conf∈[1-thr,1]≈[0.64,1] 永不低于 0.32
+//    → 分层自 17:42 上线起静默失效, 18:31 BLEND(score=0.6842 即 p=0.3158)被错记全局档。
 func TrailArmForScore(strategy string, score float64) float64 {
 	if strategy != signal.LRStrategyName {
 		return 0
@@ -33,7 +37,7 @@ func TrailArmForScore(strategy string, score float64) float64 {
 	if split <= 0 || strong <= 0 {
 		return 0 // 未配置 = 分层关闭
 	}
-	if score <= split {
+	if 1.0-score <= split { // p = 1-conf; 与回测 pv<=P_SPLIT 同形(含边界)
 		return strong
 	}
 	return 0
