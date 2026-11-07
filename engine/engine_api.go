@@ -483,15 +483,11 @@ func (e *Engine) SyncBalance() {
 			// [2026-10-27 用户要求] 权益 = **实时权益**(本金+浮动+已实现), 本金单独列出。
 			//   旧行为只打印起始本金, 用户看日志以为"权益一直不变"。
 			liveEq := r.Equity + r.Unrealized
-			// [2026-11-07] 与前端 eqPct 同口径: 账户收益率 = 结算权益/启动资金-1。
+			// [2026-11-07] 与前端 eqPct 同口径: 账户收益率 = 结算权益/启动资金-1 (见 shadowAcctPctLocked)。
 			//   旧日志只打"合计"(逐笔收益率之和), 忽略单仓只占权益约 0.7 倍, 比真实高估约 1.23 倍,
 			//   导致日志 61.6% 与看板 49.9% 两块屏幕互相打架。两个都打, 账户在前。
-			acctPct := 0.0
-			if r.StartEquity > 0 {
-				acctPct = (r.Equity/r.StartEquity - 1) * 100
-			}
 			e.addLog(fmt.Sprintf("[影子账户] 权益$%.2f (浮动%+.2f, 保证金$%.2f, 已结算$%.2f) | 持仓%d/%d [%s] | 累计%d笔 账户%+.1f%% 合计%+.1f%% PF%.2f 胜率%.1f%%",
-				liveEq, r.Unrealized, r.Used, r.Equity, r.N, r.MaxPos, r.Brief(), r.Closed, acctPct, r.SumPct, r.PF, r.WR*100))
+				liveEq, r.Unrealized, r.Used, r.Equity, r.N, r.MaxPos, r.Brief(), r.Closed, r.AcctPct, r.SumPct, r.PF, r.WR*100))
 		}
 	}
 }

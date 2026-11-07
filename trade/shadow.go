@@ -198,6 +198,12 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 
 	e.mu.Lock()
 	delete(e.positions, p.Symbol)
+	// [2026-11-07] 启动资金兜底: 未初始化时 shadowStartEq=0 会让账户收益率恒为 0%。
+	//   只填默认值, 不能调 shadowAcctLocked() —— 那个会顺带从磁盘恢复持仓/流水,
+	//   在"刚 delete 掉本仓"的时点调用会把本仓装回来(实测 Z-USDT-SWAP 开第二仓直接报"已有持仓")。
+	if e.shadowStartEq <= 0 {
+		e.shadowStartEq = shadowStartEquityDefault
+	}
 	// 影子账户: 权益 += 本笔盈亏(U), 释放占用保证金
 	notional0 := p.Size * p.EntryPrice * p.CtVal
 	if notional0 <= 0 {
@@ -242,10 +248,7 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	// [2026-11-07] 日志口径与看板对齐: 账户收益率(权益/启动资金)为主, 逐笔收益率之和为辅。
 	//   sumPct 是"每笔收益率直接相加", 忽略单仓只占权益约 0.7 倍 → 比真实高估约 1.23 倍, 不能当战绩。
 	//   同时把统计值在锁内取出, 顺带修掉解锁后读 e.shadowClosed/shadowPnlSum 的数据竞争。
-	acctPct := 0.0
-	if e.shadowStartEq > 0 {
-		acctPct = (e.shadowEquity/e.shadowStartEq - 1) * 100
-	}
+	acctPct := e.shadowAcctPctLocked()
 	sumPct, pfv, wrv, closedN := e.shadowPnlSum*100, e.shadowPF(), e.shadowWR()*100, e.shadowClosed
 	e.mu.Unlock()
 	notional := notional0 // 口径不变: 名义 = 张数×入场价×ctVal (ctVal 缺失时退化为张数×价)
@@ -265,7 +268,20 @@ func (e *Executor) ShadowStats() (n int, sumPct float64, pf, wr float64) {
 	return e.shadowClosed, e.shadowPnlSum * 100, e.shadowPF(), e.shadowWR()
 }
 
-// 以下三个小函数要求调用方已持锁。
+// 以下四个小函数要求调用方已持锁。
+
+// shadowAcctPctLocked 影子账户真实收益率(权益/启动资金-1)。
+//
+//	[2026-11-07] 这是唯一权威口径, 日志与前端 eqPct 都吃它。
+//	旧口径 shadowPnlSum 是"每笔收益率直接相加", 忽略单仓只占权益约 0.7 倍,
+//	实测同一批 193 笔: 逐笔合计 +61.6% vs 真实权益 +49.9%(比值 1.23, 不是 1/0.698=1.43)。
+func (e *Executor) shadowAcctPctLocked() float64 {
+	if e.shadowStartEq <= 0 {
+		return 0
+	}
+	return (e.shadowEquity/e.shadowStartEq - 1) * 100
+}
+
 func (e *Executor) shadowPF() float64 {
 	if e.shadowLossGross <= 0 {
 		if e.shadowWinGross > 0 {
@@ -403,10 +419,7 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 					e.shadowPeak = e.shadowEquity
 				}
 				// [2026-11-07] 同 shadowClose: 账户收益率为主口径
-				acctPct := 0.0
-				if e.shadowStartEq > 0 {
-					acctPct = (e.shadowEquity/e.shadowStartEq - 1) * 100
-				}
+				acctPct := e.shadowAcctPctLocked()
 				logWarn("executor", "[影子账户·恢复] 启动资金 $%.2f → 当前权益 $%.2f (已用保证金 $%.2f) 累计 %d 笔 账户%+.1f%% 合计%+.1f%% PF%.2f 胜率%.1f%%",
 					e.shadowStartEq, e.shadowEquity, e.shadowMarginUsed,
 					e.shadowClosed, acctPct, e.shadowPnlSum*100, e.shadowPF(), e.shadowWR()*100)
@@ -581,7 +594,8 @@ type ShadowPosBrief struct {
 
 // ShadowReport 影子账户快照(权益/浮动/保证金/持仓/累计)。
 type ShadowReport struct {
-	StartEquity float64 // [2026-11-07] 影子启动资金: 日志用 Equity/StartEquity-1 算真实账户收益率, 与前端 eqPct 同口径
+	StartEquity float64 // [2026-11-07] 影子启动资金
+	AcctPct     float64 // [2026-11-07] 账户真实收益率 = Equity/StartEquity-1, 与前端 eqPct 同口径
 	Equity     float64
 	Unrealized float64
 	Used       float64
@@ -615,7 +629,7 @@ func (e *Executor) ShadowSnapshot(px map[string]float64) ShadowReport {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	eq, used := e.shadowAcctLocked()
-	r := ShadowReport{StartEquity: e.shadowStartEq, Equity: eq, Used: used, MaxPos: e.maxPos,
+	r := ShadowReport{StartEquity: e.shadowStartEq, AcctPct: e.shadowAcctPctLocked(), Equity: eq, Used: used, MaxPos: e.maxPos,
 		Closed: e.shadowClosed, SumPct: e.shadowPnlSum * 100, PF: e.shadowPF(), WR: e.shadowWR()}
 	for s, p := range e.positions {
 		if p == nil || !p.Shadow {
