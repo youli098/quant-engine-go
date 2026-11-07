@@ -419,9 +419,9 @@ REGISTRY = [
     ('美股币冬令窗20:00-07:00(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "20:00-07:00"'),
     ('美股币周末全禁', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "00:00-24:00"'),
     ('灾难闸带拒60-70%(10-19重判: 毒带两臂皆负, 80%+带被误拦)', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.7,\s*"stock_panic_breadth_low_pct": 0.6'),
-    ('晚间闸23:00收工(10-24 包A回测)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": "23:00-06:00"'),
-    ('冬令晚间闸23:00收工(10-24同步)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": "23:00-06:00"'),
-    ('周末窗23:00-06:00(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": "23:00-06:00"'),
+    ('[11-07 加密夜开] 宵禁全键解除(只解加密侧; 美股币仍被 us_open_stock_block 20:00-07:00/周末全天 关死, 夜拉闸3%保留)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": ""'),
+    ('[11-07] 宵禁冬令窗已清空', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": ""'),
+    ('[11-07] 宵禁周末窗已清空', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": ""'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
     ('币池真源=pack.CoinList接线', 'main.go', 'grep', 'main.go', r'cfg\.Symbols = pack\.CoinList\(\)'),
     ('chase_short门已开(6h>20%禁空)', 'true', 'grep', 'configs/config.flex.json', r'"chase_short_on": true'),
@@ -550,9 +550,9 @@ FLEX_GATES_EXPECTED = {
     'btc_day_long_on': False,  # [10-06 关闸] 3年对齐口径: 跌日反弹=最大利润源, 门砍掉4/5 (旧判'仅涨日赚钱'=错ATR+牛段窄窗)
     'max_long_pos': 2,
     'us_open_block': '',
-    'us_open_block_summer': '23:00-06:00',  # [10-24 包A回测] 22-23时放开: 收益-0.6%/单量+4.6%/2026 +5015 vs +4925 (旧10-11回撤依据是mtf7b模型, 换包A后不适用)
-    'us_open_block_winter': '23:00-06:00',  # [10-24 同步]
-    'us_open_block_weekend': '23:00-06:00',
+    'us_open_block_summer': '',  # [11-07 加密夜开] 23-06 宵禁解除(只解加密侧): 夜单+0.65%/笔三年同向/剔尾反转/双配置同号, 12月10胜1平1负; 美股币仍由 us_open_stock_block 关死; 夜拉闸3%保留
+    'us_open_block_winter': '',  # [11-07] 同步
+    'us_open_block_weekend': '',
     'us_open_stock_block': '',  # [2026-10-11 美股放开] 全天禁已摘, 改三窗自动
     'us_open_stock_block_summer': '20:00-07:00',   # 夏令窗(07:00-20:00可开), DST自动 [10-19 收工提前: 21点入场10月-1.98U/笔+SHAZ 21:15进场21:33开盘针扫死-42U]
     'us_open_stock_block_winter': '20:00-07:00',   # 冬令窗(07:00-21:00可开) [10-19 同步提前]

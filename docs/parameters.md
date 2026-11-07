@@ -381,7 +381,7 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 | `vol_gate_k` | 0 | 倍数(比率) | BTC 1h 振幅/ATR% > K 停开; 0=off |
 | `chase_short_pct` | 20.0 | **百分点** | 前 6h(72 根 5m)涨幅 > 20% 禁空 |
 | `max_long_pos` | 2 | 个(多单床位) | 0=不限 |
-| `us_open_block` `_summer` `_winter` `_weekend` | 窗口串 | **HH:MM-HH:MM[,..] 北京** | [a,b) 含头不含尾, 可跨午夜; ""=off; 坏串 fail-closed |
+| `us_open_block` `_summer` `_winter` `_weekend` | 窗口串 | **HH:MM-HH:MM[,..] 北京** | [a,b) 含头不含尾, 可跨午夜; ""=off; 坏串 fail-closed。**[11-07 现役：三键全空 = 加密侧宵禁解除]** 只解加密侧——美股代币夜间仍被 `us_open_stock_block`(20:00-07:00/周末全天)关死; `night_mom24` 3% 夜拉闸保留; 依据=夜单+0.65%/笔三年同向/剔尾反转/双配置同号/12月10胜1平1负, 预注册回滚线见 night_1107 |
 | `us_open_stock_block` `_summer` `_winter` `_weekend` | 窗口串 | 同上 | 同上; weekend 现役 "00:00-24:00"=周末全禁 |
 | `night_mom24_hours` | "23:00-06:00" | 窗口串 | 同上 |
 | `night_mom24_pct` | 3.0 | **百分点** | 24h 涨 3% 夜段禁空; 0=off |

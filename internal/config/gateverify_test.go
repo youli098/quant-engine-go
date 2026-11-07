@@ -8,35 +8,69 @@ import (
 
 func TestFlexGatesLiveFile(t *testing.T) {
 	b, err := os.ReadFile("../../configs/config.flex.json")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	var f Flex
-	if err := json.Unmarshal(b, &f); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
 	rc := f.Risk()
 	t.Logf("ChaseShort=%v ChaseShortPct=%.1f", rc.ChaseShort, rc.ChaseShortPct)
 	t.Logf("BtcUpPauseShort=%v LossCooldown=%v", rc.BtcUpPauseShort, rc.LossCooldown)
 	t.Logf("BtcDayLongOn=%v MaxLongPos=%d", rc.BtcDayLongOn, rc.MaxLongPos)
-	if !rc.ChaseShort || rc.ChaseShortPct != 25 { t.Fatalf("chase门未生效(10-24重扫最优25): on=%v pct=%.1f", rc.ChaseShort, rc.ChaseShortPct) }
-	if rc.UsOpenBlockSummer != "23:00-06:00" || rc.UsOpenBlockWinter != "23:00-06:00" || rc.UsOpenBlockWeekend != "23:00-06:00" { t.Fatalf("晚间闸窗口错(10-24 包A回测放开22-23时): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend) }
+	if !rc.ChaseShort || rc.ChaseShortPct != 25 {
+		t.Fatalf("chase门未生效(10-24重扫最优25): on=%v pct=%.1f", rc.ChaseShort, rc.ChaseShortPct)
+	}
+	// [2026-11-07 加密夜开] 只解除加密侧宵禁: us_open_block 三键清空 = 加密币 23:00-06:00 可开。
+	//   美股币夜间仍由 us_open_stock_block(20:00-07:00/周末 00:00-24:00) 关死; night_mom24 3% 保留。
+	//   (旧钉 23:00-06:00 三键 = 加密侧全夜禁, 11-07 用户拍板解除; 依据见 docs/parameters.md us_open_block 行)
+	if rc.UsOpenBlockSummer != "" || rc.UsOpenBlockWinter != "" || rc.UsOpenBlockWeekend != "" {
+		t.Fatalf("加密侧宵禁应已解除(11-07 三键全空): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend)
+	}
 	// [2026-10-11 美股放开] 全天禁已摘, 换钉新状态: 夏/冬令/周末窗 + 灾难闸 (加密闸不动)
-	if rc.UsOpenStockBlock != "" { t.Fatalf("美股币全天禁应已摘除(改用新窗): %q", rc.UsOpenStockBlock) }
-	if rc.UsOpenStockBlockSummer != "20:00-07:00" { t.Fatalf("美股币夏令窗未生效(10-24包A 20点): %q", rc.UsOpenStockBlockSummer) }
-	if rc.UsOpenStockBlockWinter != "20:00-07:00" { t.Fatalf("美股币冬令窗未生效(10-19收工提前): %q", rc.UsOpenStockBlockWinter) }
-	if rc.UsOpenStockBlockWeekend != "00:00-24:00" { t.Fatalf("美股币周末全禁未生效: %q", rc.UsOpenStockBlockWeekend) }
-	if rc.StockPanicBreadthPct != 0.7 { t.Fatalf("灾难闸带拒上沿未生效: %.2f", rc.StockPanicBreadthPct) }
+	if rc.UsOpenStockBlock != "" {
+		t.Fatalf("美股币全天禁应已摘除(改用新窗): %q", rc.UsOpenStockBlock)
+	}
+	if rc.UsOpenStockBlockSummer != "20:00-07:00" {
+		t.Fatalf("美股币夏令窗未生效(10-24包A 20点): %q", rc.UsOpenStockBlockSummer)
+	}
+	if rc.UsOpenStockBlockWinter != "20:00-07:00" {
+		t.Fatalf("美股币冬令窗未生效(10-19收工提前): %q", rc.UsOpenStockBlockWinter)
+	}
+	if rc.UsOpenStockBlockWeekend != "00:00-24:00" {
+		t.Fatalf("美股币周末全禁未生效: %q", rc.UsOpenStockBlockWeekend)
+	}
+	if rc.StockPanicBreadthPct != 0.7 {
+		t.Fatalf("灾难闸带拒上沿未生效: %.2f", rc.StockPanicBreadthPct)
+	}
 	// [2026-10-19 灾难闸重判改带拒] 只禁(0.6,0.7]毒带, 两头放行(60-70%两臂皆负=真毒带)
-	if rc.StockPanicBreadthLowPct != 0.6 { t.Fatalf("灾难闸带拒下沿未生效: %.2f", rc.StockPanicBreadthLowPct) }
-	if rc.UsOpenBlockWeekend != "23:00-06:00" { t.Fatalf("周末窗未生效: %q", rc.UsOpenBlockWeekend) }
-	if rc.NightMom24Pct != 3.0 || rc.NightMom24Hours != "23:00-06:00" { t.Fatalf("night_mom24未生效: %q %.1f", rc.NightMom24Hours, rc.NightMom24Pct) }
-	if rc.ShortTopProxPct != 0.01 { t.Fatalf("贴顶禁空未生效: %.3f", rc.ShortTopProxPct) }
+	if rc.StockPanicBreadthLowPct != 0.6 {
+		t.Fatalf("灾难闸带拒下沿未生效: %.2f", rc.StockPanicBreadthLowPct)
+	}
+	if rc.NightMom24Pct != 3.0 || rc.NightMom24Hours != "23:00-06:00" {
+		t.Fatalf("night_mom24未生效: %q %.1f", rc.NightMom24Hours, rc.NightMom24Pct)
+	}
+	if rc.ShortTopProxPct != 0.01 {
+		t.Fatalf("贴顶禁空未生效: %.3f", rc.ShortTopProxPct)
+	}
 	// [2026-10-15 日亏熔断上线] 用户批准"全上": 30%(2年回测扫描30%误伤0/净+32U), 钉子随批准态更新
-	if rc.DailyLossHaltPct != 30.0 { t.Fatalf("日亏熔断未生效(应30%%): %.1f", rc.DailyLossHaltPct) }
+	if rc.DailyLossHaltPct != 30.0 {
+		t.Fatalf("日亏熔断未生效(应30%%): %.1f", rc.DailyLossHaltPct)
+	}
 	// [2026-10-15 动态空闸] 滚动战绩转负→空单并发收至2(2年回测 26sumF +599→+940%)
 	// [2026-10-19 用户拍板关闭] short_dyn_on=false(commit a3f009a, 信号断层期拦截过量), 钉子随批准态更新
 	if rc.ShortDynOn || rc.ShortDynCap != 2 || rc.ShortDynWindow != 10 {
 		t.Fatalf("动态空闸状态与批准态不符(应off/cap=2/window=10): on=%v cap=%d window=%d", rc.ShortDynOn, rc.ShortDynCap, rc.ShortDynWindow)
 	}
-	if !rc.LongStockBlock { t.Fatal("多单禁美股闸未生效(gates.long_stock_block 应为 true)") }
+	if !rc.LongStockBlock {
+		t.Fatal("多单禁美股闸未生效(gates.long_stock_block 应为 true)")
+	}
 	// [10-24 包A落地] btc闸有意关闭(回测关掉+9%), 改为与 flex 配置一致断言(防tag错配)
-	if rc.BtcUpPauseShort != f.Gates.BtcUpPauseOn { t.Fatalf("btc_up_pause门与配置不符: 配置=%v 解码=%v", f.Gates.BtcUpPauseOn, rc.BtcUpPauseShort) }
-	if !rc.LossCooldown { t.Fatal("loss_cooldown门未生效") }
+	if rc.BtcUpPauseShort != f.Gates.BtcUpPauseOn {
+		t.Fatalf("btc_up_pause门与配置不符: 配置=%v 解码=%v", f.Gates.BtcUpPauseOn, rc.BtcUpPauseShort)
+	}
+	if !rc.LossCooldown {
+		t.Fatal("loss_cooldown门未生效")
+	}
 }
