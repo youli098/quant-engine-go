@@ -385,7 +385,7 @@ func handleTradeHistory(w http.ResponseWriter, r *http.Request) {
 // [2026-10-01 口径修复] trade.GetRecentTrades 的 SQL 不含 fee/leverage 两列, 本次改动
 // 禁改 trade 包, 故在 API 层用只读连接 (mode=ro) 按 (symbol, 出场价, pnl) 补齐:
 //
-//	fee          — trades.fee 列; 口径不纯: 未对账行=mr_fee 费率估算(0.0004),
+//	fee          — trades.fee 列; 口径不纯: 未对账行=mr_fee 费率估算(0.0005),
 //	               对账真账回写行(UpdateTradeTruth)=OKX 真实费(USD 金额), 见 parameters.md §5.3
 //	leverage     — trades.leverage 列 = 开仓实际生效杠杆(实值, 降档后),
 //	               非 GetStatus 的 intent 口径 (parameters.md §5.2)

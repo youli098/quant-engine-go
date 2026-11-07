@@ -42,7 +42,7 @@
 
 | 项 | 值/语义 | 位置 | 证据 |
 |---|---|---|---|
-| 拉盘禁空 `short_pump_mom24_pct` | **80.0** (%), 全天 24h 涨幅 > 45% 禁开空(只拦空; 严格大于, 恰等于放行; 无24h数据 fail-open) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortPumpMom24Gate`; 接线 `internal/risk/gate.go` | 12窗两时代: C45 组合连乘 1176→4583; 单臂邻域 35/40/45/50 全胜基线(30 反噬); DOOD 10-21 三连损 -119U(mom24 +12/+76/+87%); 10-24 0.36口径复测: 45 vs off = 收益 -5.1% 换 MDD -23.1→-14.8(邻域 35/40/45/55 四档同向, 旧"关掉+27%"是 0.34 口径, 阈值放宽后已失效) |
+| 拉盘禁空 `short_pump_mom24_pct` | **45.0** (%), 全天 24h 涨幅 > 45% 禁开空(只拦空; 严格大于, 恰等于放行; 无24h数据 fail-open) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortPumpMom24Gate`; 接线 `internal/risk/gate.go` | **[11-07 改回 45]** p分层+闸45 组合五关验证: 闸45 是 p分层的必要搭档(单用 p分层 2025 段 MDD -49.9 顶红线, 加闸45 压回 -34.1; 26 段 MDD -33→-30 反超现役; 近30天 每笔+0.693/MDD-16.6 双优; 组合 4014 笔/+0.822%/PF1.97/WR85.6/亏赢3.02)。历史: 12窗两时代 C45 连乘 1176→4583; 单臂邻域 35/40/45/50 全胜基线(30 反噬); DOOD 10-21 三连损 -119U; 11-02 曾上调 80(单变量口径: 阈值单调收益+MTM回撤-13.9→-12.0), 与 p分层组合后不可对读, 已改回 |
 | 空单时段禁开 `short_block_hours` | **""（空 = 关闭；10-23 解禁）** (语义 [a,b) 含头不含尾; 只拦空; 坏串 fail-closed) | `configs/config.flex.json` gates; 闸 `internal/risk/gate_basic.go` `shortHourBlockGate` | 10-23 C门槛(0.27)回测: 放开 6 点档 全期 +19% / MDD 改善 27%; 10-24 包A 0.36 三臂复测: 砍 06:00-06:15 每笔 -8.3bp 且 MDD -23.1→-32.4, 06-07 全禁 每笔 -16.8bp, 移到 08:00 每笔 -12.2bp → **维持解禁**; 旧 0.30 口径「6 点档 -112U」结论作废 |
 | 持仓超时(策略声明值) | lr_long **180min** / lr_short 360min / funding_short 360min; 策略声明值权威(HoldFixed), 不吃 ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env 碾压 | `signal/signal.go` `HoldMin`; `engine/v2_bridge.go` 接线; `trade/executor.go` `holdMaxMinFor` | 修复前 config.lr_long.hold_min=180 从未生效(X21判决出场几何没落地), 实盘一切多单 360min 才平 |
 | 持仓超时(未声明, 含手动/恢复仓) | **多180min / 空360min**(2026-10-21 用户拍板同口径; HoldFixed 权威值; 重启导入即生效, 已过180的多单会在启动后立刻到点平) | `trade/executor.go` `recoveredHoldMinLong/Short` + 导入路径 `HoldFixed: true` | 修复前恢复仓走旧链(env 360)→手动多单 6h 才平(ISRG/FWDI/IREN 实证) |
@@ -345,11 +345,11 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 
 | 值 | 口径 | 出处 |
 |---|---|---|
-| `mr_fee = 0.0004` (4bp/边, 双边 8bp) | 实盘记账费率 (executor/signal 用) | `config.json`, `config/config.go:79` |
-| `cost_bp = 21.32` bp/笔 | 回测**打包**成本 = 费率+点差+滑点近似, 须 ≥ 双边费率 8bp (deploy_check D 组断言一致) | `model_pack_mtf7b.json` execution; `configs/config.flex.json:6` |
+| `mr_fee = 0.0005` (5bp/边, 双边 10bp) | 实盘记账费率 (executor/signal 用); **[11-07 修正]** 对齐 OKX 真实 taker 0.05%/边与回测真实支出口径 10bp 往返, 旧值 0.0004(8bp 往返)是旧估 | `config.json`, `config/config.go:79` |
+| `cost_bp = 21.32` bp/笔 | 回测**打包**成本 = 费率+点差+滑点近似, 须 ≥ 双边费率 10bp (deploy_check D 组断言一致) | `model_pack_mtf7b.json` execution; `configs/config.flex.json:6` |
 | 10bp | 实测参考口径 (bt 报告双列) | `scripts/backtest/bt_filters2.py` COSTS |
 
-`trades.fee` 列口径不纯: 未对账行 = mr_fee 费率估算 (0.0004); 对账真账回写行 (`UpdateTradeTruth`) = OKX 真实费 (USD 金额)。
+`trades.fee` 列口径不纯: 未对账行 = mr_fee 费率估算 (0.0005); 对账真账回写行 (`UpdateTradeTruth`) = OKX 真实费 (USD 金额)。
 
 ### 5.4 对账报告路径 (不变)
 
@@ -388,7 +388,7 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 | `stock_panic_breadth_pct` | 0.7 | **小数(0.7=70%)** | ★ 名字带 _PCT 却是小数; 板块上涨占比上沿; 0=off |
 | `stock_panic_breadth_low_pct` | 0.6 | **小数** | ★ 同上; 毒带下沿; 0=旧单点模式; **必须 < pct**(违者红字+按单点处理) |
 | `short_top_prox_pct` | 0.01 | **小数(0.01=1%)** | ★ 名字带 _PCT 却是小数(距 24h 高点距离); 0=off |
-| `short_pump_mom24_pct` | 80.0 | **百分点** | 24h 涨 80% 禁空; 0=off (11-02 由 45 上调, 依据: 阈值单调 + MTM 回撤 −13.9→−12.0%) |
+| `short_pump_mom24_pct` | 45.0 | **百分点** | 24h 涨 45% 禁空; 0=off ([11-07 改回 45]: p分层+闸45 组合, 修复 p分层 25段MDD; 11-02 曾上调 80, 组合口径下已回退) |
 | `short_block_hours` | `""`（关） | 窗口串 | `""`=off |
 | `daily_loss_halt_pct` | 30.0 | **百分点** | 当日亏 ≤ -30%×权益 熔断; 0=off |
 | `short_dyn_cap` | 2 | 个(空单并发) | 0=off |
@@ -501,7 +501,9 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 
 | 参数 | 值 | 语义 |
 |---|---|---|
-| `risk.TRAIL_ARM_PCT` | **1.25** | 浮盈达 1.25% 启动追踪(实盘与影子共用 `engine/trail.go` `trailStep`) |
+| `risk.TRAIL_ARM_PCT` | **1.25** | 浮盈达 1.25% 启动追踪——**全局默认档**(弱单 p>0.32 / 非LR策略 / 恢复仓 / 手动仓); 实盘与影子共用 `engine/trail.go` `trailStep` |
+| `risk.TRAIL_ARM_PCT_STRONG` | **2.5** | [11-07 p分层] LR **强单**(p≤TRAIL_P_SPLIT)启动线: 浮盈 2.5% 才追踪, 让利润跑。五关验证: 双独立实现逐位一致 / 邻域 0.30-0.34 单调 / packA-v4-blend 三模型同号 / 剔 top50 仍 +0.989% / 逐季 10/13 段胜。0=关闭分层 |
+| `risk.TRAIL_P_SPLIT` | **0.32** | [11-07 p分层] 强单阈值: LR 信号 p≤0.32(含等号)用强单档, 否则默认档。0=关闭分层。逻辑唯一出处 `trade/trailarm.go` `TrailArmForScore` |
 | `risk.TRAIL_GAP_PCT` | **0.10** | 从累计最优价回落 0.10% 即市价平 |
 
 **扫参范围**: ARM {0.5,0.6,0.75,1.0,1.25,1.5,2.0,2.5,3.0} × GAP {0.05,0.08,0.10,0.15,0.20,0.30,0.40} = 44 组,

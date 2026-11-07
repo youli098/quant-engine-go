@@ -26,7 +26,7 @@ const shadowSlipPct = 0.003 // 止损穿仓 0.3pp(与回测/实盘同口径)
 
 // OpenShadowPosition 影子开仓(不入交易所, 只写本地表占床)。
 // 入参全部来自引擎扫描时点: 与真开仓同一批值(price=当时参考价, slPct/tpPct=已过地板/帽钳的终值)。
-func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, tpPct float64, lever, holdMin int, lossExtend bool) error {
+func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, tpPct float64, lever, holdMin int, lossExtend bool, trailArmPct float64) error {
 	if symbol == "" || size <= 0 || price <= 0 || slPct <= 0 {
 		return fmt.Errorf("影子开仓参数非法: %s size=%g px=%g sl=%g", symbol, size, price, slPct)
 	}
@@ -107,14 +107,21 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 		// [2026-11-03 补漏] 观察态全部走这个函数开仓, 与 OpenPosition 是两条平行路径。
 		//   漏了这行 → 影子仓 LossExtend 恒 false, 超时续期永不生效(实测 BOT 21:36 到点即平)。
 		LossExtend: lossExtend,
+		// [2026-11-07 p分层TRAIL] 与实盘 OpenPosition 同口径: 强单 arm 2.5, 弱单 0=全局 1.25。
+		//   缺这行 → 影子强单全部退回全局档, 影子账无法验证 p 分层(与 LossExtend 同类坑)。
+		TrailArmPct: trailArmPct,
 	}
 	e.shadowMarginUsed += marginNeed
 	e.positions[symbol] = p
 	e.noPosRounds[symbol] = 0
 	e.saveShadowLocked()
 	notional := size * price * p.CtVal
-	logWarn("executor", "[影子开仓·占床] %s %s 入=%s 张数=%g %dx SL=%.2f%%(%.6g) TP=%.2f%%(%.6g) 名义≈$%.0f 持仓=%d/%d",
-		symbol, side, formatPrice(price), size, lever, slPct, sl, tpPct, tp, notional, len(e.positions), e.maxPos)
+	trailDesc := "全局档"
+	if trailArmPct > 0 {
+		trailDesc = fmt.Sprintf("强单档%.2f", trailArmPct)
+	}
+	logWarn("executor", "[影子开仓·占床] %s %s 入=%s 张数=%g %dx SL=%.2f%%(%.6g) TP=%.2f%%(%.6g) 名义≈$%.0f TRAIL=%s 持仓=%d/%d",
+		symbol, side, formatPrice(price), size, lever, slPct, sl, tpPct, tp, notional, trailDesc, len(e.positions), e.maxPos)
 	return nil
 }
 

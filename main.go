@@ -679,6 +679,13 @@ func applyRiskConfig(cfg *config.Config) {
 	} else {
 		logWarn("main", "[配置] 追踪止损 TRAIL=启用 浮盈达%s%%后启动/从最优价回落%s%%即平 —— 实盘仓与影子仓同一份实现", trailArmEnv, trailGapEnv)
 	}
+	// [2026-11-07 p分层TRAIL] 分层档位必须进启动日志(日志验收真值点; 缺这行=无法判断分层是否生效)
+	splitEnv, strongEnv := os.Getenv("TRAIL_P_SPLIT"), os.Getenv("TRAIL_ARM_PCT_STRONG")
+	if splitEnv == "" || splitEnv == "0" || strongEnv == "" || strongEnv == "0" {
+		logInfo("main", "[配置] TRAIL p分层=关闭 (TRAIL_P_SPLIT=%q TRAIL_ARM_PCT_STRONG=%q; 在 config.json risk 段配置两键即启用)", splitEnv, strongEnv)
+	} else {
+		logWarn("main", "[配置] TRAIL p分层=启用 LR信号 p<=%s 的强单用 %s%%启动线(让利润跑), 其余单维持 %s%% —— 实盘仓与影子仓同一份实现", splitEnv, strongEnv, trailArmEnv)
+	}
 	if len(skipped) > 0 {
 		logInfo("main", "[配置] 被 env 覆盖(优先级更高): %s", strings.Join(skipped, " "))
 	}

@@ -17,8 +17,10 @@ import (
 )
 
 // ddBrakeScale [2026-10-26 回撤刹车] 返回新仓保证金缩放系数(1=不刹, <1=刹车)。
+//
 //	DD_BRAKE_PCT  = 触发阈值(权益距峰值的回撤百分比, 0=关闭)
 //	DD_BRAKE_SCALE= 触发后缩放(默认 0.5)
+//
 // 语义: 只减仓不停机; 权益回到峰值上方阈值内自动恢复 1.0。抽成纯函数便于行为级单测。
 // capLeverageKeepNotional [2026-10-27] 杠杆封顶: 只降杠杆, 按比例加保证金,
 // 名义(=保证金×杠杆)保持不变。效果: 盈亏/回撤分毫不变, 但每仓占用保证金更多、
@@ -108,8 +110,9 @@ var lastDDBrakeLog int64
 
 // sigResult Phase1 并行评估结果 → Phase2 开仓候选。
 // [2026-10-11] 由 scanCycle 内部类型提升为包级: 排序提取为 sortSigResults 后,
-//   测试可直接调用真实生产函数 —— 旧测试复刻副本(sortSliceStableForTest)当被测对象,
-//   生产排序改了测试照样绿 = 假证。
+//
+//	测试可直接调用真实生产函数 —— 旧测试复刻副本(sortSliceStableForTest)当被测对象,
+//	生产排序改了测试照样绿 = 假证。
 type sigResult struct {
 	sig    *signal.Signal
 	symbol string
@@ -125,15 +128,20 @@ const lrLongStrategyName = "lr_long"
 // 禁止在测试里复刻排序逻辑(复刻副本测不出生产变更 = 假证)。
 // 【2026-08-29】O(n²)冒泡→O(n log n) sort.SliceStable(同键保持原序, 确定性)。
 // [2026-09-21 LR接线] LR 模式排序 = 币序(Seq 升序) — champion 配置
-//   (exp162: 最强优先全期 −9%、随机 +23% 但分段翻转判死; 币序=现状最优,
-//    且训练里每 bar 候选均 0.24 个, 排序仅在极罕见爆仓场景起作用)。
+//
+//	(exp162: 最强优先全期 −9%、随机 +23% 但分段翻转判死; 币序=现状最优,
+//	 且训练里每 bar 候选均 0.24 个, 排序仅在极罕见爆仓场景起作用)。
+//
 // [P1-④ 修复] 排序键固定为 (strategy, 币序/异常度), 与 goroutine 完成序无关:
-//   原 `lrSort := candidates[0].sig.Strategy == LR` —— candidates[0] 是**最先完成**
-//   的 goroutine, 混合策略时排序键由完成序随机决定(同一批候选两轮可排出两种顺序)。
-//   现先按 strategy 字典序分组(固定), 组内: LR 按币序 Seq 升序, 其余按标准化
-//   异常度降序。单策略场景(实盘常态: 全 LR 或全非 LR)结果与原实现逐序一致。
+//
+//	原 `lrSort := candidates[0].sig.Strategy == LR` —— candidates[0] 是**最先完成**
+//	的 goroutine, 混合策略时排序键由完成序随机决定(同一批候选两轮可排出两种顺序)。
+//	现先按 strategy 字典序分组(固定), 组内: LR 按币序 Seq 升序, 其余按标准化
+//	异常度降序。单策略场景(实盘常态: 全 LR 或全非 LR)结果与原实现逐序一致。
+//
 // [P2-① 2026-10-21] lr_long 也走 Seq 分支: 多头真实策略名(旧伪名 "LGB_long")带 Seq 后
-//   与空侧同按币序排, 满仓竞争时多空按设计序而非异常度/字典序。
+//
+//	与空侧同按币序排, 满仓竞争时多空按设计序而非异常度/字典序。
 func sortSigResults(cands []sigResult) {
 	sort.SliceStable(cands, func(i, j int) bool {
 		si, sj := cands[i].sig, cands[j].sig
@@ -950,7 +958,8 @@ func (e *Engine) scanCycle() {
 				}
 			}
 			if err := e.executor.OpenShadowPosition(c.symbol, c.sig.Direction, size, c.price,
-				c.sig.SLPct, c.sig.TPPct, lever, holdMin, c.sig.LossExtend); err != nil {
+				c.sig.SLPct, c.sig.TPPct, lever, holdMin, c.sig.LossExtend,
+				trade.TrailArmForScore(c.sig.Strategy, c.sig.Score)); err != nil {
 				e.addLog(fmt.Sprintf("[影子跳过] %s %v", c.symbol, err))
 				continue
 			}

@@ -18,7 +18,7 @@
   D. 参数注册表一致性: docs/parameters.md 的关键常量与代码/配置逐条比对
      (json 取值 + grep 源码断言); 另含部署钉值断言: configs/config.flex.json
      gates 整段、config.json risk.SL_ABS_CAP=6 / risk.MAX_RISK_PCT=0.12 /
-     max_positions=4 / mr_fee=0.0004, 以及 mr_fee 与 cost_bp=21.32 的口径一致性。
+     max_positions=4 / mr_fee=0.0005, 以及 mr_fee 与 cost_bp=21.32 的口径一致性。
 
 用法: python scripts/deploy_check.py     (REPO_ROOT 可用环境变量覆盖)
 输出: PASS/WARN/FAIL 明细表; 有任何 FAIL 时退出码 1。
@@ -339,7 +339,7 @@ REGISTRY = [
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(10-28用户拍板仓位0.667->0.80 -> 0.144: 单笔最坏亏(穿仓1.5x)=14.4%权益) == 0.144', '0.144', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.144'),  # 用户要求回到\"几十U保证金\"档, 分仓翻倍
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
-    ('mr_fee(记账费率, 口径见parameters.md §5.3)', '0.0004', 'json', 'config.json', 'mr_fee=0.0004'),
+    ('mr_fee(记账费率, 口径见parameters.md §5.3; [11-07 修正] 0.0004→0.0005: OKX 真实 taker 0.05%/边 + 全部V6回测 10bp 往返 + 影子账 10-28 出生即 0.0005(用户所见+44%口径), 旧钉 4bp/边=8bp往返是旧估; 2*mr_fee=10bp 仍 ≤ cost_bp 21.32 自洽)', '0.0005', 'json', 'config.json', 'mr_fee=0.0005'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
     ('TP地板4.0%(E46-D3)', 'engine/v2_bridge.go tpFloorPct 用法', 'grep', 'engine/v2_bridge.go', r'if tp > 0 && tp < tpFloorPct'),
     ('杠杆4-15动态档起点', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'4\.0 \+ 11\.0\*conviction'),
@@ -358,7 +358,12 @@ REGISTRY = [
     ('flex lr_long thr(10-23 C案收紧)', '0.72', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr=0.72'),
     ('flex lr_long thr_hi(10-23 C案:0.72-0.80)', '0.80', 'json', 'configs/config.flex.json', 'strategies.lr_long.thr_hi=0.80'),
     ('risk MAX_NOTIONAL_X_EQUITY(10-28 二次拍板 -> 0.70: 方案A 平衡档。每仓名义一刀切 0.70x 权益(覆盖风险闸的 0.80 档), 4床=2.8x 权益/保证金 70%; 回测【prev 保守口径】日+1.828% 全期MDD -37.4% 2026 MDD -37.4%, 对照 0.84 档 -43.8%/0.60 档 -32.6%; 降仓位不损每笔质量, 只压回撤) ', '0.7', 'json', 'config.json', 'risk.MAX_NOTIONAL_X_EQUITY=0.7'),
-    ('risk TRAIL_ARM_PCT(10-28 方案A -> 1.25: 浮盈1.25%启动追踪; 扫参 ARM 0.5~3.0 全期MDD单调, 1.25=收益/回撤拐点, ARM>=2.0 MDD 断崖 -58.8% 不可用)', '1.25', 'json', 'config.json', 'risk.TRAIL_ARM_PCT=1.25'),
+    ('risk TRAIL_ARM_PCT(10-28 方案A -> 1.25 全局默认档; [11-07 翻案] 旧"ARM>=2.0 断崖-58.8%"是 POSX0.84/旧blend/72根去重旧仪器, V6 仪器复测断崖消失(arm2.5 MDD-32.5)——1.25 保留为【弱单/非LR/恢复仓】档, 强单见 TRAIL_ARM_PCT_STRONG)', '1.25', 'json', 'config.json', 'risk.TRAIL_ARM_PCT=1.25'),
+    ('risk TRAIL_ARM_PCT_STRONG(11-07 p分层: LR强单 p<=0.32 启动线 2.5%, 让利润跑; 五关验证=双独立实现逐位一致(4014笔/+0.822%/PF1.97/WR85.6)/邻域0.30-0.34单调/packA-v4-blend三模型同号/剔top50+0.989%/逐季10-13段胜)', '2.5', 'json', 'config.json', 'risk.TRAIL_ARM_PCT_STRONG=2.5'),
+    ('risk TRAIL_P_SPLIT(11-07 p分层阈值: p<=0.32 算强单(含等号, 对齐回测 ep<=0.32); 强单占43%, 该子集每笔+0.739%->+1.088%)', '0.32', 'json', 'config.json', 'risk.TRAIL_P_SPLIT=0.32'),
+    ('trailStep 本仓档覆盖全局(11-07 p分层; 0=全局档)', 'engine/trail.go', 'grep', 'engine/trail.go', r'if pos\.TrailArmPct > 0'),
+    ('p分层逻辑唯一出处(开仓时定档)', 'trade/trailarm.go', 'grep', 'trade/trailarm.go', r'func TrailArmForScore'),
+    ('影子开仓同口径写入档位(漏了=影子无法验证p分层, 同LossExtend坑)', 'trade/shadow.go', 'grep', 'trade/shadow.go', r'TrailArmPct: trailArmPct'),
     ('risk TRAIL_GAP_PCT(10-28 方案A -> 0.1: 回落0.1%即平; 扫参 0.05~0.40 单调, 0.05 仅多5.5%收益但实盘tick级会变成秒平 -> 安全区 0.10~0.15)', '0.1', 'json', 'config.json', 'risk.TRAIL_GAP_PCT=0.1'),
     ('TRAIL Go实现(实盘tick级 lvl 用更新后best=正确; 回测必须用prev口径, 见 docs/parameters.md §8.4)', 'engine/trail.go', 'grep', 'engine/trail.go', r'lvl = newBest'),
     ('risk DD_BRAKE_PCT(10-27 回撤刹车: 权益回撤>=12%新仓减半; 15%实测回撤-28.8% vs 12% -26.4%)', '12', 'json', 'config.json', 'risk.DD_BRAKE_PCT=12'),
@@ -381,7 +386,7 @@ REGISTRY = [
     ('PlaceTriggerOrder硬阻断留档(51205死路)', 'okx/client.go', 'grep', 'okx/client.go', '51205死路禁止调用'),
     ('几何唯一源calcStopsRef(首挂/重试/补保护同源)', 'trade/executor.go', 'grep', 'trade/executor.go', r'calcStopsRef\(fillPrice, refClosed'),
     ('checkOrderResp全行扫描不提前return(P0-3)', 'okx/client.go', 'grep', 'okx/client.go', '先扫完所有行收集结果'),
-    ('flex 拉盘禁空阈值(11-02 改: 45→80, 阈值单调+MTM回撤双改善)', '80.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=80.0'),
+    ('flex 拉盘禁空阈值(11-07 改回 45: p分层+闸45 组合五关验证 —— 闸45 是 p分层的必要搭档, 单用 p分层 2025段MDD -49.9 顶红线, 加闸45 压回 -34.1; 26段MDD -33->-30 反超现役, 近30天每笔/MDD 双优; 旧11-02 上调80的口径不含 p分层)', '45.0', 'json', 'configs/config.flex.json', 'gates.short_pump_mom24_pct=45.0'),
     ('拉盘禁空闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortPumpMom24Gate\{pct: cfg\.ShortPumpMom24Pct'),
     ('flex 空单时段禁开已解禁(10-23 放开6点档)', '', 'json', 'configs/config.flex.json', 'gates.short_block_hours='),
     ('空单时段闸接线(唯一裁判层risk.Pipeline)', 'internal/risk/gate.go', 'grep', 'internal/risk/gate.go', r'shortHourBlockGate\{spec: cfg\.ShortBlockHours'),
@@ -557,7 +562,7 @@ FLEX_GATES_EXPECTED = {
     'night_mom24_hours': '23:00-06:00',
     'night_mom24_pct': 3.0,  # [2026-10-06 美盘开盘闸] 真账7/7天出血, 机器让出仅5%pnl
     'short_top_prox_pct': 0.01,   # [贴顶禁空 2026-10-12] 距24h高点<1%禁空(只拦空; dist>=阈值放行, 含等于)
-    'short_pump_mom24_pct': 80.0,  # [11-02] 45→80: 阈值单调性 0.30/0.45/0.60/0.80/1.20/关 = 收益 +1133/+1382/+1444/+1540/+1607/+1667%; MTM回撤 -13.9→-12.0%; 边际单1207笔 +60.9bp 胜率91.9%
+    'short_pump_mom24_pct': 45.0,  # [11-07 改回45] p分层+闸45 组合: 闸45 修复 p分层 25段MDD(-49.9→-34.1), 26段反超(-33→-30); 11-02 上调80 的单变量口径(阈值单调收益)与 p分层组合不可对读
     'short_block_hours': '',  # [10-23 解禁] C门槛(0.27)回测: 放开6点档 全期+19%/MDD改善27%; 旧0.30口径"-112U"结论作废
     'daily_loss_halt_pct': 30,  # [日亏熔断 2026-10-15 上线] 当日已实现亏损<=-30%×权益 → 多空禁开新仓至次日0点(CST)
     'long_stock_block': True,     # [多单禁美股 2026-10-12] 美股代币禁开多(3年283笔每笔-0.86%合计-242%); 空单零影响
@@ -610,7 +615,7 @@ def check_flex_gates():
 def check_cost_consistency():
     """mr_fee 与 cost_bp=21.32 口径一致: 打包回测成本(21.32bp/笔)必须覆盖双边手续费。
 
-    mr_fee=0.0004 是实盘记账费率(4bp/边, 双边 8bp), cost_bp 是费率+点差+滑点的
+    mr_fee=0.0005 是实盘记账费率(5bp/边=OKX taker 0.05%, 双边 10bp), cost_bp 是费率+点差+滑点的
     打包近似 —— 两者口径不同但必须自洽: 2*mr_fee*1e4 <= cost_bp == 21.32。
     """
     cfg = load_json(os.path.join(REPO, 'config.json'))

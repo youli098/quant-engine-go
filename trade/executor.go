@@ -135,8 +135,8 @@ type Position struct {
 	TakeProfit float64
 	AlgoID     string // OCO单ID
 	EntryTime  time.Time
-	HoldMaxMin int     // 最大持仓分钟
-	HoldFixed  bool    // [2026-10-21 超时口径修复] true=HoldMaxMin 是策略声明值(lr_long180/lr_short360), 超时检查不吃ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env碾压
+	HoldMaxMin int  // 最大持仓分钟
+	HoldFixed  bool // [2026-10-21 超时口径修复] true=HoldMaxMin 是策略声明值(lr_long180/lr_short360), 超时检查不吃ATR分桶/HOLD_SCALE/MAX_HOLD_MIN env碾压
 	// LossExtend [2026-11-03] 超时亏损续期资格: 仅 lr_short 信号置 true(filter 数: 回测 3237笔/+0.710%/PF1.96/MDD-41.6%)。
 	//   false = 到 hold_max 立刻平, 与改造前行为逐位一致。恢复仓/手动仓一律 false(拿不到策略来源, 保守)。
 	LossExtend bool
@@ -146,7 +146,11 @@ type Position struct {
 	//   0=未初始化(首个tick以EntryPrice起算, 对应回测第0根 prev=e)。口径真源 engine/trail.go
 	TrailBest float64
 	// TrailArmed [2026-10-28] 追踪止损是否已启动(浮盈曾达 TRAIL_ARM_PCT)。一旦 true 永久保持
-	TrailArmed        bool
+	TrailArmed bool
+	// TrailArmPct [2026-11-07 p分层TRAIL] 本仓专用 TRAIL 启动线(%浮盈)。0=用全局 TRAIL_ARM_PCT。
+	//   lr_short 强信号(p<=TRAIL_P_SPLIT)开仓时置 TRAIL_ARM_PCT_STRONG, 让利润跑; 弱单/其余策略/
+	//   恢复仓/手动仓=0(全局档)。逻辑唯一出处 trade.TrailArmForScore; 回测口径见该文件头注释。
+	TrailArmPct       float64
 	PinProtectedCount int       // 插针保护暂停计数（>0时暂停止损）
 	PinProtectedTotal int       // 插针保护累计使用次数（防止连续急变造成永久豁免）
 	Closing           bool      // 正在平仓中，防重入
@@ -1290,6 +1294,8 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		Size:        size,
 		EntryTime:   time.Now(),
 		OCOManaging: true, // 占位期间不参与补保护/幽灵清理(3min 超时兜底防僵死)
+		// [2026-11-07 p分层TRAIL] 占位即定档(强单 arm 2.5): 与最终记录同一 sig, 必须两处都带
+		TrailArmPct: TrailArmForScore(sig.Strategy, sig.Score),
 	}
 	e.positions[sig.Symbol] = ph
 	openRegistered := false
@@ -1652,9 +1658,10 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		HoldMaxMin:  e.maxHoldMinLong, // 做多硬超时上限(config mr_max_hold_min_long=120分钟); 持仓达此值即触发超时平仓(评分器路径L2178或兜底路径L1903, 均无×2); 平时由评分器timeTerm动态决定提前平
 		EntryATR:    sig.AtrPct,       // 入场时ATR%（动态持仓用）
 		LotSz:       lotSz,
-		Leverage:    leverage,              // 实际动态杠杆，不是写死的10
-		CtVal:       e.ctValOf(sig.Symbol), // 合约面值: 记账/VaR/保证金需用张数×价格×CtVal; 查不到=0;[2026-09-12] 原注释称"下方会再兜底"是假的, 现已真正兜底(见 GetTotalMarginUsed)
-		OCOManaging: true,                  // placeOCO goroutine 即将管理此仓位
+		Leverage:    leverage,                                  // 实际动态杠杆，不是写死的10
+		CtVal:       e.ctValOf(sig.Symbol),                     // 合约面值: 记账/VaR/保证金需用张数×价格×CtVal; 查不到=0;[2026-09-12] 原注释称"下方会再兜底"是假的, 现已真正兜底(见 GetTotalMarginUsed)
+		OCOManaging: true,                                      // placeOCO goroutine 即将管理此仓位
+		TrailArmPct: TrailArmForScore(sig.Strategy, sig.Score), // [2026-11-07 p分层TRAIL] 本仓启动线
 	}
 	if sig.Direction == "sell" {
 		pos.HoldMaxMin = e.maxHoldMinShort // 做空硬超时上限(config mr_max_hold_min_short=120分钟); 持仓达此值即触发超时平仓(无×2); 平时由评分器timeTerm动态决定提前平

@@ -9,6 +9,7 @@ import (
 // [TRAIL 2026-10-28] 追踪止损 (Trailing Stop)
 //
 // 口径真源 = 回测 D:/text/short_retrain_cache2/bt_live_1026.py 的 TRAIL 分支(已修同根因果):
+//
 //	best = 累计最优价(含当根)          → 实盘: 累计最优价(含本 tick)
 //	prev = best 的前一值, 第0根=入场价  → 实盘: 上一 tick 的最优价, 首 tick=EntryPrice
 //	armed = (e/prev - 1) >= ARM%       → 空头: e/prev-1; 多头: prev/e-1
@@ -110,6 +111,11 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	tArm, tGap := trailCfg()
 	if tArm <= 0 || tGap <= 0 || pos == nil || pos.EntryPrice <= 0 || price <= 0 {
 		return 0, false, false, false
+	}
+	// [2026-11-07 p分层TRAIL] 本仓档位覆盖全局: 强信号单(p<=TRAIL_P_SPLIT)开仓时写入 2.5,
+	// 弱单/恢复仓=0 走全局 1.25。功能总开关仍是全局 TRAIL_ARM_PCT(=0 全关, 上面已拦)。
+	if pos.TrailArmPct > 0 {
+		tArm = pos.TrailArmPct
 	}
 	newBest, newArmed, lvl, hit := trailDecide(pos.Side, pos.EntryPrice,
 		pos.TrailBest, pos.TrailArmed, price, tArm, tGap)

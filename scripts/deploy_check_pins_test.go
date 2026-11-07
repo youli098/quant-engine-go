@@ -40,6 +40,10 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`if a == b \{\s*return false, false`,     // inHours a==b fail-closed
 		`champion_note 内文 tp16/TP12 是过时口径`, // docs 陈旧项①
 		`镜像断裂`,                                // docs 陈旧项②
+		`func TrailArmForScore`,                   // [11-07 p分层] 逻辑唯一出处
+		`if pos\.TrailArmPct > 0`,                 // [11-07 p分层] trailStep 本仓档覆盖
+		`risk.TRAIL_P_SPLIT=0.32`,                 // [11-07 p分层] 阈值钉
+		`gates.short_pump_mom24_pct=45.0`,         // [11-07] 拉盘闸改回45钉
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)

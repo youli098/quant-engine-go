@@ -23,18 +23,18 @@ func TestShadowOccupiesBeds(t *testing.T) {
 	defer SetObserveOnly(false)
 	syms := []string{"A-USDT-SWAP", "B-USDT-SWAP", "C-USDT-SWAP", "D-USDT-SWAP"}
 	for _, s := range syms {
-		if err := e.OpenShadowPosition(s, "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+		if err := e.OpenShadowPosition(s, "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 			t.Fatalf("开影子仓 %s 失败: %v", s, err)
 		}
 	}
 	if n := len(e.GetPositions()); n != 4 {
 		t.Fatalf("影子仓应占满 4 床, 实际 %d", n)
 	}
-	if err := e.OpenShadowPosition("E-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err == nil {
+	if err := e.OpenShadowPosition("E-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err == nil {
 		t.Fatal("满仓后第 5 个影子仓必须被拒(否则影子单量会多于实盘)")
 	}
 	// 一币一仓
-	if err := e.OpenShadowPosition(syms[0], "sell", 10, 100, 12, 24, 10, 360, false); err == nil {
+	if err := e.OpenShadowPosition(syms[0], "sell", 10, 100, 12, 24, 10, 360, false, 0); err == nil {
 		t.Fatal("同币重复开影子仓必须被拒")
 	}
 }
@@ -43,7 +43,7 @@ func TestShadowOccupiesBeds(t *testing.T) {
 func TestShadowStopLossSettlement(t *testing.T) {
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("X-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("X-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	p := e.positions["X-USDT-SWAP"]
@@ -73,7 +73,7 @@ func TestShadowStopLossSettlement(t *testing.T) {
 func TestShadowTakeProfitSettlement(t *testing.T) {
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("Y-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("Y-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	p := e.positions["Y-USDT-SWAP"]
@@ -95,7 +95,7 @@ func TestShadowCloseFeedsProductionCooldown(t *testing.T) {
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
 	for i := 0; i < 2; i++ {
-		if err := e.OpenShadowPosition("Z-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+		if err := e.OpenShadowPosition("Z-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 			t.Fatal(err)
 		}
 		p := e.positions["Z-USDT-SWAP"]
@@ -118,7 +118,7 @@ func TestCheckShadowPositionsNoopWhenLive(t *testing.T) {
 	e := newShadowExec(4)
 	SetObserveOnly(false)
 	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("W-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("W-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	e.CheckShadowPositions() // 非影子模式: 直接返回, 不会调 ticker/null client
@@ -126,6 +126,7 @@ func TestCheckShadowPositionsNoopWhenLive(t *testing.T) {
 		t.Fatalf("非观察模式下不应结算影子仓, 实际持仓 %d", n)
 	}
 }
+
 // 6) 影子账户: 虚拟启动资金(默认100U) — 不读真实权益, 盈亏滚进影子权益, 平仓释放保证金
 func TestShadowVirtualAccount(t *testing.T) {
 	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
@@ -192,7 +193,7 @@ func TestShadowGapSettlement(t *testing.T) {
 	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("G-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("G-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	p := e.positions["G-USDT-SWAP"]
@@ -211,7 +212,7 @@ func TestShadowNormalTriggerUsesSlip(t *testing.T) {
 	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("H-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("H-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	e.ShadowTryExit(e.positions["H-USDT-SWAP"], 112.1) // 触发但未越过 112.3
@@ -226,7 +227,7 @@ func TestShadowStaleTag(t *testing.T) {
 	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("S-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("S-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	var got string
@@ -246,7 +247,7 @@ func TestShadowPositionsSurviveRestart(t *testing.T) {
 	os.Setenv("SHADOW_STATE_DIR", dir)
 	e1 := newShadowExec(4)
 	SetObserveOnly(true)
-	if err := e1.OpenShadowPosition("R-USDT-SWAP", "sell", 10, 100, 12, 24, 6, 360, false); err != nil {
+	if err := e1.OpenShadowPosition("R-USDT-SWAP", "sell", 10, 100, 12, 24, 6, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	eq1, _ := e1.ShadowAccount()
@@ -274,7 +275,7 @@ func TestShadowSnapshot(t *testing.T) {
 	defer SetObserveOnly(false)
 	SetShadowStartEquity(100)
 	e.shadowInited = false
-	if err := e.OpenShadowPosition("N-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("N-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	e.mu.Lock()
@@ -290,19 +291,18 @@ func TestShadowSnapshot(t *testing.T) {
 	}
 }
 
-
 // [2026-11-03 补漏回归] 观察态走的是 OpenShadowPosition 这条平行路径, 资格必须随入参落地。
 // 漏传 → 影子仓 LossExtend 恒 false → 超时续期在观察态永不生效(实测 BOT 21:36 到点即平)。
 func TestShadowOpenCarriesLossExtend(t *testing.T) {
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("Q-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, true); err != nil {
+	if err := e.OpenShadowPosition("Q-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if p := e.positions["Q-USDT-SWAP"]; p == nil || !p.LossExtend {
 		t.Fatal("lr_short 影子仓必须带 LossExtend=true, 否则超时续期不生效")
 	}
-	if err := e.OpenShadowPosition("P-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false); err != nil {
+	if err := e.OpenShadowPosition("P-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	if p := e.positions["P-USDT-SWAP"]; p == nil || p.LossExtend {
