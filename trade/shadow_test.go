@@ -309,3 +309,46 @@ func TestShadowOpenCarriesLossExtend(t *testing.T) {
 		t.Fatal("funding_short/extreme_dip_long 等无资格腿不得带续期标记")
 	}
 }
+
+// [2026-11-07] 影子账户收益率口径回归: AcctPct(权益/启动资金-1) 才是真实战绩。
+//
+//	SumPct(逐笔收益率之和) 会因单仓只占权益一部分而成倍高估 —— 实盘曾出现日志打 +61.6%
+//	而看板(前端 eqPct) 打 +49.9% 两块屏幕打架, 就是拿 SumPct 当战绩用了。
+//	本测试用"名义只占权益 10%"的仓把两个口径的差距钉死, 任何回退都会红。
+func TestShadowAcctPctVsSumPct(t *testing.T) {
+	os.Setenv("SHADOW_STATE_DIR", t.TempDir())
+	e := newShadowExec(4)
+	defer SetObserveOnly(false)
+	defer SetShadowStartEquity(100)
+	SetShadowStartEquity(1000)
+	e.shadowInited = false
+	if eq, _ := e.ShadowAccount(); eq != 1000 {
+		t.Fatalf("影子应以 1000 起账, 实际 %.2f", eq)
+	}
+	// 名义 100U = 权益的 10%: 空单 10→9.5, 价格收益 +5%, 账户只该涨 ≈+0.49%
+	e.mu.Lock()
+	e.positions["AP-USDT-SWAP"] = &Position{
+		Symbol: "AP-USDT-SWAP", Side: "sell", EntryPrice: 10, Size: 10, CtVal: 1,
+		StopLoss: 11.2, TakeProfit: 7.6, Filled: true, FilledAt: time.Now(),
+		HoldMaxMin: 360, Shadow: true, ShadowMargin: 25, AlgoID: "SHADOW",
+	}
+	e.mu.Unlock()
+	e.shadowClose(e.positions["AP-USDT-SWAP"], "影子OCO止盈", 9.5)
+
+	r := e.ShadowSnapshot(nil)
+	if r.StartEquity != 1000 {
+		t.Fatalf("ShadowReport.StartEquity 应为 1000, 实际 %.2f", r.StartEquity)
+	}
+	if math.Abs(r.AcctPct-0.49) > 0.02 {
+		t.Fatalf("账户收益率应≈+0.49%%(名义仅占权益10%%), 实际 %+.2f%%", r.AcctPct)
+	}
+	if math.Abs(r.SumPct-4.9) > 0.02 {
+		t.Fatalf("逐笔合计应≈+4.90%%, 实际 %+.2f%%", r.SumPct)
+	}
+	if r.AcctPct >= r.SumPct {
+		t.Fatalf("两个口径不可互换: 账户 %+.2f%% 必须小于逐笔合计 %+.2f%%", r.AcctPct, r.SumPct)
+	}
+	if math.Abs((r.Equity/r.StartEquity-1)*100-r.AcctPct) > 1e-9 {
+		t.Fatalf("AcctPct 必须恒等于 Equity/StartEquity-1")
+	}
+}
