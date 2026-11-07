@@ -14,7 +14,7 @@ buf = deque(maxlen=RING)
 seq = 0
 pos = None
 
-RE_SHADOW = re.compile(r'\[影子账户\]\s*权益\$([\d.]+)\s*\(浮动([+-][\d.]+),\s*保证金\$([\d.]+)(?:,\s*(?:本金|已结算)\$([\d.]+))?\)\s*\|?\s*持仓(\d+)/(\d+)\s*\[([^\]]*)\](?:\s*\|\s*累计(\d+)笔\s*合计([+-][\d.]+)%\s*PF([\d.]+)\s*胜率([\d.]+)%)?')
+RE_SHADOW = re.compile(r'\[影子账户\]\s*权益\$([\d.]+)\s*\(浮动([+-][\d.]+),\s*保证金\$([\d.]+)(?:,\s*(?:本金|已结算)\$([\d.]+))?\)\s*\|?\s*持仓(\d+)/(\d+)\s*\[([^\]]*)\](?:\s*\|\s*累计(\d+)笔\s*(?:账户([+-][\d.]+)%\s*)?合计([+-][\d.]+)%\s*PF([\d.]+)\s*胜率([\d.]+)%)?')
 RE_BAL = re.compile(r'余额已同步:\s*\$([\d.]+)')
 RE_SCAN = re.compile(r'\[扫描摘要\]\s*(.*)')
 
@@ -83,9 +83,11 @@ def stats():
                              'live': round(live, 2), 'n': int(n), 'cap': int(cap), 'pos': pos_list,
                              # [2026-10-27] 面板显示考核进度: 累计笔数/合计/胜率/PF
                              'closed': int(g[7]) if len(g) > 7 and g[7] else None,
-                             'sumpct': float(g[8]) if len(g) > 8 and g[8] else None,
-                             'pf': float(g[9]) if len(g) > 9 and g[9] else None,
-                             'wr': float(g[10]) if len(g) > 10 and g[10] else None}
+                                                          # [2026-11-07] acct_pct = 权益/启动资金-1(真实口径); sumpct = 逐笔收益率之和(旧口径, 高估约 1.23 倍)
+                                                          'acct_pct': float(g[8]) if len(g) > 8 and g[8] else None,
+                                                          'sumpct': float(g[9]) if len(g) > 9 and g[9] else None,
+                                                          'pf': float(g[10]) if len(g) > 10 and g[10] else None,
+                                                          'wr': float(g[11]) if len(g) > 11 and g[11] else None}
         m = RE_BAL.search(ln)
         if m and out['bal'] is None:
             out['bal'] = float(m.group(1))
@@ -287,9 +289,12 @@ function showStats(s){
     $('npSub').textContent = '保证金 $' + d.margin.toFixed(0);
     const tr = [];
     if (d.closed !== null && d.closed !== undefined) tr.push('累计 <b>'+d.closed+'</b> 笔');
-    if (d.sumpct !== null && d.sumpct !== undefined)
-      tr.push('合计 <b style="color:var('+(d.sumpct>=0?'--up':'--down')+')">'
-              + (d.sumpct>=0?'+':'') + d.sumpct.toFixed(1) + '%</b>');
+    if (d.acct_pct !== null && d.acct_pct !== undefined)
+          tr.push('账户 <b style="color:var('+(d.acct_pct>=0?'--up':'--down')+')">'
+                  + (d.acct_pct>=0?'+':'') + d.acct_pct.toFixed(1) + '%</b>');
+        if (d.sumpct !== null && d.sumpct !== undefined)
+          tr.push('逐笔合计 <b style="color:var('+(d.sumpct>=0?'--up':'--down')+')">'
+                  + (d.sumpct>=0?'+':'') + d.sumpct.toFixed(1) + '%</b>');
     if (d.wr !== null && d.wr !== undefined) tr.push('胜率 <b>'+d.wr.toFixed(0)+'%</b>');
     if (d.pf !== null && d.pf !== undefined) tr.push('PF <b>'+d.pf.toFixed(2)+'</b>');
     $('track').innerHTML = tr.length ? tr.join(' <span class="sep">·</span> ') : '';
@@ -415,16 +420,29 @@ def main():
     if not a.no_tail:
         threading.Thread(target=tailer, args=(a.log,), daemon=True).start()
     # 双栈监听: '::' 同时接受 IPv4 和 IPv6（IPv6 直连是 CF 之外的备用入口）
-    # Linux 默认 bindv6only=0，'::' 也能吃到 IPv4；失败则退回 0.0.0.0。
+    # Linux 默认 bindv6only=0，'::' 也能吃到 IPv4；但 **Windows 默认 IPV6_V6ONLY=1**，
+    # 不显式关掉就只吃 v6 → 127.0.0.1 / 局域网 IPv4 一律连不上（curl 报 code 000）。
+    def _mk(fam, addr):
+        class _S(ThreadingHTTPServer):
+            address_family = fam
+
+            def server_bind(self):
+                if fam == socket.AF_INET6:
+                    try:
+                        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                    except OSError:
+                        pass
+                super().server_bind()
+
+        return _S(addr, H)
+
     srv = None
     try:
-        ThreadingHTTPServer.address_family = socket.AF_INET6
-        srv = ThreadingHTTPServer(('::', a.port), H)
+        srv = _mk(socket.AF_INET6, ('::', a.port))
         desc = '::(双栈)'
     except OSError as e:
         print('IPv6 监听失败(%s), 退回 IPv4' % e, flush=True)
-        ThreadingHTTPServer.address_family = socket.AF_INET
-        srv = ThreadingHTTPServer(('0.0.0.0', a.port), H)
+        srv = _mk(socket.AF_INET, ('0.0.0.0', a.port))
         desc = '0.0.0.0'
     print('日志站 http://[%s]:%d/ token=%s tail=%s' % (desc, a.port, '有' if a.token else '无', not a.no_tail), flush=True)
     srv.serve_forever()

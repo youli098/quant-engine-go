@@ -53,6 +53,17 @@ function price(v) {
 }
 
 const cls = (v) => v > 0 ? 'up' : (v < 0 ? 'down' : 'flat');
+// [2026-11-07] 影子账户真实收益率 = 权益增长率，不是逐笔收益率之和。
+//   旧口径 sumPct 是"每笔收益率直接相加"，忽略单仓只占权益约 0.7 倍。
+//   实测同一批 193 笔：逐笔合计 +61.6% vs 真实权益 +49.9%（比值 1.23），不是 1/0.698=1.43。
+const eqPct = (s) => {
+  if (!s) return null;
+  const st = s.startEquity, eq = s.equity;
+  if (st > 0 && eq != null) return (eq / st - 1) * 100;
+  // 日志兜底路径(shadowFromLogs)没有 startEquity，直接吃引擎算好的账户收益率
+  if (s.acctPct != null && isFinite(s.acctPct)) return s.acctPct;
+  return null;
+};
 
 async function get(path) {
   const r = await fetch(path, { cache: 'no-store' });
@@ -174,7 +185,9 @@ function renderKPI() {
     $('k2Label').textContent = '影子战绩';
     $('shPf').textContent = s.pf ? s.pf.toFixed(2) : '—';
     $('shPf').className = 'kpi-value ' + (s.pf >= 1.2 ? 'up' : (s.pf && s.pf < 1 ? 'down' : ''));
-    $('k2Sub').innerHTML = `${s.closed ?? '—'} 笔 · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'} · 合计 <span class="${cls(s.sumPct)}">${s.sumPct == null ? '—' : pct(s.sumPct, 1)}</span>`;
+    const _ep = eqPct(s);
+    $('k2Sub').innerHTML = `${s.closed ?? '—'} 笔 · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'} · 权益 <span class="${cls(_ep)}">${_ep == null ? '—' : pct(_ep, 1)}</span>`
+      + ` <span class="dim" title="逐笔收益率之和(满仓口径)，不是账户收益">(逐笔合计 ${s.sumPct == null ? '—' : pct(s.sumPct, 1)})</span>`;
   } else {
     $('k2Label').textContent = '实盘战绩 · 全期';
     $('shPf').textContent = money(ts.pnl, 2);
@@ -395,11 +408,12 @@ function renderTrades() {
   const sh = state.shadow || (state.report && state.report.shadow) || {};
   let shTxt = '';
   if (sh.closed != null) {
-    shTxt = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 合计 ${sh.sumPct == null ? '—' : pct(sh.sumPct, 1)}`;
+    const _ep2 = eqPct(sh);
+    shTxt = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 权益 ${_ep2 == null ? '—' : pct(_ep2, 1)}`;
   } else if (shadow.length) {
     const wins = shadow.filter((t) => parseFloat(t.pnl) > 0).length;
     const sum = shadow.reduce((a, t) => a + (parseFloat(t.pnl_pct) || 0), 0);
-    shTxt = `影子 ${shadow.length} 笔 · 胜率 ${(100 * wins / shadow.length).toFixed(1)}% · 合计 ${pct(sum, 1)}`;
+    shTxt = `影子 ${shadow.length} 笔 · 胜率 ${(100 * wins / shadow.length).toFixed(1)}% · 逐笔合计 ${pct(sum, 1)}`;
   }
   if (st) {
     const liveTxt = `实盘 ${nf(st.total, 0)} 笔 · 胜率 ${st.win_rate}% · ${nf(st.pnl, 2)}U`;
@@ -491,7 +505,7 @@ function escapeHtml(s) {
 
 /* ---------------- 数据刷新 ---------------- */
 
-const RE_SHADOW = /\[影子账户\] 权益\$([\d.]+) \(浮动([+-][\d.]+), 保证金\$([\d.]+), 已结算\$([\d.]+)\) \| 持仓(\d+)\/(\d+) \[(.*?)\] \| 累计(\d+)笔 合计([+-][\d.]+)% PF([\d.]+) 胜率([\d.]+)%/;
+const RE_SHADOW = /\[影子账户\] 权益\$([\d.]+) \(浮动([+-][\d.]+), 保证金\$([\d.]+), 已结算\$([\d.]+)\) \| 持仓(\d+)\/(\d+) \[(.*?)\] \| 累计(\d+)笔 (?:账户([+-][\d.]+)% )?合计([+-][\d.]+)% PF([\d.]+) 胜率([\d.]+)%/;
 
 function shadowFromLogs() {
   for (let i = state.logs.length - 1; i >= 0; i--) {
@@ -513,8 +527,9 @@ function shadowFromLogs() {
       marginUsed: parseFloat(m[3]),
       equity: parseFloat(m[4]),
       n: +m[5], maxPos: +m[6],
-      closed: +m[8], sumPct: parseFloat(m[9]),
-      pf: parseFloat(m[10]), wr: parseFloat(m[11]),
+      closed: +m[8], acctPct: m[9] == null ? null : parseFloat(m[9]),
+            sumPct: parseFloat(m[10]),
+            pf: parseFloat(m[11]), wr: parseFloat(m[12]),
       positions,
       partial: true,
     };
