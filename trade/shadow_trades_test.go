@@ -9,6 +9,12 @@ import (
 // 钉四件事: ①上限裁剪只留最新 200 笔 ②落盘后重启能恢复 ③API 形状与实盘行逐键对齐
 // ④影子平仓路径真的会写进账本(不是只有类型没有接线)。
 func TestShadowTradeLedgerCapAndPersist(t *testing.T) {
+	// [2026-11-09] 生产上限已提到 2000: 逐笔落盘 2005 次会把单测拖到分钟级,
+	// 注入小上限验证同一段裁剪逻辑(判据全用 shadowTradeKeep 相对值, 不写死数字)。
+	oldKeep := shadowTradeKeep
+	shadowTradeKeep = 30
+	defer func() { shadowTradeKeep = oldKeep }()
+
 	dir := t.TempDir()
 	os.Setenv("SHADOW_STATE_DIR", dir)
 	defer os.Unsetenv("SHADOW_STATE_DIR")

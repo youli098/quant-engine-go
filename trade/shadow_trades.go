@@ -21,7 +21,13 @@ import (
 //	同账户标签), /api/trades 只把它当**另一个字段**返回, 不参与任何统计、不参与任何闸。
 //
 // 失败模式: 读写失败只打一行日志, 绝不影响开仓/平仓主流程(与影子账本同一条底线)。
-const shadowTradeKeep = 200
+//
+// [2026-11-09 提高上限 200→2000] 原 200 笔会把历史笔从明细里静默挤掉: 实测 closed=217 而明细只有
+// 200 笔, 被裁的 17 笔(10-28 00:51~09:59, 净 -1.76U)只活在 shadow_state 的累计里 →
+// "明细求和 vs 权益"永久对不上, 且按配置段切账时最老那批直接消失。
+// 2000 笔约 620KB, 前端「最近成交」仍只取 limit 条, 无额外开销。
+// 用 var 仅为让测试注入小上限(否则逐笔落盘 2005 次会把单测拖到分钟级), 生产无任何写入路径。
+var shadowTradeKeep = 2000
 
 // shadowLedgerStartMs 影子账本的起算时刻(2026-10-28 00:00:00 CST)。
 //
@@ -38,6 +44,20 @@ func shadowTradeInLedger(t ShadowTrade) bool {
 	return t.ExitMs >= shadowLedgerStartMs
 }
 
+// parseLocalTimeStr 解析账本里的裸时间串。**必须按 time.Local 解析**:
+// 写盘时用的是 time.Now()/time.UnixMilli(...).Format(...), 两者都是本机本地时区(CST)。
+// 用 time.Parse(默认 UTC) 会把整条时间线整体前移 8 小时 —— 2026-11-09 实测该口径
+// 造成 entryTime 与 K 线价差 19%、posts 与 K 线 8 小时错位。
+func parseLocalTimeStr(s string) (time.Time, bool) {
+	if s == "" {
+		return time.Time{}, false
+	}
+	if ts, err := time.ParseInLocation("2006-01-02 15:04:05", s, time.Local); err == nil {
+		return ts, true
+	}
+	return time.Time{}, false
+}
+
 // ShadowTrade 一笔已平影子仓(落盘结构; 新增字段一律 omitempty 以兼容旧文件)。
 type ShadowTrade struct {
 	Symbol    string  `json:"symbol"`
@@ -50,9 +70,14 @@ type ShadowTrade struct {
 	CtVal     float64 `json:"ctVal,omitempty"`
 	Leverage  int     `json:"leverage,omitempty"`
 	Reason    string  `json:"reason,omitempty"`
+	// [2026-11-09 时区修复] EntryTime/ExitTime 是**本机本地时区**(CST/UTC+8)的裸字符串,
+	// 串里没有时区标记 —— 任何消费方(前端、分析脚本、跨机器工具)按 UTC 解析都会整体偏 8 小时
+	// (2026-11-09 实测: 96 笔 entryTime 与 K 线价差 19%, 减 8h 后中位价差 0.46%)。
+	// 计算/排序/跨进程一律用 EntryMs/ExitMs(UTC 毫秒), 字符串只用于人看。
 	EntryTime string  `json:"entryTime,omitempty"`
 	ExitTime  string  `json:"exitTime,omitempty"`
-	ExitMs    int64   `json:"exitMs,omitempty"` // 排序用(毫秒), 不依赖字符串比较
+	EntryMs   int64   `json:"entryMs,omitempty"` // [2026-11-09] UTC 毫秒, 与 ExitMs 同口径; 旧文件缺失时由 load 回填
+	ExitMs    int64   `json:"exitMs,omitempty"`  // 排序用(毫秒), 不依赖字符串比较
 }
 
 type shadowTradesJSON struct {
@@ -86,6 +111,13 @@ func (e *Executor) recordShadowTradeLocked(t ShadowTrade) {
 	}
 	if t.ExitTime == "" {
 		t.ExitTime = time.UnixMilli(t.ExitMs).Format("2006-01-02 15:04:05")
+	}
+	// [2026-11-09 时区修复] EntryMs 缺失时从 EntryTime 按**本地时区**反推, 保证新老记录
+	// 都有可比毫秒; 反推失败留 0(宁可缺, 不可错 8 小时)。
+	if t.EntryMs <= 0 && t.EntryTime != "" {
+		if ts, ok := parseLocalTimeStr(t.EntryTime); ok {
+			t.EntryMs = ts.UnixMilli()
+		}
 	}
 	e.shadowTrades = append(e.shadowTrades, t)
 	if n := len(e.shadowTrades); n > shadowTradeKeep {
@@ -127,6 +159,13 @@ func (e *Executor) loadShadowTradesLocked() {
 	kept := make([]ShadowTrade, 0, len(st.Trades))
 	for _, t := range st.Trades {
 		if shadowTradeInLedger(t) {
+			// [2026-11-09 时区修复] 旧文件只有裸字符串: 这里按本地时区补齐 EntryMs,
+			// 让所有消费方(含前端与分析脚本)有一份可直接比较的 UTC 毫秒。
+			if t.EntryMs <= 0 && t.EntryTime != "" {
+				if ts, ok := parseLocalTimeStr(t.EntryTime); ok {
+					t.EntryMs = ts.UnixMilli()
+				}
+			}
 			kept = append(kept, t)
 		}
 	}
