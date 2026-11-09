@@ -898,6 +898,8 @@ func (e *Engine) scanCycle() {
 		// [2026-09-28 P0] OpenPosition 整体异步+超时: 内含 SetLeverage(4次重试)+GetBestBidAsk+
 		//   PlaceOrder(3次重试) 串行网络调用, 最坏 2+ 分钟, 主循环被饿死(监控/余额全停)。
 		//   改为 goroutine+60s 超时, 超时后放弃本轮开仓, 主循环继续。
+		// [2026-11-09 流动性闸] 闸结果先声明, 便于 openWithTimeout 闭包捕获
+		var liqOpt trade.OpenOptions
 		openWithTimeout := func(size float64) (trade.OpenOutcome, error, bool) {
 			var outcome trade.OpenOutcome
 			var err error
@@ -916,7 +918,7 @@ func (e *Engine) scanCycle() {
 					err = fmt.Errorf("下单前复检槽位已满(%d/%d), 放弃下单", nPos, e.getDynamicMaxPos())
 					return
 				}
-				outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price, dynamicMargin)
+				outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price, dynamicMargin, liqOpt)
 			}()
 			select {
 			case <-done:
@@ -945,6 +947,28 @@ func (e *Engine) scanCycle() {
 			e.addLog(fmt.Sprintf("[满仓] %s 开仓前复检槽位已满 %d/%d, 放弃开仓", c.symbol, nPos, e.getDynamicMaxPos()))
 			break
 		}
+		// [2026-11-09 流动性闸] 开仓前用 400 档盘口算「吃满这一单」的往返滑点, 超阈值拒开。
+		//   位置: 所有既有闸之后、观察/实盘分叉之前 —— 所以 observe_only 下同样生效、同样出日志,
+		//   影子账不再记录实盘必然被滑点吃掉的单(12 个坑币: 影子 +127.6U / 实际 −130.7U)。
+		//   放行时把「吃满价」带进 OpenPosition, 挂单价从第一档换成吃满档。
+		if liqOn, liqMaxBP := trade.LiqGateEnabled(); liqOn {
+			notional := size * c.price * e.ctValOf(c.symbol)
+			lr := e.executor.LiqCheck(c.symbol, c.sig.Direction == "buy", notional)
+			switch {
+			case !lr.OK:
+				e.addLog(fmt.Sprintf("[流动性闸] %s 拒开: %s", c.symbol, lr.Reason))
+				continue
+			case lr.SlipBP > liqMaxBP:
+				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp > %.0fbp 拒开 名义≈$%.0f 最优%.8g 吃满%.8g",
+					c.symbol, lr.SlipBP, liqMaxBP, notional, lr.BestPx, lr.FillPx))
+				continue
+			default:
+				liqOpt = trade.OpenOptions{LiqChecked: true, LiqFillPx: lr.FillPxStr}
+				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp 放行 名义≈$%.0f 挂%.8g(最优%.8g)",
+					c.symbol, lr.SlipBP, notional, lr.FillPx, lr.BestPx))
+			}
+		}
+
 		// [2026-10-24 观察模式] 所有闸(含槽位复检)已通过 → 只打绿圆圈日志, 不真开仓。
 		//   语义: 能走到这里 = 该币满足全部开仓条件(信号/分侧/时段/踩踏/灾难/贴顶/ATS/组合风控/槽位)。
 		if trade.IsObserveOnly() {

@@ -215,6 +215,8 @@ func main() {
 	//   原先在 NewExecutor 之后设置 → 加载时 observeOnly 仍是 false → 观察模式会读实盘冷却文件。
 	// [2026-10-24 观察模式] config.json observe_only=true → 只打日志不开仓/不平仓, 保护单照常
 	trade.SetObserveOnly(cfg.ObserveOnly)
+	// [2026-11-09 流动性闸] 必须在扫描启动前注入(与 SetObserveOnly 同一时序要求)。
+	trade.SetLiqGate(cfg.LiqGateOn, cfg.LiqMaxSlipBP, cfg.LiqSnapDir)
 	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
 	// [2026-10-26 纯影子] 观察模式 = 交易所写操作全禁(fail-closed): 下单/撤单/挂OCO/改杠杆/加保证金/划转
 	okx.SetShadowNoWrite(cfg.ObserveOnly)
@@ -224,6 +226,16 @@ func main() {
 	executor.RestoreShadowPositions()
 	if cfg.ObserveOnly {
 		logWarn("main", "🟢🟢 [观察模式] 已启用(config.json observe_only=true): 不开仓 / 不主动平仓 / 交易所写操作全禁(下单·撤单·OCO·杠杆·保证金·划转); 满足全部开仓条件时打 [观察·满足全部开仓条件] 绿圆圈日志")
+	}
+	// [2026-11-09 流动性闸] 启动状态行(验收看这一行: 开关 + 阈值 + 快照目录)
+	if cfg.LiqGateOn {
+		snap := cfg.LiqSnapDir
+		if snap == "" {
+			snap = "D:/text/liq_snapshots"
+		}
+		logWarn("main", "[流动性闸] 启用: 往返滑点上限=%.0fbp 盘口=400档 挂单价=吃满价 快照=%s", cfg.LiqMaxSlipBP, snap)
+	} else {
+		logWarn("main", "[流动性闸] 未启用(config liq_gate_on=false)")
 	}
 
 	// === [2026-09-21 LR接线] QUANT_SIGNAL=lr → mtf7b 策略接管 (exp077_pool 冠军落地) ===

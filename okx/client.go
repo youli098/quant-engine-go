@@ -1213,6 +1213,69 @@ func (c *Client) GetOrderBook(instID string, depth int) (bids []float64, asks []
 	return bids, asks, nil
 }
 
+// DepthLevel 单档盘口。Px=数值价格, PxStr=交易所原样价格串(挂单直接用, 天然对齐 tickSz), Sz=张数。
+// [2026-11-09 流动性闸] 与 GetOrderBook 的区别: 后者按设计只返回 size 数组、丢弃价格
+// （okx/audit_fix_test.go:921 钉死该语义），无法用于滑点计算，故另开本函数。
+type DepthLevel struct {
+	Px    float64
+	PxStr string
+	Sz    float64
+}
+
+// GetDepthLevels 取盘口价格+数量(最多 400 档)。okx /market/books 的 sz 上限就是 400。
+func (c *Client) GetDepthLevels(instID string, depth int) (bids, asks []DepthLevel, err error) {
+	if depth <= 0 {
+		depth = 400
+	}
+	if depth > 400 {
+		depth = 400
+	}
+	path := fmt.Sprintf("/api/v5/market/books?instId=%s&sz=%d", instID, depth)
+	data, err := c.doPublicRequest(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	var resp struct {
+		Code string `json:"code"`
+		Data []struct {
+			Bids [][]interface{} `json:"bids"`
+			Asks [][]interface{} `json:"asks"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, nil, err
+	}
+	if resp.Code != "0" || len(resp.Data) == 0 {
+		return nil, nil, fmt.Errorf("OKX API error: %s", string(data))
+	}
+	conv := func(raw [][]interface{}) []DepthLevel {
+		out := make([]DepthLevel, 0, len(raw))
+		for _, lv := range raw {
+			if len(lv) < 2 {
+				continue
+			}
+			d := DepthLevel{Px: parseFloat(lv[0]), Sz: parseFloat(lv[1])}
+			if s, ok := lv[0].(string); ok {
+				d.PxStr = s
+			} else {
+				d.PxStr = strconv.FormatFloat(d.Px, 'f', -1, 64)
+			}
+			if d.Px <= 0 || d.Sz <= 0 || d.PxStr == "" {
+				continue
+			}
+			out = append(out, d)
+		}
+		return out
+	}
+	bids = conv(resp.Data[0].Bids)
+	asks = conv(resp.Data[0].Asks)
+	if len(bids) == 0 && len(asks) == 0 {
+		return nil, nil, fmt.Errorf("盘口为空: %s", instID)
+	}
+	return bids, asks, nil
+}
+
+
 // GetPendingOrders 获取挂单数量
 // GetPendingLimitOrders 获取pending限价单详情
 // Transfer 资金划转

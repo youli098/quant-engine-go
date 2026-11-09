@@ -338,7 +338,14 @@ REGISTRY = [
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(10-28用户拍板仓位0.667->0.80 -> 0.144: 单笔最坏亏(穿仓1.5x)=14.4%权益) == 0.144', '0.144', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.144'),  # 用户要求回到\"几十U保证金\"档, 分仓翻倍
-    ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
+    ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),
+    # [2026-11-09 流动性闸] 开仓前查 400 档, 吃满名义的往返滑点超阈值拒开; 放行时挂"吃满价"。
+    # 50bp 依据: 每笔毛利 68.3bp(已扣费) → 单笔盈亏平衡 68.3bp, 50bp 留 18bp 余量;
+    #   且闸算的 VWAP 天然乐观(单点快照/不含冲击), 阈值必须低于盈亏平衡点才安全。
+    # 回测(V6 口径含逐币实测滑点, 静态按币剔除近似): 4580笔/−3.6%笔数/每笔+0.552%(vs +0.512%)/
+    #   PF1.75/MDD−27.7%/2026段MDD−33.5%(基准−36.0%)/近30天+0.485%(基准+0.393%)。
+    ('liq_gate_on(11-09 流动性闸开关)', 'true', 'json', 'config.json', 'liq_gate_on=true'),
+    ('liq_max_slip_bp(11-09 往返滑点上限, 单笔盈亏平衡68.3bp留18bp)', '50', 'json', 'config.json', 'liq_max_slip_bp=50'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
     ('mr_fee(记账费率, 口径见parameters.md §5.3; [11-07 修正] 0.0004→0.0005: OKX 真实 taker 0.05%/边 + 全部V6回测 10bp 往返 + 影子账 10-28 出生即 0.0005(用户所见+44%口径), 旧钉 4bp/边=8bp往返是旧估; 2*mr_fee=10bp 仍 ≤ cost_bp 21.32 自洽)', '0.0005', 'json', 'config.json', 'mr_fee=0.0005'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
     ('TP地板4.0%(E46-D3)', 'engine/v2_bridge.go tpFloorPct 用法', 'grep', 'engine/v2_bridge.go', r'if tp > 0 && tp < tpFloorPct'),

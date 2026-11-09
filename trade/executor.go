@@ -1215,7 +1215,15 @@ func logObserveClose(symbol, reason string) {
 	logWarn("executor", "🔴🔴 [观察模式·跳过平仓] %s reason=%s — 不主动平仓, 保护单仍在 OKX 侧", symbol, reason)
 }
 
-func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice, marginBudget float64) (OpenOutcome, error) {
+// OpenOptions [2026-11-09 流动性闸] 可选开仓参数。
+// LiqChecked=true 表示扫描层已用 400 档盘口算过滑点并给出「吃满价」,
+// 此时挂单价直接用 LiqFillPx(否则沿用原来的盘口最优价 + IOC 窗)。
+type OpenOptions struct {
+	LiqChecked bool
+	LiqFillPx  string
+}
+
+func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice, marginBudget float64, opts ...OpenOptions) (OpenOutcome, error) {
 	// [2026-10-24 观察模式] 兜底: 任何路径走到真开仓都被拒(正常路径在 engine_scan 就拦下并打日志)
 	if observeOnly.Load() {
 		logWarn("executor", "🟢🟢 [观察模式·拒开] %s %s size=%g lever=%dx — 观察模式不实际开仓", sig.Symbol, sig.Direction, size, leverage)
@@ -1448,6 +1456,11 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	// 盘口价来自 /market/books，是交易所原样返回的字符串，天然对齐 tickSz，
 	// 不用自己格式化（自己格式化过的价格会被 51000 Parameter px error 拒）。
 	pxStr := ""
+	// [2026-11-09 流动性闸] 扫描层已用 400 档算过滑点并给出吃满价时, 直接用它挂单。
+	liqPx := ""
+	if len(opts) > 0 && opts[0].LiqChecked {
+		liqPx = opts[0].LiqFillPx
+	}
 	// 实盘走实时盘口；模拟盘 MUST 用 WS 推送的模拟盘现价偏移挂单，
 	// 不能调 GetBestBidAsk：其 REST 公开接口不带 x-simulated-trading 头，
 	// 返回的是实盘盘口 → 做空挂出价比模拟盘现价高 50%+ → 永不成交 → 300秒超时撤单 → 幽灵持仓。
@@ -1564,6 +1577,13 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						pxStr = formatPriceTickSz(parsePx(ask)*(1+iocCap), tk)
 					} else {
 						pxStr = formatPriceTickSz(parsePx(bid)*(1-iocCap), tk)
+					}
+					// [2026-11-09 流动性闸] 闸给的吃满价覆盖上面的 IOC 窗挂价:
+					//   闸已把往返滑点限死在 LiqMaxSlipBP(50bp), 单边最多 25bp,
+					//   比 ENTRY_IOC_CAP_PCT(20bp) 略宽是设计如此 —— 挂在吃满档位,
+					//   前 1~N-1 档价格更优会立即撮合, 成交额≈计划名义。
+					if liqPx != "" {
+						pxStr = liqPx
 					}
 				}
 			}

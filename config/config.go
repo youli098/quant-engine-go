@@ -71,6 +71,12 @@ type Config struct {
 	// 盘口差价上限%：买卖价差超过此值的币不开仓（开仓即付掉全部边际必亏）。
 	// 不写死——中等流动性币(如TTMI 1.265%)会被0.5%误杀，僵尸币(>5%)仍需拦截。
 	MaxSpreadPct float64 `json:"max_spread_pct"`
+	// [2026-11-09 流动性闸] 开仓前拉 400 档盘口, 算「吃满这一单」的往返滑点, 超阈值拒开;
+	// 放行时挂单价用「吃满价」(第一档最优价只能吃到计划的 3%)。
+	// LiqMaxSlipBP 单位 bp(1bp=0.01%): 50 → 单笔毛利 68.3bp 里留 18bp 净利。
+	LiqGateOn    bool    `json:"liq_gate_on"`
+	LiqMaxSlipBP float64 `json:"liq_max_slip_bp"`
+	LiqSnapDir   string  `json:"liq_snap_dir"` // 盘口快照目录, 空 = D:/text/liq_snapshots
 }
 
 // Load 加载配置文件
@@ -104,6 +110,9 @@ func Load(path string) (*Config, error) {
 		// 全账户名义值上限 = 总权益的13倍（4仓×20%×16x = 12.8倍，留一点余量）
 		MaxAccountLeverage: 13.0,
 		MaxSpreadPct:       1.5, // 盘口差价上限%：放过中等流动性币(TTMI 1.265%)，仍拦僵尸币(>5%)
+		// [2026-11-09 流动性闸] 默认开、50bp: 回测(含逐币实测滑点) 笔数−3.6% / 每笔+0.551% / MDD−26.3%
+		LiqGateOn:    true,
+		LiqMaxSlipBP: 50,
 	}
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, err
