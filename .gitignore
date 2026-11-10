@@ -26,3 +26,12 @@ proxy-watchdog/
 risk_state.json
 shadow_trades.*.json
 shadow_trades.*.json.tmp
+
+# [2026-11-11] 运行时状态/备份不入库(补充: *.live.json 族 + 各类 .bak)
+*.live.json
+*.live.json.bak*
+*.bak_*
+*.bak.*
+*.backup_*
+*_bak
+*.bak

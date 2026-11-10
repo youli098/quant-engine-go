@@ -339,13 +339,14 @@ REGISTRY = [
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(10-28用户拍板仓位0.667->0.80 -> 0.144: 单笔最坏亏(穿仓1.5x)=14.4%权益) == 0.144', '0.144', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.144'),  # 用户要求回到\"几十U保证金\"档, 分仓翻倍
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),
-    # [2026-11-09 流动性闸] 开仓前查 400 档, 吃满名义的往返滑点超阈值拒开; 放行时挂"吃满价"。
-    # 50bp 依据: 每笔毛利 68.3bp(已扣费) → 单笔盈亏平衡 68.3bp, 50bp 留 18bp 余量;
-    #   且闸算的 VWAP 天然乐观(单点快照/不含冲击), 阈值必须低于盈亏平衡点才安全。
-    # 回测(V6 口径含逐币实测滑点, 静态按币剔除近似): 4580笔/−3.6%笔数/每笔+0.552%(vs +0.512%)/
-    #   PF1.75/MDD−27.7%/2026段MDD−33.5%(基准−36.0%)/近30天+0.485%(基准+0.393%)。
+    # [2026-11-09 流动性闸] 开仓前查 400 档, 吃满名义的往返滑点; 放行时挂"吃满价"。
+    # [2026-11-11 缩单闸] 语义变更: 超线不再拒开 → 缩到线内最大量开小单; 缩完 < liq_min_notional 才拒。
+    # 30bp 依据(3年信号流重放 4904 笔, 逐币滑点随单子大小): 缩单(线30) 每笔+0.338% PF1.46 总+4918%
+    #   vs 固定50拒开 +0.271% PF1.32 总+2214%(3年拒 4600 机会); 线 25~32 为平台(每笔差 <0.05pp)。
+    #   相对下限 30%/50%/70% 全输(总 −43%~-54%), 床位减半(MAXPOS=2)压测排序不变 → 不设相对下限。
     ('liq_gate_on(11-09 流动性闸开关)', 'true', 'json', 'config.json', 'liq_gate_on=true'),
-    ('liq_max_slip_bp(11-09 往返滑点上限, 单笔盈亏平衡68.3bp留18bp)', '50', 'json', 'config.json', 'liq_max_slip_bp=50'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
+    ('liq_max_slip_bp(11-11 缩单线: 超线缩单不拒开)', '30', 'json', 'config.json', 'liq_max_slip_bp=30'),
+    ('liq_min_notional(11-11 缩单绝对下限$, 不足=拒开)', '10', 'json', 'config.json', 'liq_min_notional=10'),
     # [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单里的 tag=Broker Code; 不注入则后台统计恒为 0。
     #   只影响归因, 不影响成交; 三处注入点=下单/算法单(TP·SL OCO)/全平(okx/client.go tagBody)。
     ('broker_tag(11-10 经纪商返佣归因: 订单 tag=Broker Code)', '4ecf4cd80607BCDE', 'json', 'config.json', 'broker_tag=4ecf4cd80607BCDE'),

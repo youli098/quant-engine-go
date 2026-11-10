@@ -126,10 +126,10 @@ func TestRoundTripSlip_随名义单调(t *testing.T) {
 	}
 }
 
-// 50bp 边界语义: 判定用 <= (等于阈值放行, 越过才拒)
+// 阈值边界语义: 判定用 <= (等于阈值线内, 越过才触发缩单/拒开)
 func TestLiqGate_边界与开关(t *testing.T) {
-	SetLiqGate(true, 50, "")
-	defer SetLiqGate(false, 0, "")
+	SetLiqGate(true, 50, "", 10)
+	defer SetLiqGate(false, 0, "", 0)
 	on, maxBP := LiqGateEnabled()
 	if !on || maxBP != 50 {
 		t.Fatalf("应 (true,50), 得 (%v,%.2f)", on, maxBP)
@@ -143,11 +143,11 @@ func TestLiqGate_边界与开关(t *testing.T) {
 	}
 }
 
-// 真实生产值钉: 2026-11-09 实测的 12 个坑币在 $970 名义下必须被判拒(>50bp);
+// 真实生产值钉: 2026-11-09 实测的 12 个坑币在 $970 名义下必须判超线(>阈值, 现役=缩单);
 // 加密中位(9.4bp)必须放行。数值来自 lab_liq/slip_coin.npy(400 档实采)。
 func TestLiqGate_实盘坑币钉(t *testing.T) {
-	SetLiqGate(true, 50, "D:/text/liq_snapshots")
-	defer SetLiqGate(false, 0, "")
+	SetLiqGate(true, 50, "D:/text/liq_snapshots", 10)
+	defer SetLiqGate(false, 0, "", 0)
 	_, maxBP := LiqGateEnabled()
 	cases := []struct {
 		sym  string
@@ -167,15 +167,94 @@ func TestLiqGate_实盘坑币钉(t *testing.T) {
 		}
 	}
 }
-// 阈值 <=0 = 误配(会把每单都判拒) → SetLiqGate 必须自动关闸, 不能锁死开仓
+// 阈值 <=0 = 误配(会把每单缩到0) → SetLiqGate 必须自动关闸, 不能锁死开仓
 func TestLiqGate_阈值非法自动关闸(t *testing.T) {
-	SetLiqGate(true, 0, "")
+	SetLiqGate(true, 0, "", 0)
 	if on, _ := LiqGateEnabled(); on {
 		t.Fatal("maxSlipBP<=0 必须自动关闸")
 	}
-	SetLiqGate(true, -1, "")
+	SetLiqGate(true, -1, "", 0)
 	if on, _ := LiqGateEnabled(); on {
 		t.Fatal("负数阈值必须自动关闸")
 	}
-	SetLiqGate(false, 50, "")
+	SetLiqGate(false, 50, "", 0)
+}
+
+// ==== [2026-11-11 缩单闸] ShrinkToSlipBP ====
+// 盘口: 100/99/98 各 1 张(ctVal=1) → 单档 $100/$99/$98, 累计 100/199/297
+// 线内滑点: L1=0bp, L2=100bp, L3=200bp
+
+// 吃满且全程线内 → 原额返回, 滑点=吃满口径
+func TestShrink_吃满线内不缩(t *testing.T) {
+	book := mkBook([]float64{100, 99, 98}, 1)
+	usd, slip, px, pxs := ShrinkToSlipBP(book, 90, 1, 50)
+	if !near(usd, 90, 1e-9) || !near(slip, 0, 1e-9) || px != 100 || pxs == "" {
+		t.Fatalf("应原额90/0bp/100, 得 %.4f/%.4f/%.8g/%q", usd, slip, px, pxs)
+	}
+}
+
+// 超线 → 缩到上一档累计额(100), 不能带着超线档硬开
+func TestShrink_超线缩到上一档(t *testing.T) {
+	book := mkBook([]float64{100, 99, 98}, 1)
+	usd, slip, px, _ := ShrinkToSlipBP(book, 150, 1, 50)
+	if !near(usd, 100, 1e-9) {
+		t.Fatalf("应缩到 $100(第1档累计), 得 %.4f", usd)
+	}
+	if slip > 50 || px != 100 {
+		t.Fatalf("缩后滑点必须 ≤50bp 且挂价=停手档, 得 %.4f/%.8g", slip, px)
+	}
+}
+
+// 线放宽到 150bp → 第2档(slip=100)线内, 吃满 $150
+func TestShrink_线内吃满带滑点(t *testing.T) {
+	book := mkBook([]float64{100, 99, 98}, 1)
+	usd, slip, px, _ := ShrinkToSlipBP(book, 150, 1, 150)
+	if !near(usd, 150, 1e-9) || !near(slip, 100, 1e-9) || px != 99 {
+		t.Fatalf("应 150/100bp/99, 得 %.4f/%.4f/%.8g", usd, slip, px)
+	}
+}
+
+// 深度不足名义但线内 → 返回盘口全部可吃额(调用方拿它去缩单, 不是拒开)
+func TestShrink_深度不足返回可吃额(t *testing.T) {
+	book := mkBook([]float64{100, 99, 98}, 1)
+	usd, slip, _, _ := ShrinkToSlipBP(book, 400, 1, 500)
+	if !near(usd, 297, 1e-9) || !near(slip, 200, 1e-9) {
+		t.Fatalf("应 297/200bp, 得 %.4f/%.4f", usd, slip)
+	}
+}
+
+// 退化输入 → (0, +Inf)
+func TestShrink_退化输入(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		levels   []LiqLevel
+		notional float64
+		ctVal    float64
+		maxBP    float64
+	}{
+		{"空盘口", nil, 100, 1, 50},
+		{"名义0", mkBook([]float64{100}, 1), 0, 1, 50},
+		{"ctVal0", mkBook([]float64{100}, 1), 100, 0, 50},
+	} {
+		usd, slip, _, _ := ShrinkToSlipBP(c.levels, c.notional, c.ctVal, c.maxBP)
+		if usd != 0 || !math.IsInf(slip, 1) {
+			t.Fatalf("%s: 应 (0,+Inf), 得 (%.4f, %v)", c.name, usd, slip)
+		}
+	}
+}
+
+// 恒等式: 缩单额 ≤ 计划名义; 且缩单结果的滑点 ≤ 线
+func TestShrink_不变式(t *testing.T) {
+	book := mkBook([]float64{100, 99, 98, 97, 96}, 2)
+	for _, n := range []float64{50, 120, 300, 800, 2000} {
+		for _, mx := range []float64{0, 30, 80, 500} {
+			usd, slip, _, _ := ShrinkToSlipBP(book, n, 1, mx)
+			if usd > n {
+				t.Fatalf("名义%v 线%v: 缩单额 %.4f > 计划", n, mx, usd)
+			}
+			if usd > 0 && slip > mx {
+				t.Fatalf("名义%v 线%v: 缩后滑点 %.4f 超线", n, mx, slip)
+			}
+		}
+	}
 }

@@ -30,29 +30,41 @@ import (
 // ============================================================================
 
 var (
-	liqGateOn  atomic.Bool
-	liqMaxSlip atomic.Uint64 // math.Float64bits(往返滑点上限, bp)
-	liqSnapDir atomic.Value  // string
+	liqGateOn     atomic.Bool
+	liqMaxSlip    atomic.Uint64 // math.Float64bits(往返滑点上限, bp) — [11-11 起语义=缩单线]
+	liqMinNotion  atomic.Uint64 // math.Float64bits(缩单绝对下限$, 低于它拒开; 默认 10=交易所最小单级)
+	liqSnapDir    atomic.Value  // string
 )
 
 // SetLiqGate [启动注入] 与 SetObserveOnly 同一模式: main 里读完 config 立刻设,
 // 必须在 engine 启动扫描前调用。snapDir 为空走默认目录。
-func SetLiqGate(on bool, maxSlipBP float64, snapDir string) {
-	// 阈值 <=0 视为误配(会把每一单都判拒), 直接关闸 —— 宁可不过滤, 不可全锁死。
+// [2026-11-11 缩单闸] maxSlipBP 语义变更: 不再是"过线拒开", 而是"单子往哪缩"的目标线;
+//   超线 → 缩到线内最大量开小单; 缩完 < minNotional 才拒(默认 $10)。
+func SetLiqGate(on bool, maxSlipBP float64, snapDir string, minNotional float64) {
+	// 阈值 <=0 视为误配(会把每一单都缩到0), 直接关闸 —— 宁可不过滤, 不可全锁死。
 	if maxSlipBP <= 0 {
 		on = false
 	}
+	if minNotional <= 0 {
+		minNotional = 10
+	}
 	liqGateOn.Store(on)
 	liqMaxSlip.Store(math.Float64bits(maxSlipBP))
+	liqMinNotion.Store(math.Float64bits(minNotional))
 	if snapDir == "" {
 		snapDir = "D:/text/liq_snapshots"
 	}
 	liqSnapDir.Store(snapDir)
 }
 
-// LiqGateEnabled 返回 (是否启用, 往返滑点上限 bp)
+// LiqGateEnabled 返回 (是否启用, 缩单线 bp)
 func LiqGateEnabled() (bool, float64) {
 	return liqGateOn.Load(), math.Float64frombits(liqMaxSlip.Load())
+}
+
+// LiqMinNotional 缩单绝对下限($): 缩到不足此值 = 拒开
+func LiqMinNotional() float64 {
+	return math.Float64frombits(liqMinNotion.Load())
 }
 
 // LiqLevel 单档盘口(Px=数值价格, PxStr=交易所原样价格串, Sz=张数)
@@ -99,6 +111,53 @@ func RoundTripSlipBP(levels []LiqLevel, notionalUSD, ctVal float64) (slipBP, fil
 	return slipBP, fillPx, fillPxStr, true
 }
 
+// ShrinkToSlipBP [2026-11-11 缩单闸] 纯函数: 往返滑点 ≤ maxSlipBP 的最大可开名义 + 该点挂单价。
+//
+// 语义: 逐档累加, 每加一档算一次 VWAP 往返滑点, 一旦 > maxSlipBP 就停在上一档 ——
+// 返回"线内能吃下的最大美元额"。吃满 notionalUSD 都没超线 → 原额返回(=不缩)。
+// 盘口深度吃完仍没超线 → 返回盘口全部可吃额(可能 < notionalUSD)。
+// 空盘口/非法参数 → (0, +Inf, 0, "")。返回的 slipBP ≤ maxSlipBP(线内), fillPxStr = 停手档挂单价。
+//
+// [2026-11-11 回测依据] 3年信号流重放(4904笔): 缩单(线30bp/无相对下限) 每笔+0.338% PF1.46
+// vs 现状固定50拒开 +0.271% PF1.32(3年拒掉4600个机会); 相对下限30/50/70 全部更差
+// (总收益 -43%~-54%), 床位减半高竞争压测排序不变 → 只留交易所最小单做绝对下限。
+func ShrinkToSlipBP(levels []LiqLevel, notionalUSD, ctVal, maxSlipBP float64) (shrinkUSD, slipBP, fillPx float64, fillPxStr string) {
+	slipBP = math.Inf(1)
+	if len(levels) == 0 || notionalUSD <= 0 || ctVal <= 0 {
+		return 0, slipBP, 0, ""
+	}
+	best := levels[0].Px
+	if best <= 0 {
+		return 0, slipBP, 0, ""
+	}
+	var usd, qty float64
+	lastUSD, lastPx, lastPxStr := 0.0, 0.0, ""
+	for _, lv := range levels {
+		if lv.Px <= 0 || lv.Sz <= 0 {
+			continue
+		}
+		coin := lv.Sz * ctVal
+		usd += coin * lv.Px
+		qty += coin
+		if qty <= 0 {
+			continue
+		}
+		vwap := usd / qty
+		s := math.Abs(vwap/best-1) * 1e4 * 2
+		if s > maxSlipBP {
+			break // 超线 → 停在上一档
+		}
+		lastUSD, lastPx, lastPxStr, slipBP = usd, lv.Px, lv.PxStr, s
+		if usd >= notionalUSD {
+			return notionalUSD, s, lv.Px, lv.PxStr // 吃满且线内 → 不缩
+		}
+	}
+	if lastUSD <= 0 {
+		return 0, math.Inf(1), 0, ""
+	}
+	return lastUSD, slipBP, lastPx, lastPxStr
+}
+
 // round2 快照用: 保留两位(不影响交易决策)
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
@@ -113,6 +172,11 @@ type LiqCheckResult struct {
 	Asks      int
 	OK        bool
 	Reason    string
+	// [2026-11-11 缩单闸] ≤阈值滑点的最大可开名义 + 该点挂单价(与上面同一份盘口算出, 零额外请求)
+	ShrinkUSD    float64
+	ShrinkSlipBP float64
+	ShrinkPx     float64
+	ShrinkPxStr  string
 }
 
 // LiqCheck 拉 400 档 + 算滑点。失败一律 fail-closed(与盘口拿不到就拒单的既有语义一致)。
@@ -137,6 +201,7 @@ func (e *Executor) LiqCheck(symbol string, isBuy bool, notionalUSD float64) LiqC
 			"symbol": symbol, "buy": isBuy, "notional": round2(notionalUSD),
 			"best": res.BestPx, "slipBP": round2(slip), "fillPx": res.FillPxStr,
 			"ok": res.OK, "pass": res.OK && slip >= 0 && slip <= maxBP,
+			"shrinkUSD": round2(res.ShrinkUSD), "shrinkSlipBP": round2(res.ShrinkSlipBP),
 			"bids": res.Bids, "asks": res.Asks, "reason": res.Reason,
 		})
 	}()
@@ -181,6 +246,10 @@ func (e *Executor) LiqCheck(symbol string, isBuy bool, notionalUSD float64) LiqC
 	}
 	slip, fpx, fps, ok := RoundTripSlipBP(levels, notionalUSD, ctVal)
 	res.SlipBP, res.FillPx, res.FillPxStr = slip, fpx, fps
+	// [2026-11-11 缩单闸] 同一份盘口再算 ≤阈值 的最大可开名义(缩单建议), 深度不足时也带出
+	_, maxBP := LiqGateEnabled()
+	su, ss, spx, spxs := ShrinkToSlipBP(levels, notionalUSD, ctVal, maxBP)
+	res.ShrinkUSD, res.ShrinkSlipBP, res.ShrinkPx, res.ShrinkPxStr = su, ss, spx, spxs
 	if !ok {
 		res.Reason = fmt.Sprintf("400 档深度合计不足, 吃不满 $%.0f", notionalUSD)
 		return res

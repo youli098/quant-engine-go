@@ -216,7 +216,8 @@ func main() {
 	// [2026-10-24 观察模式] config.json observe_only=true → 只打日志不开仓/不平仓, 保护单照常
 	trade.SetObserveOnly(cfg.ObserveOnly)
 	// [2026-11-09 流动性闸] 必须在扫描启动前注入(与 SetObserveOnly 同一时序要求)。
-	trade.SetLiqGate(cfg.LiqGateOn, cfg.LiqMaxSlipBP, cfg.LiqSnapDir)
+	// [2026-11-11 缩单闸] LiqMaxSlipBP 语义=缩单线(超线缩单不拒开), LiqMinNotional=缩单绝对下限。
+	trade.SetLiqGate(cfg.LiqGateOn, cfg.LiqMaxSlipBP, cfg.LiqSnapDir, cfg.LiqMinNotional)
 	// [2026-11-10 Broker 返佣] 订单携带 tag=Broker Code; 不注入则经纪商后台统计恒为 0。
 	okx.SetBrokerTag(cfg.BrokerTag)
 	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
@@ -229,13 +230,14 @@ func main() {
 	if cfg.ObserveOnly {
 		logWarn("main", "🟢🟢 [观察模式] 已启用(config.json observe_only=true): 不开仓 / 不主动平仓 / 交易所写操作全禁(下单·撤单·OCO·杠杆·保证金·划转); 满足全部开仓条件时打 [观察·满足全部开仓条件] 绿圆圈日志")
 	}
-	// [2026-11-09 流动性闸] 启动状态行(验收看这一行: 开关 + 阈值 + 快照目录)
+	// [2026-11-09 流动性闸] 启动状态行(验收看这一行: 开关 + 缩单线 + 下限 + 快照目录)
+	// [2026-11-11 缩单闸] 超线不再拒开: 缩到线内最大量开小单, 缩完 < liq_min_notional 才拒。
 	if cfg.LiqGateOn {
 		snap := cfg.LiqSnapDir
 		if snap == "" {
 			snap = "D:/text/liq_snapshots"
 		}
-		logWarn("main", "[流动性闸] 启用: 往返滑点上限=%.0fbp 盘口=400档 挂单价=吃满价 快照=%s", cfg.LiqMaxSlipBP, snap)
+		logWarn("main", "[流动性闸] 启用: 缩单线=%.0fbp(超线缩单不拒开) 缩单下限=$%.0f 盘口=400档 挂单价=吃满价 快照=%s", cfg.LiqMaxSlipBP, cfg.LiqMinNotional, snap)
 	} else {
 		logWarn("main", "[流动性闸] 未启用(config liq_gate_on=false)")
 	}

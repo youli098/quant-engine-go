@@ -71,12 +71,15 @@ type Config struct {
 	// 盘口差价上限%：买卖价差超过此值的币不开仓（开仓即付掉全部边际必亏）。
 	// 不写死——中等流动性币(如TTMI 1.265%)会被0.5%误杀，僵尸币(>5%)仍需拦截。
 	MaxSpreadPct float64 `json:"max_spread_pct"`
-	// [2026-11-09 流动性闸] 开仓前拉 400 档盘口, 算「吃满这一单」的往返滑点, 超阈值拒开;
-	// 放行时挂单价用「吃满价」(第一档最优价只能吃到计划的 3%)。
-	// LiqMaxSlipBP 单位 bp(1bp=0.01%): 50 → 单笔毛利 68.3bp 里留 18bp 净利。
-	LiqGateOn    bool    `json:"liq_gate_on"`
-	LiqMaxSlipBP float64 `json:"liq_max_slip_bp"`
-	LiqSnapDir   string  `json:"liq_snap_dir"` // 盘口快照目录, 空 = D:/text/liq_snapshots
+	// [2026-11-09 流动性闸] 开仓前拉 400 档盘口, 算「吃满这一单」的往返滑点;
+	// 挂单价用「吃满价」(第一档最优价只能吃到计划的 3%)。
+	// [2026-11-11 缩单闸] LiqMaxSlipBP 语义变更: 不再"超阈值拒开", 而是缩单目标线 ——
+	// 超线把单子缩到线内最大量开小单, 缩完 < LiqMinNotional 才拒。30 → 回测每笔+0.338% PF1.46
+	// (固定50拒开 +0.271% PF1.32; 相对下限 30%/50%/70% 全输, 床位减半压测排序不变)。
+	LiqGateOn       bool    `json:"liq_gate_on"`
+	LiqMaxSlipBP    float64 `json:"liq_max_slip_bp"`
+	LiqMinNotional  float64 `json:"liq_min_notional"` // 缩单绝对下限$, 缩到不足此值=拒开; 0/缺省=10
+	LiqSnapDir      string  `json:"liq_snap_dir"` // 盘口快照目录, 空 = D:/text/liq_snapshots
 	// [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单请求里的 tag = Broker Code, 空 = 不注入。
 	// 只影响统计归因, 不影响成交; 非法值(非 1-32 位字母数字)启动时被忽略并告警。
 	BrokerTag string `json:"broker_tag"`

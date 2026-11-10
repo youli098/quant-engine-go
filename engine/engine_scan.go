@@ -949,25 +949,35 @@ func (e *Engine) scanCycle() {
 			e.addLog(fmt.Sprintf("[满仓] %s 开仓前复检槽位已满 %d/%d, 放弃开仓", c.symbol, nPos, e.getDynamicMaxPos()))
 			break
 		}
-		// [2026-11-09 流动性闸] 开仓前用 400 档盘口算「吃满这一单」的往返滑点, 超阈值拒开。
-		//   位置: 所有既有闸之后、观察/实盘分叉之前 —— 所以 observe_only 下同样生效、同样出日志,
-		//   影子账不再记录实盘必然被滑点吃掉的单(12 个坑币: 影子 +127.6U / 实际 −130.7U)。
-		//   放行时把「吃满价」带进 OpenPosition, 挂单价从第一档换成吃满档。
+		// [2026-11-09 流动性闸] 开仓前用 400 档盘口算「吃满这一单」的往返滑点。
+		// [2026-11-11 缩单闸] 语义变更 —— 超线不再拒开, 改为缩单(3年回测 4904 笔:
+		//   缩单(线30bp) 每笔+0.338% PF1.46 总+4918% vs 固定50拒开 +0.271% PF1.32 总+2214%,
+		//   相对下限30%/50%/70% 全输(总 −43%~-54%), 床位减半压测排序不变 → 只留 $10 绝对下限)。
+		//   位置: 所有既有闸之后、观察/实盘分叉之前 —— observe_only 下同样生效、同样出日志,
+		//   影子与实盘同口径(缩后的 size 同时进影子占床与真实下单)。
 		if liqOn, liqMaxBP := trade.LiqGateEnabled(); liqOn {
 			notional := size * c.price * e.ctValOf(c.symbol)
 			lr := e.executor.LiqCheck(c.symbol, c.sig.Direction == "buy", notional)
+			minN := trade.LiqMinNotional()
 			switch {
-			case !lr.OK:
-				e.addLog(fmt.Sprintf("[流动性闸] %s 拒开: %s", c.symbol, lr.Reason))
-				continue
-			case lr.SlipBP > liqMaxBP:
-				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp > %.0fbp 拒开 名义≈$%.0f 最优%.8g 吃满%.8g",
-					c.symbol, lr.SlipBP, liqMaxBP, notional, lr.BestPx, lr.FillPx))
-				continue
-			default:
+			case lr.OK && lr.SlipBP <= liqMaxBP:
 				liqOpt = trade.OpenOptions{LiqChecked: true, LiqFillPx: lr.FillPxStr}
-				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp 放行 名义≈$%.0f 挂%.8g(最优%.8g)",
-					c.symbol, lr.SlipBP, notional, lr.FillPx, lr.BestPx))
+				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp ≤%.0fbp 放行 名义≈$%.0f 挂%.8g(最优%.8g)",
+					c.symbol, lr.SlipBP, liqMaxBP, notional, lr.FillPx, lr.BestPx))
+			case lr.ShrinkUSD >= minN:
+				ratio := lr.ShrinkUSD / notional
+				size = size * ratio // 张数按比例缩(影子记浮点, 实盘由 OpenPosition 对齐 lotSz)
+				liqOpt = trade.OpenOptions{LiqChecked: true, LiqFillPx: lr.ShrinkPxStr}
+				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp > %.0fbp 缩单 名义≈$%.0f→$%.0f(开%.0f%%) 挂%.8g(最优%.8g) 缩后往返%.0fbp",
+					c.symbol, lr.SlipBP, liqMaxBP, notional, lr.ShrinkUSD, ratio*100, lr.ShrinkPx, lr.BestPx, lr.ShrinkSlipBP))
+			default:
+				reason := lr.Reason
+				if reason == "" {
+					reason = fmt.Sprintf("缩单后 $%.2f < 下限 $%.0f", lr.ShrinkUSD, minN)
+				}
+				e.addLog(fmt.Sprintf("[流动性闸] %s 拒开: %s (吃满往返%.0fbp, 线内最多$%.2f)",
+					c.symbol, reason, lr.SlipBP, lr.ShrinkUSD))
+				continue
 			}
 		}
 
