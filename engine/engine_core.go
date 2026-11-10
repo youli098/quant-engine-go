@@ -121,6 +121,13 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 		e.alertConfig.volTargetSizing, e.alertConfig.dailyLossAlertU)
 	// [加速] 拉OKX全量SWAP合约改为异步, 不阻塞启动(同步网络调用曾卡开机数分钟)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+			}
+		}()
 		if insts, ierr := client.GetTradableSymbolsLive("SWAP"); ierr == nil && len(insts) > 0 {
 			all := make([]string, 0, len(insts))
 			for s := range insts {
@@ -197,6 +204,13 @@ func (e *Engine) Start() error {
 	// [2026-09-28] git describe 加 3s 超时
 	gitCh := make(chan struct{}, 1)
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+			}
+		}()
 		defer func() { gitCh <- struct{}{} }()
 		if out, gerr := exec.Command("git.exe", "describe", "--tags", "--always").Output(); gerr == nil {
 			v := strings.TrimSpace(string(out))
@@ -225,6 +239,13 @@ func (e *Engine) Start() error {
 	var bal *okx.Balance
 	var balErr error
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+			}
+		}()
 		defer func() { balCh <- struct{}{} }()
 		bal, balErr = e.client.GetBalance()
 	}()
@@ -312,6 +333,13 @@ func (e *Engine) Start() error {
 	// [修复] 持仓同步 1 个请求搞定: GetPositions 即知实盘有什么仓, 立刻放行交易。
 	// 原来逐币扫 419 次挂单/OCO 再算同步, 50 秒+ 全在挡开仓。
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				n := runtime.Stack(buf, false)
+				logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+			}
+		}()
 		// 1) 一次拉真实持仓, 标记同步完成 → 不再拦开仓
 		//
 		// [2026-09-25 P0 修复] SyncFromOKX 无超时兜底 → 私有接口卡住时
@@ -325,6 +353,13 @@ func (e *Engine) Start() error {
 		//   (主循环每轮本就在同步持仓), 也不能永久停机。
 		syncDone := make(chan error, 1)
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 4096)
+					n := runtime.Stack(buf, false)
+					logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+				}
+			}()
 			syncDone <- e.executor.SyncFromOKX()
 		}()
 		select {
@@ -436,6 +471,13 @@ func (e *Engine) Start() error {
 		// 先查交易所是否已有保护单(有则回填AlgoID)，没有则启动goroutine补挂OCO。
 		// 跳过 SyncFromOKX 已启动 goroutine 的仓位(OCOManaging=true)。
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 4096)
+					n := runtime.Stack(buf, false)
+					logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+				}
+			}()
 			time.Sleep(2 * time.Second) // 等 SyncFromOKX goroutine 先跑一轮
 			e.mu.RLock()
 			var toReconcile []string
@@ -530,6 +572,13 @@ func (e *Engine) Start() error {
 		// [2026-09-28 P0] 异步灌门: 同步会阻塞启动 10+ 分钟(step=5 仍有 60×419 次推理)。
 		//   引擎先启动, 门在后台灌, 灌完前多单不出信号(observe 返回 false)。
 		go func(c5, c1, c4 map[string][]okx.Candle) {
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 4096)
+					n := runtime.Stack(buf, false)
+					logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+				}
+			}()
 			nBoot, nFull := e.v2Bridge.BootstrapGates(c5, c1, c4)
 			e.addLog(fmt.Sprintf("[r12门] 历史缓存灌入完成: %d 币种, 其中 %d 个已满 300 样本",
 				nBoot, nFull))
@@ -559,12 +608,26 @@ func (e *Engine) Start() error {
 			//   把 4H 刚让出来的桶又塞满, 1H 首刷被推迟(「5m 半天拉完」复现一半)。
 			if atomic.CompareAndSwapInt32(&e._refreshing5m, 0, 1) {
 				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							buf := make([]byte, 4096)
+							n := runtime.Stack(buf, false)
+							logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+						}
+					}()
 					defer atomic.StoreInt32(&e._refreshing5m, 0)
 					e.refreshCacheGeneric("5m", e.cache5m, &e._cache5mMu, &e._cache5mTs)
 				}()
 			}
 			if atomic.CompareAndSwapInt32(&e._refreshing1H, 0, 1) {
 				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							buf := make([]byte, 4096)
+							n := runtime.Stack(buf, false)
+							logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+						}
+					}()
 					defer atomic.StoreInt32(&e._refreshing1H, 0)
 					e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
 				}()
@@ -603,6 +666,13 @@ func (e *Engine) Start() error {
 		for _, sym := range toFetch {
 			wg.Add(1)
 			go func(s string) {
+				defer func() {
+					if r := recover(); r != nil {
+						buf := make([]byte, 4096)
+						n := runtime.Stack(buf, false)
+						logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+					}
+				}()
 				defer wg.Done()
 				e.apiSem4H <- struct{}{}
 				defer func() { <-e.apiSem4H }()
@@ -774,6 +844,13 @@ func (e *Engine) mainLoop() {
 
 		// 插针保护检查（异步，不阻塞主循环，CAS防重入）
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 4096)
+					n := runtime.Stack(buf, false)
+					logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+				}
+			}()
 			if !atomic.CompareAndSwapInt32(&e._checkingPin, 0, 1) {
 				return // 上一轮还没跑完，跳过
 			}
@@ -783,6 +860,13 @@ func (e *Engine) mainLoop() {
 
 		// 广播价格到前端WS（异步，不阻塞主循环，CAS防重入）
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 4096)
+					n := runtime.Stack(buf, false)
+					logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+				}
+			}()
 			if !atomic.CompareAndSwapInt32(&e._broadcasting, 0, 1) {
 				return // 上一轮还没跑完，跳过
 			}
@@ -791,6 +875,13 @@ func (e *Engine) mainLoop() {
 		}()
 		// L1止损/止盈独立检查（异步，不阻塞主循环，CAS防重入）
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					buf := make([]byte, 4096)
+					n := runtime.Stack(buf, false)
+					logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+				}
+			}()
 			if !atomic.CompareAndSwapInt32(&e._checkingL1, 0, 1) {
 				return // 上一轮还没跑完，跳过
 			}
@@ -830,6 +921,13 @@ func (e *Engine) mainLoop() {
 			last4HRefresh = time.Now()
 			if atomic.CompareAndSwapInt32(&e._refreshingCache, 0, 1) {
 				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							buf := make([]byte, 4096)
+							n := runtime.Stack(buf, false)
+							logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+						}
+					}()
 					defer atomic.StoreInt32(&e._refreshingCache, 0)
 					e.refreshWarmupCache()
 				}()
@@ -844,6 +942,13 @@ func (e *Engine) mainLoop() {
 			last1HRefresh = time.Now()
 			if atomic.CompareAndSwapInt32(&e._refreshing1H, 0, 1) {
 				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							buf := make([]byte, 4096)
+							n := runtime.Stack(buf, false)
+							logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+						}
+					}()
 					defer atomic.StoreInt32(&e._refreshing1H, 0)
 					e.refreshCacheGeneric("1H", e.cache1H, &e._cache1HMu, &e._cache1HTs)
 				}()
@@ -872,6 +977,13 @@ func (e *Engine) mainLoop() {
 			last5mRefresh = time.Now()
 			if atomic.CompareAndSwapInt32(&e._refreshing5m, 0, 1) {
 				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							buf := make([]byte, 4096)
+							n := runtime.Stack(buf, false)
+							logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+						}
+					}()
 					defer atomic.StoreInt32(&e._refreshing5m, 0)
 					e.refreshCacheGeneric("5m", e.cache5m, &e._cache5mMu, &e._cache5mTs)
 				}()
@@ -894,6 +1006,13 @@ func (e *Engine) mainLoop() {
 		// 用户要求余额与持仓监控同频 => 改为每轮, 并加 CAS 防慢轮堆积(与 _checkingL1 同款)。
 		if atomic.CompareAndSwapInt32(&e._syncingBalance, 0, 1) {
 			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						buf := make([]byte, 4096)
+						n := runtime.Stack(buf, false)
+						logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+					}
+				}()
 				defer atomic.StoreInt32(&e._syncingBalance, 0)
 				e.SyncBalance()
 			}()
@@ -910,6 +1029,13 @@ func (e *Engine) mainLoop() {
 			//   盲 go 会并发写持仓(与 726 行余额同步的 _syncingBalance 同款问题)。
 			if atomic.CompareAndSwapInt32(&e._syncingPos, 0, 1) {
 				go func() {
+					defer func() {
+						if r := recover(); r != nil {
+							buf := make([]byte, 4096)
+							n := runtime.Stack(buf, false)
+							logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+						}
+					}()
 					defer atomic.StoreInt32(&e._syncingPos, 0)
 					e.executor.SyncFromOKX()
 				}()
@@ -922,6 +1048,13 @@ func (e *Engine) mainLoop() {
 		//   同一函数的多份副本并发跑 —— 请求量翻倍挤爆限流，反过来又让下一轮更慢。
 		if atomic.CompareAndSwapInt32(&e._checkingPosTimeout, 0, 1) {
 			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						buf := make([]byte, 4096)
+						n := runtime.Stack(buf, false)
+						logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+					}
+				}()
 				defer atomic.StoreInt32(&e._checkingPosTimeout, 0)
 				e.executor.CheckPositions()
 			}()
@@ -933,6 +1066,13 @@ func (e *Engine) mainLoop() {
 		//   而看门狗恰恰在限流时最需要查得动（查询失败计数会因此升级强平）。
 		if atomic.CompareAndSwapInt32(&e._checkingNaked, 0, 1) {
 			go func() {
+				defer func() {
+					if r := recover(); r != nil {
+						buf := make([]byte, 4096)
+						n := runtime.Stack(buf, false)
+						logError("engine-core", "[PANIC-goroutine] %v\n%s", r, buf[:n])
+					}
+				}()
 				defer atomic.StoreInt32(&e._checkingNaked, 0)
 				e.executor.CheckNakedPositions()
 			}()
