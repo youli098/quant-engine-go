@@ -667,6 +667,7 @@ func (e *Engine) scanCycle() {
 		pk := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
 		pk = e.executor.ShadowPeakOr(pk)
 		brake := ddBrakeScale(totalEquity, pk)
+		preBrakeMargin := dynamicMargin // [修复2026-11-11] 刹车前保证金(仅日志对比用); brake 由 planPositionSize 内部 line84 乘入
 		plan := planPositionSize(lever, dynamicMargin, maxPerPos, envFloat("MAX_LEVERAGE_CAP", 4), brake)
 		// [2026-10-27] 杠杆封顶: 只降杠杆、等比加保证金 → 名义不变(盈亏/回撤零影响), 强平距离拉远。
 		// [2026-10-28 P1 修复] 封顶后必须重夹单仓预算 maxPerPos —— 见 capLeverageKeepNotionalBudget。
@@ -685,15 +686,16 @@ func (e *Engine) scanCycle() {
 		//   语义: 不是熔断(照常开仓/照常平仓), 只减新仓敞口; 权益回到 峰值×(1-pct) 以上自动恢复。
 		//   必须在杠杆封顶之后执行, 否则被"名义不变"抵消(见上)。
 		if brake < 1 {
-			origMargin := dynamicMargin
+			// [修复2026-11-11] brake 已由 planPositionSize 内部 line84 乘入 plan.Margin(→dynamicMargin),
+			// 此处原 `dynamicMargin *= brake` 是第二次相乘: 回撤期仓位被压成 brake²=0.25 而非设计的 0.5。
+			// 已删除重复乘; 日志改用 preBrakeMargin(刹车前) 对比 dynamicMargin(刹车后, 单次)。
 			if nowMs := time.Now().Unix(); nowMs-atomic.LoadInt64(&lastDDBrakeLog) > 300 {
 				atomic.StoreInt64(&lastDDBrakeLog, nowMs)
 				recoverEquity := pk * (1 - envFloat("DD_BRAKE_PCT", 12)/100)
 				e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓敞口×%.2f: 名义$%.0f→$%.0f (保证金$%.2f→$%.2f) DD_BRAKE_PCT=%.0f%% 恢复线$%.2f",
-					totalEquity, pk, brake, origMargin*float64(lever), origMargin*brake*float64(lever), origMargin, origMargin*brake,
+					totalEquity, pk, brake, preBrakeMargin*float64(lever), dynamicMargin*float64(lever), preBrakeMargin, dynamicMargin,
 					envFloat("DD_BRAKE_PCT", 12), recoverEquity))
 			}
-			dynamicMargin *= brake
 		}
 		if dynamicMargin < minMarginPerPos {
 			e.addLog(fmt.Sprintf("[跳过] %s 保证金$%.2f < 下限$%.2f, 跳过（碎片化保护）",

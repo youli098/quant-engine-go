@@ -525,8 +525,8 @@ func adxSeries(h, l, c []float64, period int) []float64 {
 	pdm := make([]float64, n-1)
 	mdm := make([]float64, n-1)
 	for i := 1; i < n; i++ {
-		up := h[i] - h[i-1]
-		dn := h[i-1] - l[i]
+		up := h[i] - h[i-1] // +DM = 当前高 - 前高
+		dn := l[i-1] - l[i] // -DM = 前低 - 当前低 [修复2026-11-11: 原 h[i-1]-l[i](前高-当前低)是错的, 标准ADX下移运动=前低-当前低]
 		if up > dn && up > 0 {
 			pdm[i-1] = up
 		}

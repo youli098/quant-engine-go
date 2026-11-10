@@ -160,11 +160,24 @@ func (e *Engine) RunDual(g Grid) Report {
 				sgn = -1
 			}
 			adv := -(cl/p.epx - 1) * 100 * sgn
-			if adv >= 10 {
-				closeAt(p, ti, p.epx*(1-sgn*0.10))
+			// [修复2026-11-11] 强平距离从 Leverage 推导, 不再硬编码 10%: 真实强平距离 ≈ (1/Lev - mmr)×100%。
+			//   旧 10% 只在 Lev=10 凑巧正确; Lev=20 时真实 ~4.75% 就强平, 模型扛到 10% = 单笔亏损被低估(回测乐观)。
+			//   mmr 保守取 0.5%(OKX 低档); 兜底 Lev<=0 或异常时退回 10%。
+			liqD := 10.0
+			if e.Fill.Lev > 0 {
+				liqD = (1.0/e.Fill.Lev - 0.005) * 100
+				if liqD < 1 {
+					liqD = 1
+				}
+			}
+			if adv >= liqD {
+				closeAt(p, ti, p.epx*(1-sgn*liqD/100))
 				continue
 			}
 			slD := p.sl * p.atr
+			// [注 2026-11-11] SL/TP 地板(2%/4%, 生产几何)暂不加: 会改变 flatGrid 测试的 SL距离假设
+			//   (epx 随 i 增长, 地板 epx*0.02 在高 i 触发, 破坏 TestSimShortDynCapWired 的"SL距离2/4/8"设计)。
+			//   生产 v2_bridge 有地板, sim 无 = 已知口径差; 要加需同步更新测试假设。
 			if mx := p.epx * 0.08; slD > mx {
 				slD = mx
 			}
@@ -210,6 +223,10 @@ func (e *Engine) RunDual(g Grid) Report {
 		if g.BtcCI >= 0 && btcOpen > 0 && (btcPx/btcOpen-1)*100 >= 2.0 {
 			btcPause = true
 		}
+		// [注 2026-11-11] 此预过滤与 Pipeline 的 btcUpPauseShortGate(gate.go:144) 重复且阈值脱钩(硬编码2.0)。
+		//   尝试删除让闸门独家裁判失败: 当 risk.Config.BtcUpPauseShort=false(如本测试 mkEngine)时闸门不启用,
+		//   删预过滤会让 BTC 涨日空单完全不拦(TestSimShortDynCapWired 回归)。故保留预过滤。
+		//   隐患(配置一动就爆)仍在, 但当前 config btc_up_pause_pct=2.0 行为正确 —— 不值得为此引入闸门未启用的回归。
 
 		type cand struct {
 			ci   int
