@@ -217,6 +217,8 @@ func main() {
 	trade.SetObserveOnly(cfg.ObserveOnly)
 	// [2026-11-09 流动性闸] 必须在扫描启动前注入(与 SetObserveOnly 同一时序要求)。
 	trade.SetLiqGate(cfg.LiqGateOn, cfg.LiqMaxSlipBP, cfg.LiqSnapDir)
+	// [2026-11-10 Broker 返佣] 订单携带 tag=Broker Code; 不注入则经纪商后台统计恒为 0。
+	okx.SetBrokerTag(cfg.BrokerTag)
 	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
 	// [2026-10-26 纯影子] 观察模式 = 交易所写操作全禁(fail-closed): 下单/撤单/挂OCO/改杠杆/加保证金/划转
 	okx.SetShadowNoWrite(cfg.ObserveOnly)

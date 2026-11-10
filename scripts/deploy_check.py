@@ -346,6 +346,9 @@ REGISTRY = [
     #   PF1.75/MDD−27.7%/2026段MDD−33.5%(基准−36.0%)/近30天+0.485%(基准+0.393%)。
     ('liq_gate_on(11-09 流动性闸开关)', 'true', 'json', 'config.json', 'liq_gate_on=true'),
     ('liq_max_slip_bp(11-09 往返滑点上限, 单笔盈亏平衡68.3bp留18bp)', '50', 'json', 'config.json', 'liq_max_slip_bp=50'),  # [10-10 用户拍板] 5->4 单仓封顶19%->23.75%
+    # [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单里的 tag=Broker Code; 不注入则后台统计恒为 0。
+    #   只影响归因, 不影响成交; 三处注入点=下单/算法单(TP·SL OCO)/全平(okx/client.go tagBody)。
+    ('broker_tag(11-10 经纪商返佣归因: 订单 tag=Broker Code)', '4ecf4cd80607BCDE', 'json', 'config.json', 'broker_tag=4ecf4cd80607BCDE'),
     ('mr_fee(记账费率, 口径见parameters.md §5.3; [11-07 修正] 0.0004→0.0005: OKX 真实 taker 0.05%/边 + 全部V6回测 10bp 往返 + 影子账 10-28 出生即 0.0005(用户所见+44%口径), 旧钉 4bp/边=8bp往返是旧估; 2*mr_fee=10bp 仍 ≤ cost_bp 21.32 自洽)', '0.0005', 'json', 'config.json', 'mr_fee=0.0005'),
     ('SL地板2.0%(E46-D3)', 'engine/v2_bridge.go slFloorPct=2.0', 'grep', 'engine/v2_bridge.go', r'slFloorPct, tpFloorPct = 2\.0, 4\.0'),
     ('TP地板4.0%(E46-D3)', 'engine/v2_bridge.go tpFloorPct 用法', 'grep', 'engine/v2_bridge.go', r'if tp > 0 && tp < tpFloorPct'),

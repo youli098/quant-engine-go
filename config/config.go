@@ -77,6 +77,9 @@ type Config struct {
 	LiqGateOn    bool    `json:"liq_gate_on"`
 	LiqMaxSlipBP float64 `json:"liq_max_slip_bp"`
 	LiqSnapDir   string  `json:"liq_snap_dir"` // 盘口快照目录, 空 = D:/text/liq_snapshots
+	// [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单请求里的 tag = Broker Code, 空 = 不注入。
+	// 只影响统计归因, 不影响成交; 非法值(非 1-32 位字母数字)启动时被忽略并告警。
+	BrokerTag string `json:"broker_tag"`
 }
 
 // Load 加载配置文件

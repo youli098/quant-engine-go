@@ -147,6 +147,45 @@ type instEntry struct {
 // 同一 placeOrder 调用内重试必须复用同一 id：在 body 构造时生成一次。
 var clOrdIDSeq int64
 
+// ===== [2026-11-10 Broker 返佣归因] =====
+// OKX 经纪商返佣只认订单请求里的 `tag = Broker Code`：《Broker 返佣统计与接口处理列表》明确
+// 「当请求参数有 tag 时, 请务必录入专属 Broker code」, 不带 tag 的成交不进经纪商统计 = 一分返佣没有。
+// 只注入「下单 / 算法单(TP·SL OCO) / 全平」三类请求; 撤单·划转·改杠杆·加保证金不影响归因, 不动。
+// 时序: main 必须在扫描启动前 SetBrokerTag(与 SetObserveOnly / SetLiqGate 同一要求)。
+var brokerTagVal atomic.Value // string
+
+// SetBrokerTag 注入 Broker Code(空=不注入)。格式与 clOrdId 同约束: 1-32 位字母数字。
+func SetBrokerTag(t string) {
+	t = strings.TrimSpace(t)
+	if t == "" {
+		brokerTagVal.Store("")
+		logInfo("okx", "[Broker] tag 未配置 —— 订单不带 Broker Code, 经纪商后台统计为 0")
+		return
+	}
+	if !validClOrdID(t) {
+		brokerTagVal.Store("")
+		logWarn("okx", "[Broker] tag=%q 非法(1-32 位字母数字), 已忽略 —— 返佣不会计入", t)
+		return
+	}
+	brokerTagVal.Store(t)
+	logInfo("okx", "[Broker] Broker Code 已注入: tag=%s (下单/算法单/全平均携带)", t)
+}
+
+// BrokerTag 返回当前生效的 Broker Code(空=未配置)
+func BrokerTag() string {
+	if v, ok := brokerTagVal.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// tagBody 给订单类请求补 tag; 未配置时保持原样(绝不影响下单)。
+func tagBody(body map[string]string) {
+	if t := BrokerTag(); t != "" {
+		body["tag"] = t
+	}
+}
+
 // newClOrdID 生成单调唯一幂等键（纯数字 ≤32 位，符合 OKX 约束）。
 //
 // ⚠️ [P0-3 存疑项·幂等键不覆盖调用方级重试] 本函数只保证「同一次 placeOrder 调用内
@@ -1738,6 +1777,7 @@ func (c *Client) PlaceOrderPostOnlyWithID(instID, side, posSide, ordType, sz, px
 	if px != "" {
 		body["px"] = px
 	}
+	tagBody(body)
 	data, err := c.doRequest("POST", "/api/v5/trade/order", body)
 	if err != nil {
 		return nil, err
@@ -1795,6 +1835,7 @@ func (c *Client) placeOrderTif(instID, side, posSide, ordType, sz, px string, re
 	if px != "" {
 		body["px"] = px
 	}
+	tagBody(body)
 	data, err := c.doRequest("POST", "/api/v5/trade/order", body)
 	if err != nil {
 		return nil, err
@@ -2076,6 +2117,7 @@ func (c *Client) PlaceAlgoOrder(instID, side, posSide, sz, tpTriggerPx, tpOrdPx,
 		// [审计#45] 算法单同样带幂等键
 		"clOrdId": newClOrdID(),
 	}
+	tagBody(body)
 	data, err := c.doRequest("POST", "/api/v5/trade/order-algo", body)
 	if err != nil {
 		return nil, err
@@ -2435,6 +2477,7 @@ func (c *Client) ClosePosition(instID, mgnMode, posSide string, sz ...string) er
 	if len(sz) > 0 && sz[0] != "" {
 		body["sz"] = sz[0]
 	}
+	tagBody(body)
 	data, err := c.doRequest("POST", "/api/v5/trade/close-position", body)
 	if err != nil {
 		return err

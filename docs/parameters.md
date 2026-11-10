@@ -344,6 +344,28 @@ internal/risk/gate_basic.go  longRegimeGate    读 ctx.BtcER3 + st.SymDayLossU/s
 3. 成交额告警（`24h成交额 < 名义×3600`）本轮**未接线**：需额外全市场 tickers 请求，且硬拦回测 −11.5%，留待阶段2。
 4. 快照只落盘不参与决策，两周后用于定「VWAP 乐观偏差」与「部分成交率」。
 
+## 1.12 Broker 返佣归因 `broker_tag` (2026-11-10 落地)
+
+OKX 经纪商（Broker）返佣**只认订单请求里的 `tag = Broker Code`**：请求不带 tag 的成交不进经纪商统计，
+后台返佣恒为 0。依据：《Broker 返佣统计与接口处理列表》（OKX Broker 文档）。
+
+| 键 | 值 | 位置 | 说明 |
+|---|---|---|---|
+| `broker_tag` | `4ecf4cd80607BCDE` | config.json (顶层) | Broker Code；空=不注入。只允许 1–32 位字母数字，非法值启动时被忽略并打 WARN |
+
+注入点（`okx/client.go` 的 `tagBody`，共 4 处）：
+- `POST /api/v5/trade/order`（`placeOrderTif` 与 `PlaceOrderPostOnlyWithID` 两条路径）
+- `POST /api/v5/trade/order-algo`（TP/SL OCO 保护单）
+- `POST /api/v5/trade/close-position`（市价全平）
+
+不注入：撤单 / 划转 / 改杠杆 / 加保证金 —— 这些不影响返佣归因。
+
+**不影响成交**：tag 只是归因标签，加错/加漏交易所都不报错，所以"代码改了"不等于"后台有记录"，
+验收必须用真实小单看经纪商后台是否出现该订单（本地日志行：`[Broker] Broker Code 已注入: tag=...`）。
+
+**clOrdId 不掺 Broker Code**：OKX clOrdId 限制 1–32 位字母数字，现有 `newClOrdID()` 是纯数字单调键，
+掺入 code 会挤掉位宽并可能触发 51000 参数错误（2026-10-22 已因此 4/4 开仓全灭）。归因靠 tag 已足够。
+
 ## 2. 强平收窄 (杠杆定 SL)
 
 | 项 | 值/公式 | 位置 |
