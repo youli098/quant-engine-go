@@ -236,13 +236,15 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 		entryAt = p.EntryTime
 	}
 	entryStr := ""
+	var entryMs int64
 	if !entryAt.IsZero() {
 		entryStr = entryAt.Format("2006-01-02 15:04:05")
+		entryMs = entryAt.UnixMilli() // [2026-11-09 时区修复] 毫秒与 ExitMs 同口径, 分析/排序用它
 	}
 	e.recordShadowTradeLocked(ShadowTrade{
 		Symbol: p.Symbol, Side: p.Side, Entry: p.EntryPrice, Exit: price,
 		PnlPct: pnl * 100, PnlU: pnl * notional0, Size: p.Size, CtVal: p.CtVal,
-		Leverage: p.Leverage, Reason: reason, EntryTime: entryStr,
+		Leverage: p.Leverage, Reason: reason, EntryTime: entryStr, EntryMs: entryMs,
 	})
 	e.saveShadowLocked()
 	// [2026-11-07] 日志口径与看板对齐: 账户收益率(权益/启动资金)为主, 逐笔收益率之和为辅。
@@ -355,6 +357,15 @@ type shadowPosJSON struct {
 	//   不落盘则重启后已启动的追踪止损退回未armed, 影子出场行为与实盘漂移。
 	TrailBest  float64 `json:"trailBest,omitempty"`
 	TrailArmed bool    `json:"trailArmed,omitempty"`
+	// TrailArmPct [2026-11-11 P1 修复] p 分层档位(强单 2.5 / 弱单 0=走全局 1.25)必须落盘。
+	//   漏了它的后果(实测 ON 2026-11-11 22:21:05): 重启后强单退化成全局 1.25% 档
+	//   → best=71.37 相对 entry=72.29 已有 1.29% 浮盈, 1.29>=1.25 直接武装
+	//   → 同一 tick 里价格已回落到 72.65(高于 lvl 71.44) → 立刻"TRAIL平仓", 账本记 −0.50%。
+	//   即: 亏损的 TRAIL 不是规则允许的, 是档位丢失造出来的假信号。
+	TrailArmPct float64 `json:"trailArmPct,omitempty"`
+	// HighestPnl [2026-11-11] 持仓期最高浮盈: 只用于监控显示, 不落盘会让重启后的
+	//   [监控] 行恒报"最高0.00%"(实测同一天 ON/GRAM/INIT 三行全是 0.00%), 复盘时误导。
+	HighestPnl float64 `json:"highestPnl,omitempty"`
 	// LossExtend [2026-11-03] 超时亏损续期资格跨重启续跑。不落盘则重启后刚开的
 	//   lr_short 仓会退回"到点就平"(与回测口径漂移), 且无法从行情反推策略来源。
 	LossExtend bool `json:"lossExtend,omitempty"`
@@ -462,6 +473,7 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 						AlgoID: "SHADOW", EntryTime: fa, FilledAt: fa, Filled: true, HoldMaxMin: hm,
 						HoldFixed: true, Leverage: lev, Shadow: true, ShadowMargin: sp.Margin,
 						ShadowLastPx: time.Now(), TrailBest: sp.TrailBest, TrailArmed: sp.TrailArmed,
+						TrailArmPct: sp.TrailArmPct, HighestPnl: sp.HighestPnl,
 						LossExtend: sp.LossExtend}
 					n++
 				}
@@ -554,7 +566,8 @@ func (e *Executor) saveShadowLocked() {
 		st.Positions = append(st.Positions, shadowPosJSON{Symbol: p.Symbol, Side: p.Side,
 			Entry: p.EntryPrice, Size: p.Size, CtVal: p.CtVal, SL: p.StopLoss, TP: p.TakeProfit,
 			Margin: p.ShadowMargin, FilledAt: fa, HoldMin: p.HoldMaxMin, Lev: p.Leverage,
-			TrailBest: p.TrailBest, TrailArmed: p.TrailArmed, LossExtend: p.LossExtend})
+			TrailBest: p.TrailBest, TrailArmed: p.TrailArmed, TrailArmPct: p.TrailArmPct,
+			HighestPnl: p.HighestPnl, LossExtend: p.LossExtend})
 	}
 	b, err := json.MarshalIndent(st, "", " ")
 	if err != nil {
@@ -596,16 +609,16 @@ type ShadowPosBrief struct {
 type ShadowReport struct {
 	StartEquity float64 // [2026-11-07] 影子启动资金
 	AcctPct     float64 // [2026-11-07] 账户真实收益率 = Equity/StartEquity-1, 与前端 eqPct 同口径
-	Equity     float64
-	Unrealized float64
-	Used       float64
-	N          int
-	MaxPos     int
-	Closed     int
-	SumPct     float64
-	PF         float64
-	WR         float64
-	Positions  []ShadowPosBrief
+	Equity      float64
+	Unrealized  float64
+	Used        float64
+	N           int
+	MaxPos      int
+	Closed      int
+	SumPct      float64
+	PF          float64
+	WR          float64
+	Positions   []ShadowPosBrief
 }
 
 // Brief 一行持仓摘要: "XXX+1.2% YYY-0.8%"

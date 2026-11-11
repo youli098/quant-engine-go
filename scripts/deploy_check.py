@@ -353,6 +353,13 @@ REGISTRY = [
     #   30% 起连 2025 老本行也砍(1195→1161笔) → 旧"相对下限全输"结论被档位跨度过大污染。
     #   实盘触发案例: ROK 400档只能吃 $52/计划 $1347=3.9%, 以 $13 保证金占床 4h+ 挡掉全部后续候选。
     ('liq_min_fill_pct(11-11 缩单相对下限 5%: 缩到计划x5%以下=拒开)', '0.05', 'json', 'config.json', 'liq_min_fill_pct=0.05'),
+    # [2026-11-11 P1 事故修复] 影子仓 p 分层档位必须跨重启保留。
+    #   事故: ON 22:21:05 以 -0.50% "TRAIL平仓" —— 强单 arm 2.5% 丢失后退化成全局 1.25%,
+    #   best=71.37/entry=72.29 已有 1.29% 浮盈 → 1.29>=1.25 武装 → 同 tick 价格已回 72.65
+    #   高于 lvl 71.4414 → 立即触发。亏损的 TRAIL 是档位丢失造出来的假信号, 不是规则允许。
+    ('影子仓档位落盘(shadowPosJSON.TrailArmPct; 漏=重启后强单退化, 造出亏损TRAIL)', 'trailArmPct', 'grep', 'trade/shadow.go', r'TrailArmPct float64 `json:"trailArmPct,omitempty"`'),
+    ('影子仓档位恢复(保存侧)', 'trade/shadow.go', 'grep', 'trade/shadow.go', r'TrailArmPct: p\.TrailArmPct'),
+    ('影子仓档位恢复(装回侧)', 'trade/shadow.go', 'grep', 'trade/shadow.go', r'TrailArmPct: sp\.TrailArmPct'),
     ('缩单相对下限裁决点(ShrinkAllowed 唯一出处)', 'trade/liqgate.go', 'grep', 'engine/engine_scan.go', r'trade\.ShrinkAllowed\(lr\.ShrinkUSD, notional, minN, minFill\)'),
     # [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单里的 tag=Broker Code; 不注入则后台统计恒为 0。
     #   只影响归因, 不影响成交; 三处注入点=下单/算法单(TP·SL OCO)/全平(okx/client.go tagBody)。
