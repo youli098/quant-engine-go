@@ -959,13 +959,19 @@ func (e *Engine) scanCycle() {
 			notional := size * c.price * e.ctValOf(c.symbol)
 			lr := e.executor.LiqCheck(c.symbol, c.sig.Direction == "buy", notional)
 			minN := trade.LiqMinNotional()
+			minFill := trade.LiqMinFillPct()
+			// 缩后占计划的比例 —— 相对下限(minFill)用; notional<=0 时置 0 走默认放行分支。
+			shrinkRatio := 0.0
+			if notional > 0 {
+				shrinkRatio = lr.ShrinkUSD / notional
+			}
 			switch {
 			case lr.OK && lr.SlipBP <= liqMaxBP:
 				liqOpt = trade.OpenOptions{LiqChecked: true, LiqFillPx: lr.FillPxStr}
 				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp ≤%.0fbp 放行 名义≈$%.0f 挂%.8g(最优%.8g)",
 					c.symbol, lr.SlipBP, liqMaxBP, notional, lr.FillPx, lr.BestPx))
-			case lr.ShrinkUSD >= minN:
-				ratio := lr.ShrinkUSD / notional
+			case trade.ShrinkAllowed(lr.ShrinkUSD, notional, minN, minFill):
+				ratio := shrinkRatio
 				size = size * ratio // 张数按比例缩(影子记浮点, 实盘由 OpenPosition 对齐 lotSz)
 				liqOpt = trade.OpenOptions{LiqChecked: true, LiqFillPx: lr.ShrinkPxStr}
 				e.addLog(fmt.Sprintf("[流动性闸] %s 往返%.0fbp > %.0fbp 缩单 名义≈$%.0f→$%.0f(开%.0f%%) 挂%.8g(最优%.8g) 缩后往返%.0fbp",
@@ -973,7 +979,12 @@ func (e *Engine) scanCycle() {
 			default:
 				reason := lr.Reason
 				if reason == "" {
-					reason = fmt.Sprintf("缩单后 $%.2f < 下限 $%.0f", lr.ShrinkUSD, minN)
+					// [11-11] 两条下限分开报, 便于事后归因是"绝对太小"还是"比例太鸡肋"。
+					if lr.ShrinkUSD < minN {
+						reason = fmt.Sprintf("缩单后 $%.2f < 下限 $%.0f", lr.ShrinkUSD, minN)
+					} else {
+						reason = fmt.Sprintf("缩单后仅计划%.1f%% < 相对下限%.1f%% ($%.2f)", shrinkRatio*100, minFill*100, lr.ShrinkUSD)
+					}
 				}
 				e.addLog(fmt.Sprintf("[流动性闸] %s 拒开: %s (吃满往返%.0fbp, 线内最多$%.2f)",
 					c.symbol, reason, lr.SlipBP, lr.ShrinkUSD))

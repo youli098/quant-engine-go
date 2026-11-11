@@ -60,14 +60,14 @@ type Config struct {
 	// ExcludeSymbols: [10-23] 永久排除币种(裸名 XXX 或全名 XXX-USDT-SWAP 均可)。
 	// 在 main.go pack.CoinList() 之后直接剔除 → 不评分/不开仓/不订阅WS/前端不显示。
 	// 用于反复吃掉大额亏损的妖币(如 IRYS: 7笔-114U)。与运行时 AddBlacklist(临时)无关。
-	ExcludeSymbols     []string `json:"exclude_symbols"`
+	ExcludeSymbols []string `json:"exclude_symbols"`
 	// ObserveOnly [2026-10-24] 观察模式: true = 只打日志(满足全部开仓条件时打 🟢🟢), 不实际开仓/不平仓;
 	//   保护单(OCO)识别与挂单照常, OKX 侧 OCO 触发后的记账照常。用于实盘验证期零风险核对信号。
-	ObserveOnly        bool     `json:"observe_only"`
+	ObserveOnly bool `json:"observe_only"`
 	// ShadowStartEquity [2026-10-26] 影子账户启动资金(U)。影子不读真实权益, 用自己的资金曲线滚:
 	//   0/缺省 = 100U。仓位/保证金/最强风险闸全部按这条曲线算, 与真账户完全隔离。
-	ShadowStartEquity float64 `json:"shadow_start_equity"`
-	MaxAccountLeverage float64  `json:"max_account_leverage"`
+	ShadowStartEquity  float64 `json:"shadow_start_equity"`
+	MaxAccountLeverage float64 `json:"max_account_leverage"`
 	// 盘口差价上限%：买卖价差超过此值的币不开仓（开仓即付掉全部边际必亏）。
 	// 不写死——中等流动性币(如TTMI 1.265%)会被0.5%误杀，僵尸币(>5%)仍需拦截。
 	MaxSpreadPct float64 `json:"max_spread_pct"`
@@ -76,10 +76,16 @@ type Config struct {
 	// [2026-11-11 缩单闸] LiqMaxSlipBP 语义变更: 不再"超阈值拒开", 而是缩单目标线 ——
 	// 超线把单子缩到线内最大量开小单, 缩完 < LiqMinNotional 才拒。30 → 回测每笔+0.338% PF1.46
 	// (固定50拒开 +0.271% PF1.32; 相对下限 30%/50%/70% 全输, 床位减半压测排序不变)。
-	LiqGateOn       bool    `json:"liq_gate_on"`
-	LiqMaxSlipBP    float64 `json:"liq_max_slip_bp"`
-	LiqMinNotional  float64 `json:"liq_min_notional"` // 缩单绝对下限$, 缩到不足此值=拒开; 0/缺省=10
-	LiqSnapDir      string  `json:"liq_snap_dir"` // 盘口快照目录, 空 = D:/text/liq_snapshots
+	LiqGateOn      bool    `json:"liq_gate_on"`
+	LiqMaxSlipBP   float64 `json:"liq_max_slip_bp"`
+	LiqMinNotional float64 `json:"liq_min_notional"` // 缩单绝对下限$, 缩到不足此值=拒开; 0/缺省=10
+	// [2026-11-11 缩单相对下限] 缩完的名义 / 计划名义 < 此比例 = 拒开(不占床)。默认 0.05。
+	//   依据: 0~30% 七档细扫(3年/逐币随量滑点/4床), 5% 是唯一全期总收益不掉(4918→4910, -0.17%)的档,
+	//   且每笔 +6.5%、资金利用率 57→63%; 近30天每笔 +0.171→+0.310%(+81%)、PF 1.26→1.55、
+	//   段收益 +44.7→+71.1%、回撤 -22.3→-18.3%。30% 起连 2025 年老本行也砍(1195→1161笔)才导致"下限全输"的旧误判。
+	//   0 = 关闭相对下限(旧行为, 任何 >$10 的缩单都开)。>1 按 1 处理。
+	LiqMinFillPct float64 `json:"liq_min_fill_pct"`
+	LiqSnapDir    string  `json:"liq_snap_dir"` // 盘口快照目录, 空 = D:/text/liq_snapshots
 	// [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单请求里的 tag = Broker Code, 空 = 不注入。
 	// 只影响统计归因, 不影响成交; 非法值(非 1-32 位字母数字)启动时被忽略并告警。
 	BrokerTag string `json:"broker_tag"`
@@ -117,8 +123,9 @@ func Load(path string) (*Config, error) {
 		MaxAccountLeverage: 13.0,
 		MaxSpreadPct:       1.5, // 盘口差价上限%：放过中等流动性币(TTMI 1.265%)，仍拦僵尸币(>5%)
 		// [2026-11-09 流动性闸] 默认开、50bp: 回测(含逐币实测滑点) 笔数−3.6% / 每笔+0.551% / MDD−26.3%
-		LiqGateOn:    true,
-		LiqMaxSlipBP: 50,
+		LiqGateOn:     true,
+		LiqMaxSlipBP:  50,
+		LiqMinFillPct: 0.05, // [11-11] 缩单相对下限 5%: 低于此比例的单只占床不赚钱(ROK 实盘 4%/保证金$13)
 	}
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, err

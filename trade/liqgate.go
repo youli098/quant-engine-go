@@ -30,10 +30,11 @@ import (
 // ============================================================================
 
 var (
-	liqGateOn     atomic.Bool
-	liqMaxSlip    atomic.Uint64 // math.Float64bits(往返滑点上限, bp) — [11-11 起语义=缩单线]
-	liqMinNotion  atomic.Uint64 // math.Float64bits(缩单绝对下限$, 低于它拒开; 默认 10=交易所最小单级)
-	liqSnapDir    atomic.Value  // string
+	liqGateOn    atomic.Bool
+	liqMaxSlip   atomic.Uint64 // math.Float64bits(往返滑点上限, bp) — [11-11 起语义=缩单线]
+	liqMinNotion atomic.Uint64 // math.Float64bits(缩单绝对下限$, 低于它拒开; 默认 10=交易所最小单级)
+	liqMinFill   atomic.Uint64 // math.Float64bits(缩单相对下限: 缩后 < 计划x此比例 即拒开; 0=关闭)
+	liqSnapDir   atomic.Value  // string
 )
 
 // SetLiqGate [启动注入] 与 SetObserveOnly 同一模式: main 里读完 config 立刻设,
@@ -65,6 +66,41 @@ func LiqGateEnabled() (bool, float64) {
 // LiqMinNotional 缩单绝对下限($): 缩到不足此值 = 拒开
 func LiqMinNotional() float64 {
 	return math.Float64frombits(liqMinNotion.Load())
+}
+
+// SetLiqMinFillPct [2026-11-11 缩单相对下限] pct = 缩后名义/计划名义 的下限比例。
+//   0/缺省 = 关闭(旧行为); 负值按 0; >1 按 1。必须在扫描启动前调用(与 SetLiqGate 同时序)。
+func SetLiqMinFillPct(pct float64) {
+	if pct < 0 || math.IsNaN(pct) {
+		pct = 0
+	}
+	if pct > 1 {
+		pct = 1
+	}
+	liqMinFill.Store(math.Float64bits(pct))
+}
+
+// LiqMinFillPct 缩单相对下限比例(0 = 关闭)
+func LiqMinFillPct() float64 {
+	return math.Float64frombits(liqMinFill.Load())
+}
+
+// ShrinkAllowed 缩单是否可开 —— 引擎唯一裁决点(纯函数, 便于钉边界)。
+//
+//	shrinkUSD   线内能吃下的最大名义($)
+//	plannedUSD  原计划名义($)
+//	minNotional 绝对下限(交易所最小单级, 默认 $10)
+//	minFillPct  相对下限比例(0 = 只查绝对下限)
+//
+// 2026-11-11 实盘 ROK 以 4% 计划量($52)占床 4h 只指望 $0.26, 由 minFillPct=0.05 拦下。
+func ShrinkAllowed(shrinkUSD, plannedUSD, minNotional, minFillPct float64) bool {
+	if shrinkUSD < minNotional {
+		return false
+	}
+	if minFillPct <= 0 || plannedUSD <= 0 {
+		return true
+	}
+	return shrinkUSD/plannedUSD >= minFillPct
 }
 
 // LiqLevel 单档盘口(Px=数值价格, PxStr=交易所原样价格串, Sz=张数)

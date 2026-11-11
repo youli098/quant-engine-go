@@ -167,6 +167,7 @@ func TestLiqGate_实盘坑币钉(t *testing.T) {
 		}
 	}
 }
+
 // 阈值 <=0 = 误配(会把每单缩到0) → SetLiqGate 必须自动关闸, 不能锁死开仓
 func TestLiqGate_阈值非法自动关闸(t *testing.T) {
 	SetLiqGate(true, 0, "", 0)
@@ -255,6 +256,45 @@ func TestShrink_不变式(t *testing.T) {
 			if usd > 0 && slip > mx {
 				t.Fatalf("名义%v 线%v: 缩后滑点 %.4f 超线", n, mx, slip)
 			}
+		}
+	}
+}
+
+// ============ [2026-11-11 缩单相对下限] ============
+// 实盘钉子: ROK 400 档只能吃 $52 / 计划 $1347 = 3.9% → 必须拒开
+//          (否则 $13 保证金占床 6h, 期望收益 $0.26, 还挡掉后续所有候选)
+//          ON  只能吃 $633 / 计划 $1301 = 48.6% → 照旧缩单放行
+func TestShrinkAllowed_实盘ROK与ON(t *testing.T) {
+	for _, c := range []struct {
+		name                        string
+		shrink, planned, minN, fill float64
+		want                        bool
+	}{
+		{"ROK 4% vs 5%线 → 拒", 52.09, 1347, 10, 0.05, false},
+		{"ROK 4% vs 关闭 → 放(旧行为)", 52.09, 1347, 10, 0, true},
+		{"ON 49% vs 5%线 → 放", 633, 1301, 10, 0.05, true},
+		{"恰好在线上 5% → 放(含等号)", 50, 1000, 10, 0.05, true},
+		{"略低于线 4.9% → 拒", 49, 1000, 10, 0.05, false},
+		{"绝对下限优先: $8<$10 但占比 80% → 拒", 8, 10, 10, 0.05, false},
+		{"缩单额 0 → 拒", 0, 1000, 10, 0.05, false},
+		{"计划名义 0 → 不除零, 放行", 100, 0, 10, 0.05, true},
+		{"minFill=1(全给): 99% → 拒", 990, 1000, 10, 1.0, false},
+	} {
+		if got := ShrinkAllowed(c.shrink, c.planned, c.minN, c.fill); got != c.want {
+			t.Fatalf("%s: 期望 %v 得 %v", c.name, c.want, got)
+		}
+	}
+}
+
+// SetLiqMinFillPct 夹取: 负→0(关闭), >1→1, NaN→0; 默认(未注入)必须是 0 = 不改旧行为
+func TestLiqMinFillPct_存取与夹取(t *testing.T) {
+	defer SetLiqMinFillPct(0)
+	for _, c := range []struct{ in, want float64 }{
+		{0.05, 0.05}, {0, 0}, {-0.3, 0}, {1.8, 1}, {math.NaN(), 0}, {0.0001, 0.0001},
+	} {
+		SetLiqMinFillPct(c.in)
+		if got := LiqMinFillPct(); !near(got, c.want, 1e-12) {
+			t.Fatalf("set %v 期望 %v 得 %v", c.in, c.want, got)
 		}
 	}
 }

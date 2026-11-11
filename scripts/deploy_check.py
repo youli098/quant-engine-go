@@ -347,6 +347,13 @@ REGISTRY = [
     ('liq_gate_on(11-09 流动性闸开关)', 'true', 'json', 'config.json', 'liq_gate_on=true'),
     ('liq_max_slip_bp(11-11 缩单线: 超线缩单不拒开)', '30', 'json', 'config.json', 'liq_max_slip_bp=30'),
     ('liq_min_notional(11-11 缩单绝对下限$, 不足=拒开)', '10', 'json', 'config.json', 'liq_min_notional=10'),
+    # [2026-11-11 缩单相对下限] 0~30% 七档细扫(3年/逐币随量滑点/4床竞争):
+    #   5% = 唯一全期总收益不掉(4918→4910, -0.17%)的档, 每笔 +6.5%、资金利用率 57→63%、
+    #   近30天每笔 +0.171→+0.310%(+81%)/PF 1.26→1.55/段收益 +44.7→+71.1%/回撤 -22.3→-18.3%。
+    #   30% 起连 2025 老本行也砍(1195→1161笔) → 旧"相对下限全输"结论被档位跨度过大污染。
+    #   实盘触发案例: ROK 400档只能吃 $52/计划 $1347=3.9%, 以 $13 保证金占床 4h+ 挡掉全部后续候选。
+    ('liq_min_fill_pct(11-11 缩单相对下限 5%: 缩到计划x5%以下=拒开)', '0.05', 'json', 'config.json', 'liq_min_fill_pct=0.05'),
+    ('缩单相对下限裁决点(ShrinkAllowed 唯一出处)', 'trade/liqgate.go', 'grep', 'engine/engine_scan.go', r'trade\.ShrinkAllowed\(lr\.ShrinkUSD, notional, minN, minFill\)'),
     # [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单里的 tag=Broker Code; 不注入则后台统计恒为 0。
     #   只影响归因, 不影响成交; 三处注入点=下单/算法单(TP·SL OCO)/全平(okx/client.go tagBody)。
     ('broker_tag(11-10 经纪商返佣归因: 订单 tag=Broker Code)', '4ecf4cd80607BCDE', 'json', 'config.json', 'broker_tag=4ecf4cd80607BCDE'),
