@@ -78,7 +78,7 @@
 <rect x="72" y="174" width="392" height="70" rx="6" fill="rgba(8,51,68,.4)" stroke="#22d3ee" stroke-width="1.5"/>
 <text x="268" y="192" fill="#e2e8f0" font-size="10.5" text-anchor="middle">lr_short · model_pack_mtf7b (LR·7特征·419币)</text>
 <text x="268" y="207" fill="#94a3b8" font-size="8" text-anchor="middle">p_long=sigmoid(w·f+b) ≤ effThr → 开空</text>
-<text x="268" y="221" fill="#94a3b8" font-size="8" text-anchor="middle">effThr: 池24h&lt;-1%→0.35(急跌) 其余0.30 | 双涨→0.30</text>
+<text x="268" y="221" fill="#94a3b8" font-size="8" text-anchor="middle">effThr: 池24h&lt;-1%→0.34 其余0.36 | 双涨→0.34 · 强单0.35</text>
 <text x="268" y="235" fill="#64748b" font-size="7.5" text-anchor="middle">特征z24/z96/rsi14/mom4/24/72(池去beta) · parity Δp=3.6e-5</text>
 <rect x="478" y="174" width="392" height="70" rx="6" fill="rgba(8,51,68,.4)" stroke="#22d3ee" stroke-width="1.5"/>
 <text x="674" y="192" fill="#e2e8f0" font-size="10.5" text-anchor="middle">lgb_long_r12 · model_pack_lgb_long_rel12 (LGBM·30特征·600树)</text>
@@ -100,10 +100,10 @@
 <text x="576" y="338" fill="#94a3b8" font-size="7.5" text-anchor="middle">同币连亏≥2→288bar(24h)禁开</text>
 <rect x="684" y="308" width="192" height="40" rx="6" fill="rgba(136,19,55,.4)" stroke="#fb7185" stroke-width="1.5"/>
 <text x="780" y="324" fill="#e2e8f0" font-size="9" text-anchor="middle">us_open_block ✅</text>
-<text x="780" y="338" fill="#94a3b8" font-size="7.5" text-anchor="middle">北京21:20-23:00 多空全禁</text>
+<text x="780" y="338" fill="#94a3b8" font-size="7.5" text-anchor="middle">已解除(11-07): 加密夜间可开</text>
 <rect x="72" y="356" width="192" height="40" rx="6" fill="rgba(136,19,55,.4)" stroke="#fbbf24" stroke-width="1.5"/>
 <text x="168" y="372" fill="#fbbf24" font-size="9" text-anchor="middle">night_mom24 🆕</text>
-<text x="168" y="386" fill="#94a3b8" font-size="7.5" text-anchor="middle">23:00-06:00 且 24h涨&gt;5%→禁空</text>
+<text x="168" y="386" fill="#94a3b8" font-size="7.5" text-anchor="middle">23:00-06:00 且 24h涨&gt;3%→禁空</text>
 <rect x="276" y="356" width="192" height="40" rx="6" fill="rgba(136,19,55,.4)" stroke="#fb7185" stroke-width="1.5"/>
 <text x="372" y="372" fill="#e2e8f0" font-size="9" text-anchor="middle">side_lock + conflict_drop ✅</text>
 <text x="372" y="386" fill="#94a3b8" font-size="7.5" text-anchor="middle">lr只sell/r12只buy · 同bar同响→弃</text>
@@ -122,8 +122,8 @@
 <text x="200" y="490" fill="#94a3b8" font-size="7.5" text-anchor="middle">tif=ioc · 限价=信号价×(1±0.2%)滑点窗</text>
 <text x="200" y="502" fill="#94a3b8" font-size="7.5" text-anchor="middle">maker尝试=OFF(逆向选择根治) · 部分成交即入</text>
 <rect x="344" y="458" width="256" height="52" rx="6" fill="rgba(6,78,59,.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="472" y="476" fill="#e2e8f0" font-size="9.5" text-anchor="middle">仓位: stake=10%权益 · 名义=×杠杆</text>
-<text x="472" y="490" fill="#94a3b8" font-size="7.5" text-anchor="middle">杠杆= (10+5×conviction)×bal×pos×vol 硬顶15</text>
+<text x="472" y="476" fill="#e2e8f0" font-size="9.5" text-anchor="middle">仓位: 每仓名义 0.698×权益 (上限0.70)</text>
+<text x="472" y="490" fill="#94a3b8" font-size="7.5" text-anchor="middle">杠杆 4+11×conviction 硬顶15 · 保证金=名义/杠杆</text>
 <text x="472" y="502" fill="#94a3b8" font-size="7.5" text-anchor="middle">conviction=(score-0.5)/0.5 | vol=1-(ATR%-1)×0.25≥0.4</text>
 <rect x="616" y="458" width="256" height="52" rx="6" fill="rgba(6,78,59,.4)" stroke="#34d399" stroke-width="1.5"/>
 <text x="744" y="476" fill="#e2e8f0" font-size="9.5" text-anchor="middle">约束与保护</text>
@@ -132,17 +132,17 @@
 
 <!-- 出场 -->
 <rect x="55" y="592" width="830" height="120" rx="8" fill="#0f172a" stroke="#34d399" stroke-dasharray="8,4"/>
-<text x="66" y="585" fill="#34d399" font-size="9.5">EXIT CHAIN · 三条出场 · OCO服务端优先 + 引擎双兜底(盈利回撤保护09-21已删)</text>
+<text x="66" y="585" fill="#34d399" font-size="9.5">EXIT CHAIN · 五条出场: SL / TP / 超时 / TRAIL / L1兜底 (OCO服务端优先)</text>
 <rect x="72" y="610" width="256" height="60" rx="6" fill="rgba(6,78,59,.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="200" y="628" fill="#e2e8f0" font-size="9.5" text-anchor="middle">SL = min(12×ATR, 8%) 且 ≥ 2%地板</text>
+<text x="200" y="628" fill="#e2e8f0" font-size="9.5" text-anchor="middle">SL = min(16×ATR, 12%) 且 ≥ 2%地板</text>
 <text x="200" y="642" fill="#94a3b8" font-size="7.5" text-anchor="middle">强平收窄: SL≤max(0.95×强平距, 0.9×强平距)绝不放宽</text>
 <text x="200" y="655" fill="#94a3b8" font-size="7.5" text-anchor="middle">强平距=(1/杠杆-mmr)×100 · OCO触发+插针放行</text>
 <rect x="344" y="610" width="256" height="60" rx="6" fill="rgba(6,78,59,.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="472" y="628" fill="#e2e8f0" font-size="9.5" text-anchor="middle">TP = max(36×ATR, 4%地板)</text>
+<text x="472" y="628" fill="#e2e8f0" font-size="9.5" text-anchor="middle">TP = max(72×ATR, 4%地板)</text>
 <text x="472" y="642" fill="#94a3b8" font-size="7.5" text-anchor="middle">OCO止盈 + L1兜底(checkPositionPrice)</text>
 <text x="472" y="655" fill="#94a3b8" font-size="7.5" text-anchor="middle">L1=监控层用markPx, 非移动止盈(用户勿混)</text>
 <rect x="616" y="610" width="256" height="60" rx="6" fill="rgba(6,78,59,.4)" stroke="#34d399" stroke-width="1.5"/>
-<text x="744" y="628" fill="#e2e8f0" font-size="9.5" text-anchor="middle">超时: lr 360min / r12 240min 市价平</text>
+<text x="744" y="628" fill="#e2e8f0" font-size="9.5" text-anchor="middle">超时: lr_short 360min 市价平</text>
 <text x="744" y="642" fill="#94a3b8" font-size="7.5" text-anchor="middle">CheckPositions 60s驱动 · L1监控2s节拍</text>
 <text x="744" y="655" fill="#94a3b8" font-size="7.5" text-anchor="middle">平仓失败→5min冷却防疯狂重试</text>
 
@@ -157,7 +157,7 @@
 <text x="1087" y="130" fill="#e2e8f0" font-size="9.5" text-anchor="middle">model_pack_mtf7b.json(镜像) · .bak_20261002</text>
 <text x="1087" y="145" fill="#94a3b8" font-size="7.5" text-anchor="middle">weights+419币+thresholds · execution段=摆设</text>
 <rect x="930" y="162" width="315" height="42" rx="6" fill="rgba(76,29,149,.4)" stroke="#a78bfa" stroke-width="1.5"/>
-<text x="1087" y="180" fill="#e2e8f0" font-size="9.5" text-anchor="middle">model_hash.txt + scripts/deploy_check.py(82断言)</text>
+<text x="1087" y="180" fill="#e2e8f0" font-size="9.5" text-anchor="middle">model_hash.txt + scripts/deploy_check.py(215断言)</text>
 <text x="1087" y="195" fill="#94a3b8" font-size="7.5" text-anchor="middle">双结构体同步: risk.Config ↔ config.Flex.Gates</text>
 
 <rect x="915" y="235" width="345" height="168" rx="8" fill="#0f172a" stroke="#fb923c" stroke-dasharray="8,4"/>
@@ -204,8 +204,8 @@
   <table>
     <tr><th>项</th><th>公式/值</th></tr>
     <tr><td>打分</td><td><code>p_long = sigmoid(w·f+b)</code>, f=7特征(z24,z96,rsi14,mom4,mom24,mom72,....)</td></tr>
-    <tr><td>effThr</td><td><code>池24h&lt;-1% ? 0.35 : 0.30</code>（急跌放宽=动量延续）</td></tr>
-    <tr><td>pickThr 三态</td><td>双涨(BTC30d&gt;0 且 本币30d&gt;0)→thr_up=0.30；否则effThr；p==thr 拒绝(严格&gt;)</td></tr>
+    <tr><td>effThr</td><td><code>池24h&lt;-1% ? 0.34 : 0.36</code>（急跌放宽=动量延续）</td></tr>
+    <tr><td>pickThr 三态</td><td>双涨(BTC30d&gt;0 且 本币30d&gt;0)→thr_up=0.34；否则effThr(0.36)；p==thr 拒绝(严格&gt;)</td></tr>
     <tr><td>池24h</td><td>全池24h收益中位数（去beta mom24列）</td></tr>
     <tr><td>已删</td><td class="off">涨段硬禁(G1) · pre6h&gt;3%禁(强反效果) · 24h跌&gt;5%子句</td></tr>
     <tr><td>LR共识</td><td>lastP 缓存同bar共识(引擎侧) · 模型=exp192原配方静态包</td></tr>
@@ -228,10 +228,10 @@
     <tr><td>btc_up_pause_short</td><td>当日涨≥2%禁空</td><td>dayOpen=UTC日界首bar; 无数据放行</td></tr>
     <tr><td>chase_short</td><td>前6h(72根)&gt;20%禁空</td><td>严格&gt;; 10-04语义换代</td></tr>
     <tr><td>loss_cooldown</td><td>连亏≥2→288bar/币</td><td>赢了清零; cdUntil按bar</td></tr>
-    <tr><td>us_open_block</td><td>21:20-23:00全禁</td><td>多时段逗号分隔支持; 跨夜段OK</td></tr>
-    <tr><td>night_mom24</td><td>23:00-06:00且24h涨&gt;5%</td><td>严格&gt;; ticker open24h; fail-open</td></tr>
+    <tr><td>us_open_block</td><td class="off">已清空(11-07 加密宵禁解除)</td><td>只剩美股币 20:00-07:00+周末全天</td></tr>
+    <tr><td>night_mom24</td><td>23:00-06:00且24h涨&gt;3%</td><td>严格&gt;; ticker open24h; fail-open</td></tr>
     <tr><td>side_lock/conflict</td><td>lr只sell/r12只buy/同响弃</td><td>—</td></tr>
-    <tr><td>max_long_pos</td><td>多单&gt;2拒</td><td>空单无上限(用户决定)</td></tr>
+    <tr><td>max_long_pos</td><td>多单&gt;2拒(总床4)</td><td>空单无上限(用户决定)</td></tr>
     <tr><td>已关</td><td class="off">btc_day_long(跌日禁多)</td><td>3年对齐: 关门5倍差</td></tr>
     <tr><td>已关</td><td class="off">session / vol_gate(2.5)</td><td>无证据/事件闸已证伪</td></tr>
   </table></div>
@@ -243,16 +243,16 @@
     <tr><td>波动率因子</td><td><code>vol = max(0.4, 1-(ATR%-1)×0.25)</code> (ATR%≤1不罚)</td></tr>
     <tr><td>杠杆让位止损</td><td><code>lev ≤ ⌊1/(SL宽×1.2+0.005)⌋</code> (SL必须在强平距内)</td></tr>
     <tr><td>硬顶</td><td>15(用户: 一般10, 高确定15) + 合约杠杆上限再压</td></tr>
-    <tr><td>仓位</td><td>stake=10%权益×杠杆=名义 · max_pos=5(多空共享)</td></tr>
+    <tr><td>仓位</td><td>每仓名义=0.698×权益(MAX_NOTIONAL 0.70) · max_pos=4(多空共享) · 单笔最坏亏 14.4%权益</td></tr>
     <tr><td>账户</td><td>min_margin $0.1 · min_notional $5 · cost_bp 21.32(回测口径)</td></tr>
   </table></div>
 
   <div class="card"><div class="card-header"><div class="card-dot emerald"></div><h3>⑤ 出场链全公式</h3></div>
   <table>
     <tr><th>项</th><th>公式</th></tr>
-    <tr><td>SL</td><td><code>max( min(12×ATR, 8%), 2% )</code> → 强平收窄 <code>≤0.85×强平距</code>(只收不放)</td></tr>
-    <tr><td>TP</td><td><code>max(36×ATR, 4%)</code> · OCO+L1兜底</td></tr>
-    <tr><td>超时</td><td>lr 360min / r12 240min · CheckPositions 60s驱动</td></tr>
+    <tr><td>SL</td><td><code>max( min(16×ATR, 12%), 2% )</code> → 强平收窄 <code>≤0.85×强平距</code>(只收不放)</td></tr>
+    <tr><td>TP</td><td><code>max(72×ATR, 4%)</code> · OCO+L1兜底</td></tr>
+    <tr><td>超时</td><td>lr_short 360min · CheckPositions 60s驱动</td></tr>
     <tr><td>强平距</td><td><code>(1/lev - mmr)×100</code> · 服务端OCC触发价=markPx口径</td></tr>
     <tr><td>监控L1</td><td>markPx(GetPositions 3s短闸→WS兜底) · 2s节拍 · 非移动止盈</td></tr>
     <tr><td>失败处理</td><td>平仓失败5min冷却 · OCO重复=先撤旧再挂 · 插针保护(pin)</td></tr>
@@ -275,13 +275,15 @@
   <div class="card"><div class="card-header"><div class="card-dot violet"></div><h3>⑦ 配置键全表（config.flex.json）</h3></div>
   <table>
     <tr><th>键</th><th>值</th></tr>
-    <tr><td>account</td><td>max_pos=5 leverage=10 stake_pct=0.1 cost_bp=21.32 min_margin=0.1 min_notional=5</td></tr>
+    <tr><td>account</td><td>max_pos=4 leverage=10 stake_pct=0.1 cost_bp=21.32 min_margin=0.1 min_notional=5</td></tr>
     <tr><td>lr_short</td><td>thr=0.3 thr_strong=0.35 thr_up=0.3 exec{sl12 cap8 tp36 hold360}</td></tr>
     <tr><td>lgb_long_r12</td><td>thr=0.85 thr_hi=0.9 exec{sl12 cap8 tp36 hold240}</td></tr>
     <tr><td>lgb_long</td><td class="off">enabled=false(与r12互斥)</td></tr>
     <tr><td>gates</td><td>btc_up_pause_pct=2 chase_short_pct=20 loss_n=2 loss_bars=288</td></tr>
-    <tr><td>gates</td><td>us_open_block="21:20-23:00" night_mom24="23:00-06:00"/5.0</td></tr>
-    <tr><td>gates</td><td>max_long_pos=2 · btc_day_long_on=false · session/vol_gate=off</td></tr>
+    <tr><td>gates</td><td>us_open_block=""(已解除) night_mom24="23:00-06:00"/3.0 short_pump_mom24=45</td></tr>
+    <tr><td>gates</td><td>max_long_pos=2 · btc_day_long_on=false · session/vol_gate=off · max_positions=4</td></tr>
+    <tr><td>顶层(11-11)</td><td>liq_gate_on/liq_max_slip_bp=30/liq_min_notional=10/liq_min_fill_pct=0.05 · broker_tag · observe_only=true</td></tr>
+    <tr><td>risk(11-11)</td><td>MAX_RISK_PCT=0.144 · MAX_NOTIONAL_X_EQUITY=0.70 · TRAIL_ARM_PCT=1.25/STRONG=2.5/P_SPLIT=0.32/GAP=0.10 · DD_BRAKE 12/0.5</td></tr>
     <tr><td>env可配</td><td>ATR_LEVER_DAMP=0.25 ATR_LEVER_FLOOR=0.4 ENTRY_IOC_CAP_PCT=0.2%</td></tr>
   </table></div>
 
@@ -300,7 +302,7 @@
     <tr><td>main.go</td><td>引擎入口(真) · cmd/engine=影子自检(勿混)</td></tr>
   </table></div>
 
-  <div class="card"><div class="card-header"><div class="card-dot orange"></div><h3>⑨ 一周复审清单（10-14 验收）</h3></div>
+  <div class="card"><div class="card-header"><div class="card-dot orange"></div><h3>⑨ 一周复审清单（10-14 验收 · 已过期，现行状态见⑬）</h3></div>
   <table>
     <tr><th>项</th><th>验收标准</th></tr>
     <tr><td>SL12/TP36</td><td>白天利润不缩水、赢单均值≥+2.9%、超时单占比记录</td></tr>
@@ -345,14 +347,30 @@
   <table>
     <tr><th>项</th><th>当前</th></tr>
     <tr><td>币池</td><td>419 (CASHCAT已移除) · 全USDT-SWAP</td></tr>
-    <tr><td>在跑策略</td><td class="on">lr_short(主) + lgb_long_r12(副) · lgb_long停</td></tr>
-    <tr><td>引擎</td><td>engine_new.exe · 16:57实例 · 实盘模式</td></tr>
-    <tr><td>测试基线</td><td>go test全绿 · deploy_check 82 PASS · gateverify常驻</td></tr>
+    <tr><td>在跑策略</td><td class="on">lr_short(主·做空) + extreme_dip_long(10-29开) · 其余全停</td></tr>
+    <tr><td>引擎</td><td>engine_new.exe · observe_only 影子观察态(11月) · 4床</td></tr>
+    <tr><td>测试基线</td><td>go test全绿 · deploy_check 215 PASS/0 FAIL · gateverify常驻</td></tr>
     <tr><td>提交链</td><td>740baac(night_mom24) 2b808be(SL12/TP36) 854a873 384cbe5</td></tr>
     <tr><td>推送</td><td>git push需SSH key(用户自己推) · 凭证[REDACTED]</td></tr>
   </table></div>
+
+  <div class="card"><div class="card-header"><div class="card-dot amber"></div><h3>⑬ 2026-11 现役状态与新增机制（11-11 核对真源）</h3></div>
+  <table>
+    <tr><th>项</th><th>现值 / 语义</th></tr>
+    <tr><td>模式</td><td>observe_only=true · 影子账户(启动1000U) · 4床 · max_long_pos=2</td></tr>
+    <tr><td>lr_short</td><td>thr 0.36 / thr_strong 0.35 / thr_up 0.34 · SL 16×ATR cap12% · TP 72×ATR · hold 360min</td></tr>
+    <tr><td>仓位</td><td>每仓名义 0.698×权益 (MAX_RISK 0.144 / MAX_NOTIONAL 0.70) · 杠杆 4+11×conviction</td></tr>
+    <tr><td>TRAIL(11-07)</td><td>p分层: 强单 p≤0.32 用 arm 2.5% / 弱单 arm 1.25% · gap 0.10% · 第0根=入场价</td></tr>
+    <tr><td>流动性闸(11-09/11-11)</td><td>400档吃满滑点: ≤30bp 放行 / 超线缩单 / 缩到&lt;计划5% 或 &lt;$10 拒开</td></tr>
+    <tr><td>extreme_dip_long(10-29)</td><td>BTC 24h 跌 8% 接刀 · sl_cap 25% · hold 780min · 唯一在役做多形态</td></tr>
+    <tr><td>风控新增</td><td>DD刹车 12%→新仓×0.5 · daily_loss_halt 30% · short_pump_mom24 45% · chase_short 25% · ATR_MIN 0.3</td></tr>
+    <tr><td>时段</td><td>加密宵禁已解除(11-07) · 美股币 20:00-07:00 + 周末全天禁 · 夜拉盘闸 3%</td></tr>
+    <tr><td>记账/归因</td><td>mr_fee 0.0005(往返10bp) · Broker tag=4ecf4cd80607BCDE 返佣归因(11-10)</td></tr>
+    <tr><td>已停用</td><td class="off">lgb_long / lgb_long_r12 / lr_long / funding_short 全 enabled=false · LOSS_EXT_X=0(11-05关)</td></tr>
+  </table></div>
+
 </div>
 
-<div class="footer">quant-engine-go-v2-refactor · flex-arch · v2 全参数版 · 2026-10-07 · 参数快照≠真源: 以 configs/config.flex.json 为准 · 一周后按卡片⑨复审</div>
+<div class="footer">quant-engine-go-v2-refactor · flex-arch · v2 全参数版 · 2026-10-07 建 / 2026-11-11 订正 · 参数快照≠真源: 以 configs/config.flex.json 为准 · 一周后按卡片⑨复审</div>
 </body>
 </html>
