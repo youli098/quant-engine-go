@@ -298,3 +298,50 @@ func TestLiqMinFillPct_存取与夹取(t *testing.T) {
 		}
 	}
 }
+
+// [2026-11-12 可观测] BookDepthStats 回归: 区分「单子太大」与「盘口没量」。
+// 生产实证(11-12 11:1x, 400档): ON 计划$1532 线内只吃$229(15%)、三个 2s 读数逐位相同 → 是盘口没量,
+// 不是瞬时薄; ROK 同理。本测试钉住诊断口径, 防止有人把档位/厚度算错导致误判。
+func TestBookDepthStats_档位与厚度(t *testing.T) {
+	// 1) 单档吃满: 100 张 × 1 币/张 × $100 = $10000 够吃 $500
+	b1 := mkBook([]float64{100}, 100)
+	usd, fl, sl := BookDepthStats(b1, 500, 1, 30)
+	if !near(usd, 10000, 1e-6) || fl != 1 || sl != 1 {
+		t.Fatalf("单档: usd=%.2f fill=%d shrink=%d, want 10000/1/1", usd, fl, sl)
+	}
+	// 2) 三档各 1 张: 累计 100 / 199.9 / 299.4; 吃 $150 需第 2 档
+	//    第2档 VWAP=99.95 → 10bp(线内30), 第3档 VWAP=99.8 → 40bp(超线) → 线内到第 2 档
+	b2 := mkBook([]float64{100, 99.9, 99.5}, 1)
+	usd, fl, sl = BookDepthStats(b2, 150, 1, 30)
+	if !near(usd, 299.4, 1e-6) {
+		t.Fatalf("三档厚度 = %.2f, want 299.40", usd)
+	}
+	if fl != 2 || sl != 2 {
+		t.Fatalf("三档: fill=%d shrink=%d, want 2/2", fl, sl)
+	}
+	// 3) 400 档全吃完也不够 → fillLevels=0(日志显示 >400档 吃不满)
+	b3 := mkBook([]float64{100, 99.9}, 1)
+	usd, fl, sl = BookDepthStats(b3, 1e9, 1, 30)
+	if fl != 0 {
+		t.Fatalf("深度不足: fill=%d, want 0", fl)
+	}
+	if usd <= 0 || sl < 1 {
+		t.Fatalf("深度不足时厚度/档位仍应有效: usd=%.2f shrink=%d", usd, sl)
+	}
+	// 4) 全线内(极宽线) → shrinkLevels = 总档数
+	b4 := mkBook([]float64{100, 99.99, 99.98}, 1)
+	_, _, sl = BookDepthStats(b4, 250, 1, 1e9)
+	if sl != 3 {
+		t.Fatalf("全线内: shrink=%d, want 3(总档数)", sl)
+	}
+	// 5) 空盘口 → 全 0, 不 panic
+	if usd, fl, sl = BookDepthStats(nil, 100, 1, 30); usd != 0 || fl != 0 || sl != 0 {
+		t.Fatalf("空盘口应全 0: %v/%v/%v", usd, fl, sl)
+	}
+	// 6) ctVal 必须乘: 100 张 × 0.01 币/张 × $100 = $100(400档累计), 不是 $10000
+	b5 := mkBook([]float64{100}, 100)
+	usd, _, _ = BookDepthStats(b5, 50, 0.01, 30)
+	if !near(usd, 100, 1e-9) {
+		t.Fatalf("ctVal 未乘: usd=%.4f, want 100", usd)
+	}
+}

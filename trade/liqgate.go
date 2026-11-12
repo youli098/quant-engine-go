@@ -40,7 +40,8 @@ var (
 // SetLiqGate [启动注入] 与 SetObserveOnly 同一模式: main 里读完 config 立刻设,
 // 必须在 engine 启动扫描前调用。snapDir 为空走默认目录。
 // [2026-11-11 缩单闸] maxSlipBP 语义变更: 不再是"过线拒开", 而是"单子往哪缩"的目标线;
-//   超线 → 缩到线内最大量开小单; 缩完 < minNotional 才拒(默认 $10)。
+//
+//	超线 → 缩到线内最大量开小单; 缩完 < minNotional 才拒(默认 $10)。
 func SetLiqGate(on bool, maxSlipBP float64, snapDir string, minNotional float64) {
 	// 阈值 <=0 视为误配(会把每一单都缩到0), 直接关闸 —— 宁可不过滤, 不可全锁死。
 	if maxSlipBP <= 0 {
@@ -69,7 +70,8 @@ func LiqMinNotional() float64 {
 }
 
 // SetLiqMinFillPct [2026-11-11 缩单相对下限] pct = 缩后名义/计划名义 的下限比例。
-//   0/缺省 = 关闭(旧行为); 负值按 0; >1 按 1。必须在扫描启动前调用(与 SetLiqGate 同时序)。
+//
+//	0/缺省 = 关闭(旧行为); 负值按 0; >1 按 1。必须在扫描启动前调用(与 SetLiqGate 同时序)。
 func SetLiqMinFillPct(pct float64) {
 	if pct < 0 || math.IsNaN(pct) {
 		pct = 0
@@ -213,6 +215,13 @@ type LiqCheckResult struct {
 	ShrinkSlipBP float64
 	ShrinkPx     float64
 	ShrinkPxStr  string
+	// [2026-11-12 可观测] 盘口厚度诊断(纯观测, 不参与任何决策):
+	//   BookUSD      = 该方向 400 档累计可吃美元(整条盘口多厚)
+	//   FillLevels   = 吃满计划名义需要吃到第几档(0=400 档也不够)
+	//   ShrinkLevels = 线内(maxSlipBP)最多能吃到第几档
+	BookUSD      float64
+	FillLevels   int
+	ShrinkLevels int
 }
 
 // LiqCheck 拉 400 档 + 算滑点。失败一律 fail-closed(与盘口拿不到就拒单的既有语义一致)。
@@ -238,6 +247,7 @@ func (e *Executor) LiqCheck(symbol string, isBuy bool, notionalUSD float64) LiqC
 			"best": res.BestPx, "slipBP": round2(slip), "fillPx": res.FillPxStr,
 			"ok": res.OK, "pass": res.OK && slip >= 0 && slip <= maxBP,
 			"shrinkUSD": round2(res.ShrinkUSD), "shrinkSlipBP": round2(res.ShrinkSlipBP),
+			"bookUSD": round2(res.BookUSD), "fillLevels": res.FillLevels, "shrinkLevels": res.ShrinkLevels,
 			"bids": res.Bids, "asks": res.Asks, "reason": res.Reason,
 		})
 	}()
@@ -286,6 +296,8 @@ func (e *Executor) LiqCheck(symbol string, isBuy bool, notionalUSD float64) LiqC
 	_, maxBP := LiqGateEnabled()
 	su, ss, spx, spxs := ShrinkToSlipBP(levels, notionalUSD, ctVal, maxBP)
 	res.ShrinkUSD, res.ShrinkSlipBP, res.ShrinkPx, res.ShrinkPxStr = su, ss, spx, spxs
+	// [2026-11-12 可观测] 厚度诊断(纯观测, 不参与决策)
+	res.BookUSD, res.FillLevels, res.ShrinkLevels = BookDepthStats(levels, notionalUSD, ctVal, maxBP)
 	if !ok {
 		res.Reason = fmt.Sprintf("400 档深度合计不足, 吃不满 $%.0f", notionalUSD)
 		return res
@@ -315,4 +327,40 @@ func liqSnapshot(rec map[string]interface{}) {
 	}
 	defer f.Close()
 	_, _ = f.Write(append(b, '\n'))
+}
+
+// BookDepthStats [2026-11-12 可观测] 盘口厚度诊断(纯函数, 不参与任何决策)。
+//
+//	bookUSD      该方向全部档位累计可吃美元(整条盘口多厚)
+//	fillLevels   吃满 notionalUSD 需要吃到第几档(0 = 全档吃完仍不够)
+//	shrinkLevels 滑点线内(maxSlipBP)最多能吃到第几档(等于总档数 = 全线内)
+//
+// 用途: 区分「这一单太大」与「这条盘口根本没量」—— 前者可以缩, 后者缩了也只能开个零头。
+func BookDepthStats(levels []LiqLevel, notionalUSD, ctVal, maxSlipBP float64) (bookUSD float64, fillLevels, shrinkLevels int) {
+	if len(levels) == 0 || ctVal <= 0 {
+		return 0, 0, 0
+	}
+	best := levels[0].Px
+	var accUSD, accQty float64
+	for i, lv := range levels {
+		if lv.Px <= 0 || lv.Sz <= 0 {
+			continue
+		}
+		coin := lv.Sz * ctVal
+		accUSD += coin * lv.Px
+		accQty += coin
+		if accQty <= 0 || best <= 0 {
+			continue
+		}
+		if fillLevels == 0 && notionalUSD > 0 && accUSD >= notionalUSD {
+			fillLevels = i + 1
+		}
+		if shrinkLevels == 0 && math.Abs(accUSD/accQty/best-1)*1e4*2 > maxSlipBP {
+			shrinkLevels = i
+		}
+	}
+	if shrinkLevels == 0 {
+		shrinkLevels = len(levels)
+	}
+	return accUSD, fillLevels, shrinkLevels
 }
