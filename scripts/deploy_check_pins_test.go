@@ -44,6 +44,9 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`if pos\.TrailArmPct > 0`,                 // [11-07 p分层] trailStep 本仓档覆盖
 		`risk.TRAIL_P_SPLIT=0.32`,                 // [11-07 p分层] 阈值钉
 		`gates.short_pump_mom24_pct=45.0`,         // [11-07] 拉盘闸改回45钉
+		`risk.ATR_MIN_STOCK=0.2`,                 // [11-12] 美股代币独立 ATR 地板
+		`risk\.IsStockToken\(c\.symbol\)`,        // [11-12] ATR 分币类接线
+		`MaxCorrelation:\s+0\.85,`,              // [11-12] 相关性闸 0.70->0.85
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)

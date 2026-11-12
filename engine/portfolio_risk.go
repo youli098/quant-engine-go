@@ -20,7 +20,7 @@ const varExemptEquity = 200.0
 type PortfolioRiskManager struct {
 	mu                   sync.RWMutex
 	MaxPortfolioDrawdown float64 // 最大组合回撤%（默认20%）
-	MaxCorrelation       float64 // 最大相关系数阈值（默认0.7，不与高相关资产开仓）
+	MaxCorrelation       float64 // 最大相关系数阈值（默认0.85）// [2026-11-12] 0.70->0.85: 3年回放 0.70 近乎空转(被拒147候选65%同bar被顶替/每笔-0.001pp/MDD 0.0pp), 0.85 只拦真重复暴露(3年20-53笔); 0.70 会砍 LRCX-vs-SOXL 0.85 这类强单(被拒单均+0.572%=全样本1.55倍)
 	VaRConfidence        float64 // VaR置信度（默认0.95）
 	VaRHorizonDays       int     // VaR时间跨度（天，默认1）
 	// 历史收益缓存: symbol -> log returns
@@ -31,7 +31,7 @@ type PortfolioRiskManager struct {
 func NewPortfolioRiskManager() *PortfolioRiskManager {
 	return &PortfolioRiskManager{
 		MaxPortfolioDrawdown: 0.20, // 20%
-		MaxCorrelation:       0.7,
+		MaxCorrelation:       0.85,
 		VaRConfidence:        0.95,
 		VaRHorizonDays:       1,
 		returnCache:          make(map[string][]float64),

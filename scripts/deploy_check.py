@@ -336,6 +336,9 @@ REGISTRY = [
     ('flex lr_short thr_strong(10-23 随基准+0.05)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
     ('flex lr_short thr_up(10-26 与 thr 同步 0.34: 不许放宽于基准)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.34'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
+    ('risk ATR_MIN_STOCK(美股代币独立ATR地板, 11-12 落地 0.20)', '0.2', 'json', 'config.json', 'risk.ATR_MIN_STOCK=0.2'),
+    ('ATR地板分币类接线(IsStockToken 分支, 11-12)', 'engine/engine_scan.go', 'grep', 'engine/engine_scan.go', r'risk\.IsStockToken\(c\.symbol\)'),
+    ('组合相关性闸 0.70->0.85(11-12 3年回放: 0.70 近乎空转/0.85 只拦真重复暴露)', 'engine/portfolio_risk.go:34', 'grep', 'engine/portfolio_risk.go', r'MaxCorrelation:\s+0\.85,'),
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(10-28用户拍板仓位0.667->0.80 -> 0.144: 单笔最坏亏(穿仓1.5x)=14.4%权益) == 0.144', '0.144', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.144'),  # 用户要求回到\"几十U保证金\"档, 分仓翻倍
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),

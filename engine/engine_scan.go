@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"quant-engine/internal/risk"
 	"quant-engine/okx"
 	"quant-engine/signal"
 	"quant-engine/trade"
@@ -866,7 +867,16 @@ func (e *Engine) scanCycle() {
 			//   (config.json risk.ATR_MIN=0.05 启动时注入 env, 与默认一致)。
 			//   需要更严勿改代码, 设环境变量 ATR_MIN=0.3 即可; 记住它是**逐个信号**
 			//   判据, 语义与原来那个"整轮熔断"的死水日闸不同。
-			if am := envFloat("ATR_MIN", ATRFloorPct); am > 0 && c.sig.AtrPct < am {
+			// [2026-11-12 分币类 ATR 地板] 美股代币的允许窗(BJT 07:00-20:00 = 美东盘后)正是波动最低
+			//   的时段, 用统一下限会把整个美股腿拦死。3 年回放(exp_corrgate_1112.py, 逐币真实滑点):
+			//   美股地板 0.30->0.20 = 4010->4065 笔 / 每笔 +0.368%->+0.370% / MDD 不变;
+			//   再往下就烂(0.10 每笔 -11%、近30天 -34%; 全放开近30天每笔仅 +0.028% = 白干)。
+			//   ATR_MIN_STOCK 未配(=0) 时行为与旧版逐字一致(全币类用 ATR_MIN)。
+			am := envFloat("ATR_MIN", ATRFloorPct)
+			if stkMin := envFloat("ATR_MIN_STOCK", 0); stkMin > 0 && risk.IsStockToken(c.symbol) {
+				am = stkMin
+			}
+			if am > 0 && c.sig.AtrPct < am {
 				// [2026-09-25 #16] 拦截原裸continue。ATR_MIN 默认0.05, 命中必须能看到它拦了谁。
 				e.addLog(fmt.Sprintf("[ATR拦截] %s atr=%.3f%% < %.2f", c.symbol, c.sig.AtrPct, am))
 				continue
