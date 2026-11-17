@@ -219,6 +219,8 @@ func main() {
 	// [2026-11-11 缩单闸] LiqMaxSlipBP 语义=缩单线(超线缩单不拒开), LiqMinNotional=缩单绝对下限。
 	trade.SetLiqGate(cfg.LiqGateOn, cfg.LiqMaxSlipBP, cfg.LiqSnapDir, cfg.LiqMinNotional)
 	trade.SetLiqMinFillPct(cfg.LiqMinFillPct)
+	// [2026-11-17 分腿缩单下限] 美股代币专用下限(0 = 回落通用值, 行为不变)。
+	trade.SetLiqMinFillPctStock(cfg.LiqMinFillPctStock)
 	// [2026-11-10 Broker 返佣] 订单携带 tag=Broker Code; 不注入则经纪商后台统计恒为 0。
 	okx.SetBrokerTag(cfg.BrokerTag)
 	executor := trade.NewExecutor(client, cfg.MaxPositions, cfg.MRFee, cfg.MRSLPct, cfg.MRTPPct, cfg.MRMaxHoldMinLong, cfg.MRMaxHoldMinShort, cfg.MaxSpreadPct)
@@ -238,7 +240,11 @@ func main() {
 		if snap == "" {
 			snap = "D:/text/liq_snapshots"
 		}
-		logWarn("main", "[流动性闸] 启用: 缩单线=%.0fbp(超线缩单不拒开) 缩单下限=$%.0f 相对下限=计划x%.1f%% 盘口=400档 挂单价=吃满价 快照=%s", cfg.LiqMaxSlipBP, cfg.LiqMinNotional, cfg.LiqMinFillPct*100, snap)
+		stat := fmt.Sprintf("相对下限=计划x%.1f%%", cfg.LiqMinFillPct*100)
+		if cfg.LiqMinFillPctStock > 0 {
+			stat = fmt.Sprintf("相对下限=加密x%.1f%% / 美股代币x%.1f%%", cfg.LiqMinFillPct*100, cfg.LiqMinFillPctStock*100)
+		}
+		logWarn("main", "[流动性闸] 启用: 缩单线=%.0fbp(超线缩单不拒开) 缩单下限=$%.0f %s 盘口=400档 挂单价=吃满价 快照=%s", cfg.LiqMaxSlipBP, cfg.LiqMinNotional, stat, snap)
 	} else {
 		logWarn("main", "[流动性闸] 未启用(config liq_gate_on=false)")
 	}

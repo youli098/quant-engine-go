@@ -85,6 +85,12 @@ type Config struct {
 	//   段收益 +44.7→+71.1%、回撤 -22.3→-18.3%。30% 起连 2025 年老本行也砍(1195→1161笔)才导致"下限全输"的旧误判。
 	//   0 = 关闭相对下限(旧行为, 任何 >$10 的缩单都开)。>1 按 1 处理。
 	LiqMinFillPct float64 `json:"liq_min_fill_pct"`
+	// [2026-11-17 分腿缩单下限] 美股代币专用缩单相对下限(覆盖上面的通用值)。
+	//   依据(三张独立盘口快照 11-10/11-17/逐档取差, 3年4床重放): 美股腿 5%→50% 总收益 -1.9%~+0.2%(噪音),
+	//   每笔 +2.4~+7%, 近30天单笔 +24~+51%, MDD 不变(-39.4%~-40.2%); 而美股代币 400 档结构性薄盘
+	//   (CGNX $100=15.6bp / $300=41.8bp), 缩到计划 5% 只开出 $72 名义/$18 保证金却占床 6h。
+	//   0 = 不启用(美股与其他币共用 liq_min_fill_pct)。>1 按 1。
+	LiqMinFillPctStock float64 `json:"liq_min_fill_pct_stock"`
 	LiqSnapDir    string  `json:"liq_snap_dir"` // 盘口快照目录, 空 = D:/text/liq_snapshots
 	// [2026-11-10 Broker 返佣] OKX 经纪商返佣只认订单请求里的 tag = Broker Code, 空 = 不注入。
 	// 只影响统计归因, 不影响成交; 非法值(非 1-32 位字母数字)启动时被忽略并告警。
@@ -126,6 +132,8 @@ func Load(path string) (*Config, error) {
 		LiqGateOn:     true,
 		LiqMaxSlipBP:  50,
 		LiqMinFillPct: 0.05, // [11-11] 缩单相对下限 5%: 低于此比例的单只占床不赚钱(ROK 实盘 4%/保证金$13)
+		// [11-17] 美股代币专用下限默认 0 = 不启用(退回共用 5%), 由 config.json 显式开启。
+		LiqMinFillPctStock: 0,
 	}
 	if err := json.Unmarshal(data, cfg); err != nil {
 		return nil, err

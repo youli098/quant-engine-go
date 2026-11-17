@@ -34,6 +34,8 @@ var (
 	liqMaxSlip   atomic.Uint64 // math.Float64bits(往返滑点上限, bp) — [11-11 起语义=缩单线]
 	liqMinNotion atomic.Uint64 // math.Float64bits(缩单绝对下限$, 低于它拒开; 默认 10=交易所最小单级)
 	liqMinFill   atomic.Uint64 // math.Float64bits(缩单相对下限: 缩后 < 计划x此比例 即拒开; 0=关闭)
+	// [11-17 分腿] 美股代币专用缩单相对下限; 0 = 回落 liqMinFill。
+	liqMinFillStock atomic.Uint64
 	liqSnapDir   atomic.Value  // string
 )
 
@@ -85,6 +87,39 @@ func SetLiqMinFillPct(pct float64) {
 // LiqMinFillPct 缩单相对下限比例(0 = 关闭)
 func LiqMinFillPct() float64 {
 	return math.Float64frombits(liqMinFill.Load())
+}
+
+// SetLiqMinFillPctStock [2026-11-17 分腿缩单下限] 美股代币专用缩单相对下限。
+//
+//	0/缺省 = 不启用(回落通用 LiqMinFillPct); 负值按 0; >1 按 1。与 SetLiqMinFillPct 同时序调用。
+//	依据: 三张独立盘口快照 + 3年4床重放, 美股腿 5%→50% 总收益 -1.9%~+0.2%(噪音内),
+//	每笔 +2.4~+7%, 近30天单笔 +24~+51%, MDD 不变; 而 CGNX 这类美股代币在 30bp 线内最多 $150。
+func SetLiqMinFillPctStock(pct float64) {
+	if pct < 0 || math.IsNaN(pct) {
+		pct = 0
+	}
+	if pct > 1 {
+		pct = 1
+	}
+	liqMinFillStock.Store(math.Float64bits(pct))
+}
+
+// LiqMinFillPctStock 美股代币专用缩单相对下限(0 = 未配置)
+func LiqMinFillPctStock() float64 {
+	return math.Float64frombits(liqMinFillStock.Load())
+}
+
+// LiqMinFillPctFor 按币类选择缩单相对下限 —— 引擎唯一取值口径。
+//
+//	美股代币: 专用值 >0 时用专用值, 否则回落通用值; 其余币种: 通用值。
+//	默认全 0 时行为与 11-11 版逐字一致(向后兼容)。
+func LiqMinFillPctFor(isStock bool) float64 {
+	if isStock {
+		if v := LiqMinFillPctStock(); v > 0 {
+			return v
+		}
+	}
+	return LiqMinFillPct()
 }
 
 // ShrinkAllowed 缩单是否可开 —— 引擎唯一裁决点(纯函数, 便于钉边界)。

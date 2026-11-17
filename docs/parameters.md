@@ -291,6 +291,7 @@ internal/risk/gate_basic.go  longRegimeGate    读 ctx.BtcER3 + st.SymDayLossU/s
 | `liq_max_slip_bp` | `30` | config.json (顶层) | **[11-11 起=缩单线]** 超线不再拒开，缩到线内最大量开小单（11-09~11-11 旧语义=拒开线 50，已废） |
 | `liq_min_notional` | `10` | config.json (顶层) | **[11-11 新增]** 缩单绝对下限 $，缩到不足此值才拒开。0/缺省=10 |
 | `liq_min_fill_pct` | `0.05` | config.json (顶层) | **[11-11 晚新增]** 缩单相对下限：缩后名义/计划名义 < 5% 即拒开（见 §1.11.10）。0=关闭 |
+| `liq_min_fill_pct_stock` | `0.5` | config.json (顶层) | **[11-17 新增]** 美股代币专用缩单相对下限（覆盖上一行）：美股缩后 < 计划 50% 即拒开，加密仍 5%。0=回落通用值。依据：三张盘口快照×3年4床重放，总收益 −1.9%~+0.2%（噪音内）、每笔 +2.4~+7%、近30天单笔 +24~+51%、MDD 不变 |
 | `liq_snap_dir` | `D:/text/liq_snapshots` | config.json (顶层) | 每次闸决策落一行 jsonl（阶段1 攒数据），空=用该默认值 |
 
 代码默认值（`config.Load` 内嵌）：`LiqGateOn=true` / `LiqMaxSlipBP=50` / `LiqMinNotional=10` / `LiqMinFillPct=0.05`，config.json 缺键不影响。

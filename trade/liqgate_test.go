@@ -299,6 +299,44 @@ func TestLiqMinFillPct_存取与夹取(t *testing.T) {
 	}
 }
 
+// [2026-11-17 分腿缩单下限] 美股代币专用值优先(>0), 否则回落通用值; 非美股永远走通用值。
+// 实盘钉子: 计划$950 的美股单 —— CGNX 只能吃 $72(7.6%) 在 50% 下必须拒开; $475(50%) 必须放行(含边界)。
+func TestLiqMinFillPctFor_分腿(t *testing.T) {
+	defer SetLiqMinFillPct(0)
+	defer SetLiqMinFillPctStock(0)
+	SetLiqMinFillPct(0.05)
+	// 1) 未配专用值 → 美股回落通用 5%(向后兼容, 与 11-11 行为逐字一致)
+	if got := LiqMinFillPctFor(true); !near(got, 0.05, 1e-12) {
+		t.Fatalf("未配置专用值时美股应回落 5%%, 得 %v", got)
+	}
+	// 2) 配 50% → 美股 50%, 加密仍 5%
+	SetLiqMinFillPctStock(0.5)
+	if got := LiqMinFillPctFor(true); !near(got, 0.5, 1e-12) {
+		t.Fatalf("美股应取专用 50%%, 得 %v", got)
+	}
+	if got := LiqMinFillPctFor(false); !near(got, 0.05, 1e-12) {
+		t.Fatalf("加密必须保持 5%%, 得 %v", got)
+	}
+	// 3) 夹取: 负→0(回落专用未配置), >1→1, NaN→0
+	for _, c := range []struct{ in, want float64 }{{-0.2, 0}, {1.7, 1}, {math.NaN(), 0}} {
+		SetLiqMinFillPctStock(c.in)
+		if got := LiqMinFillPctStock(); !near(got, c.want, 1e-12) {
+			t.Fatalf("stock set %v 期望 %v 得 %v", c.in, c.want, got)
+		}
+	}
+	// 4) 边界行为(生产实型): $72/$950=7.6% 拒; $475/$950=50% 放
+	SetLiqMinFillPctStock(0.5)
+	if ShrinkAllowed(72, 950, 10, LiqMinFillPctFor(true)) {
+		t.Fatal("美股 $72/$950=7.6% 在 50% 下限下必须拒开")
+	}
+	if !ShrinkAllowed(475, 950, 10, LiqMinFillPctFor(true)) {
+		t.Fatal("美股 $475/$950=50% 在 50% 下限下必须放行(含边界)")
+	}
+	if !ShrinkAllowed(47.5, 950, 10, LiqMinFillPctFor(false)) {
+		t.Fatal("加密 $47.5/$950=5% 必须放行(加密下限不受美股配置影响)")
+	}
+}
+
 // [2026-11-12 可观测] BookDepthStats 回归: 区分「单子太大」与「盘口没量」。
 // 生产实证(11-12 11:1x, 400档): ON 计划$1532 线内只吃$229(15%)、三个 2s 读数逐位相同 → 是盘口没量,
 // 不是瞬时薄; ROK 同理。本测试钉住诊断口径, 防止有人把档位/厚度算错导致误判。

@@ -969,7 +969,7 @@ func (e *Engine) scanCycle() {
 			notional := size * c.price * e.ctValOf(c.symbol)
 			lr := e.executor.LiqCheck(c.symbol, c.sig.Direction == "buy", notional)
 			minN := trade.LiqMinNotional()
-			minFill := trade.LiqMinFillPct()
+			minFill := trade.LiqMinFillPctFor(risk.IsStockToken(c.symbol)) // [11-17] 美股代币走专用下限
 			// 缩后占计划的比例 —— 相对下限(minFill)用; notional<=0 时置 0 走默认放行分支。
 			shrinkRatio := 0.0
 			if notional > 0 {
