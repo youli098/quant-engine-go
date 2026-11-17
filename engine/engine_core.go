@@ -56,16 +56,22 @@ func (e *Engine) reportScanDur(evalCount int64) {
 	med := d[n/2]
 	p90 := d[int(float64(n)*0.9)]
 	mx := d[n-1]
-	perCycle := float64(evalCount) / float64(n) // 每轮评估币数
+	perCycle := float64(evalCount) / float64(n) // 每轮实际评估币数
 	e.mu.RLock()
 	total := len(e.symbols)
 	e.mu.RUnlock()
+	// 周期 = 5分钟窗口 / 轮次(含每轮固定 Sleep 2s 与其他开销);
+	// 不能用 med(纯扫描耗时) 折算, 否则会把"一圈16秒"算成"1.5秒"。
+	cycleMs := 0.0
+	if n > 0 {
+		cycleMs = 300000.0 / float64(n)
+	}
 	cover := 0.0
 	if perCycle > 0 && total > 0 {
-		cover = float64(total) / perCycle * float64(med) / 1000.0
+		cover = float64(total) / perCycle * cycleMs / 1000.0
 	}
-	e.addLog(fmt.Sprintf("[扫描耗时] 近5分钟 轮次=%d 中位=%dms P90=%dms 最大=%dms 每轮评估≈%.0f币 全池%d币折算≈%.1fs",
-		n, med, p90, mx, perCycle, total, cover))
+	e.addLog(fmt.Sprintf("[扫描耗时] 近5分钟 轮次=%d 周期≈%.0fms 扫描中位=%dms P90=%dms 最大=%dms 每轮评估≈%.0f币 全池%d币一圈≈%.1fs",
+		n, cycleMs, med, p90, mx, perCycle, total, cover))
 }
 
 // === [2026-10-01 P0-3 关停竞态] 全局 stop 位 ===
