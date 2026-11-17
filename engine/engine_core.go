@@ -9,11 +9,64 @@ import (
 	"quant-engine/signal"
 	"quant-engine/trade"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+// === [2026-11-18 扫描耗时观测] ===
+//
+// 旧的 `if scanMs > 5000 {}` 是**空块**: 慢扫描从来没有日志, 想估"扫完全池要多久"
+// 只能靠"5分钟评估次数 ÷ 每批币数"反推, 误差来源多且不可验证。
+//
+// 这里每轮把 scanMs 收进样本, 随 5 分钟摘要多打一条 [扫描耗时] 分布。
+// 纯观测: 不参与任何决策, 不改动既有 [扫描摘要] 行格式 —— 前端 v2/app.js 的
+// RE_FUNNEL、tools/logsite.py、Kali 采集端的正则都按原格式解析, 不能动。
+var scanDurSamples struct {
+	mu   sync.Mutex
+	durs []int64
+}
+
+func recordScanMs(ms int64) {
+	scanDurSamples.mu.Lock()
+	if len(scanDurSamples.durs) < 10000 { // 防御: 5分钟内最多 150 轮, 给足余量
+		scanDurSamples.durs = append(scanDurSamples.durs, ms)
+	}
+	scanDurSamples.mu.Unlock()
+}
+
+func takeScanMs() []int64 {
+	scanDurSamples.mu.Lock()
+	d := scanDurSamples.durs
+	scanDurSamples.durs = nil
+	scanDurSamples.mu.Unlock()
+	return d
+}
+
+// reportScanDur 打近5分钟每轮扫描耗时分布, 并折算"扫完全池需要多久"。
+func (e *Engine) reportScanDur(evalCount int64) {
+	d := takeScanMs()
+	if len(d) == 0 {
+		return
+	}
+	sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
+	n := len(d)
+	med := d[n/2]
+	p90 := d[int(float64(n)*0.9)]
+	mx := d[n-1]
+	perCycle := float64(evalCount) / float64(n) // 每轮评估币数
+	e.mu.RLock()
+	total := len(e.symbols)
+	e.mu.RUnlock()
+	cover := 0.0
+	if perCycle > 0 && total > 0 {
+		cover = float64(total) / perCycle * float64(med) / 1000.0
+	}
+	e.addLog(fmt.Sprintf("[扫描耗时] 近5分钟 轮次=%d 中位=%dms P90=%dms 最大=%dms 每轮评估≈%.0f币 全池%d币折算≈%.1fs",
+		n, med, p90, mx, perCycle, total, cover))
+}
 
 // === [2026-10-01 P0-3 关停竞态] 全局 stop 位 ===
 //
@@ -823,6 +876,7 @@ func (e *Engine) mainLoop() {
 		e.scanCycle()
 		atomic.StoreInt32(&e._scanning, 0)
 		scanMs := time.Since(t0).Milliseconds()
+		recordScanMs(scanMs) // [2026-11-18] 收样本, 每5分钟随摘要打一条分布
 
 		// 监控告警检查（同步，轻量操作）
 		if e.monitor != nil {
@@ -914,6 +968,8 @@ func (e *Engine) mainLoop() {
 				e.addLog(fmt.Sprintf("[扫描摘要] 近5分钟 0 次ML推理 | 漏斗 评估=%d 出信号=%d 价跳=%d 4h缺=%d 5m旧=%d 4h旧=%d 冷却=%d 信号冷却=%d 持仓=%d（评估=0 且 价跳/冷却 高=价格或冷却问题; 评估高 出信号=0=模型没出分）",
 					_ev, _sg, _ps, _4s, _5st, _4st, _cd, _sc, _hd))
 			}
+			// [2026-11-18] 同一窗口打一条扫描耗时分布(独立行, 不改上面摘要的格式)
+			e.reportScanDur(_ev)
 		}
 
 		// [2026-09-13 P1-1] 4H缓存刷新改时间驱动(每10分钟): 4H K线 4h 收一根, 10min 足够
@@ -1078,8 +1134,6 @@ func (e *Engine) mainLoop() {
 			}()
 		}
 
-		if scanMs > 5000 {
-		}
 		time.Sleep(2 * time.Second)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -41,6 +42,13 @@ func pythonwPath() string {
 //	已在跑则新拉的实例秒退, 引擎重启无重复。看门狗检测到引擎进程消失后自毁,
 //	与引擎同生命周期。失败只记日志, 绝不阻塞引擎启动(看门狗是锦上添花, 不是依赖)。
 func startProxyWatchdog() {
+	// [2026-11-18 Linux 移植] 看门狗是给家里 FlClash 代理用的, VPS 直连没有代理可看。
+	// 之前靠 QUANT_WATCHDOG_PY 指向不存在的路径让它跳过, 但每次要打 2 条 WARN,
+	// 心跳协程每 60s 又来一遍 -> 一天约 2900 行垃圾。这里按平台直接短路。
+	// Windows 上 GOOS=="windows", 本判断恒为 false, 行为与改前完全一致。
+	if runtime.GOOS != "windows" {
+		return
+	}
 	script := watchdogScriptPath()
 	py := pythonwPath() // [2026-09-29] 隐藏运行: 日志经 /api/watchdog/log 并入引擎日志流, 不开独立窗口
 	if _, err := os.Stat(py); err != nil {
@@ -65,6 +73,11 @@ func startProxyWatchdog() {
 // 补拉由单实例锁去重; 10分钟内最多补拉一次防风暴; 引擎退出则本协程随之终止(生命周期不变)。
 // [2026-10-01] wd.hb 位置跟看门狗脚本目录走(同 QUANT_WATCHDOG_PY), 不再写死。
 func watchdogHeartbeat() {
+	// [2026-11-18 Linux 移植] 非 Windows 直接退出整条协程: 没有代理可看, 也不该再打
+	// "心跳缺失"刷屏。Windows 上本判断恒为 false, 行为不变。
+	if runtime.GOOS != "windows" {
+		return
+	}
 	lastSpawn := time.Time{}
 	for range time.Tick(60 * time.Second) {
 		hb := filepath.Join(filepath.Dir(watchdogScriptPath()), "wd.hb")
