@@ -1517,16 +1517,21 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				//   而策略 EV 仅 +0.20~0.27%/笔 -> 一笔恶性成交吃掉 2~9 笔利润。
 				// 现有保护只有"点差"(spread), 管的是盘口宽窄, 管不到"价格已经跑掉"。
 				// 阈值 MAX_DEV_PCT(默认0.5%, 设0关闭)。
-				if md := envFloat("MAX_DEV_PCT", 0.5); md > 0 && currentPrice > 0 {
-					var devPct float64
-					if sig.Direction == "buy" {
-						devPct = (a/currentPrice - 1) * 100 // 市价高于信号价(买贵了)
-					} else {
-						devPct = (1 - b/currentPrice) * 100 // 市价低于信号价(卖便宜了)
-					}
+				//
+				// [2026-11-20 基准价修复] 旧实现拿 currentPrice(=信号那一刻的实时价)当基准,
+				//   而实时价与盘口永远几乎相等 → devPct≈0, 这道闸从上线起就没触发过(等于没装)。
+				//   改用 sig.RefPx = v2_bridge 注入的「最后已收盘 Close」, 那才是"信号算在哪根上"。
+				//   证据(11-19 实盘 SHLD): 17:02:35 用收盘价 59.02 算出 p=0.0947 出信号,
+				//   但那一刻实时价已跌到 57.93、最终成交 57.86 —— 偏离 1.97% 却被放行,
+				//   该笔最后 -2.31U。今日 172 条 [信号] 里不利方向偏离 >0.5% 只有 10 条(5.8%),
+				//   拦截代价在单量噪音内。
+				//   回退开关: MAX_DEV_REF=live 恢复旧行为(拿实时价当基准), 无需改代码。
+				refPx := maxDevRefPx(sig.RefPx, currentPrice, os.Getenv("MAX_DEV_REF"))
+				if md := envFloat("MAX_DEV_PCT", 0.5); md > 0 && refPx > 0 {
+					devPct := devFromRefPx(sig.Direction, b, a, refPx)
 					if devPct > md {
-						return out, fmt.Errorf("盘口已偏离信号价 %.3f%% > %.2f%%: %s (放弃不追价)",
-							devPct, md, sig.Symbol)
+						return out, fmt.Errorf("盘口已偏离信号基准 %.3f%% > %.2f%%: %s (基准=已收盘Close %.8g, 放弃不追价)",
+							devPct, md, sig.Symbol, refPx)
 					}
 				}
 				// tickSz 用于外侧挂单对齐最小价格精度（避免 51000 px error）
