@@ -568,6 +568,46 @@ func main() {
 	logInfo("main", "前端页面: http://localhost:8081")
 	logInfo("main", "WebSocket: ws://localhost:8081/ws")
 
+	// [2026-11-19] AUTO_START=1: 进程就绪后自动拉起交易主循环。
+	//
+	//   背景: systemctl restart / 双击 exe 只拉起**进程**; 行情订阅与主循环挂在
+	//   eng.Start() 里, 由前端 /api/autotrade/start 触发。少了这一步, 进程 active、
+	//   协程只有十几个、面板显示"已停止", 长时间空转不交易 —— 11-10 本机、
+	//   11-19 两次部署已踩三次。systemd 的 ExecStartPost 方案会阻塞启动
+	//   (脚本最坏 120s > 默认 TimeoutStartSec 90s, 直接把 unit 打成 failed),
+	//   故改为引擎自调用同一 HTTP 接口: 复用全部解析/白名单/降级逻辑, 无副作用。
+	//
+	//   重试 90 次 × 2s = 3 分钟(4H 预热与缓存加载期间接口可能尚未就绪)。
+	if cfg.AutoStart || os.Getenv("AUTO_START") == "1" {
+		go func() {
+			client := &http.Client{Timeout: 5 * time.Second}
+			for i := 0; i < 90; i++ {
+				time.Sleep(2 * time.Second)
+				req, rerr := http.NewRequest("POST", "http://127.0.0.1:8081/api/autotrade/start", strings.NewReader("{}"))
+				if rerr != nil {
+					continue
+				}
+				req.Header.Set("Content-Type", "application/json")
+				resp, derr := client.Do(req)
+				if derr != nil {
+					continue
+				}
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					logInfo("main", "[AUTO_START] 已自动启动交易主循环 (第%d次尝试, resp=%s)", i+1, strings.TrimSpace(string(body)))
+					return
+				}
+				if resp.StatusCode == http.StatusBadRequest {
+					// 参数解析失败等 4xx 不是"没就绪", 重试无意义
+					logWarn("main", "[AUTO_START] 启动接口返回 %d: %s (停止重试)", resp.StatusCode, strings.TrimSpace(string(body)))
+					return
+				}
+			}
+			logWarn("main", "[AUTO_START] 重试 90 次仍未启动主循环, 需手动 POST /api/autotrade/start")
+		}()
+	}
+
 	// 自动打开浏览器
 	go func() {
 		time.Sleep(500 * time.Millisecond)

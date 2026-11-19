@@ -64,6 +64,13 @@ type Config struct {
 	// ObserveOnly [2026-10-24] 观察模式: true = 只打日志(满足全部开仓条件时打 🟢🟢), 不实际开仓/不平仓;
 	//   保护单(OCO)识别与挂单照常, OKX 侧 OCO 触发后的记账照常。用于实盘验证期零风险核对信号。
 	ObserveOnly bool `json:"observe_only"`
+	// AutoStart [2026-11-19] 进程就绪后自动调用 /api/autotrade/start 拉起交易主循环。
+	//   背景: 只拉起**进程**不会开始扫描下单 —— 行情 WS 与主循环挂在 eng.Start() 里,
+	//   由该接口触发。少了这一步, 进程 active 但 running=false、协程只剩十几个,
+	//   面板显示"已停止", 长时间空转不交易(11-10 本机 + 11-19 两次部署已踩三次)。
+	//   放在 config 而不是环境变量: 跟着 config.json 走, 换机器/发买家都带着,
+	//   不会因为忘了设 AUTO_START 就静默不交易。环境变量 AUTO_START=1 仍可强制打开。
+	AutoStart bool `json:"auto_start"`
 	// ShadowStartEquity [2026-10-26] 影子账户启动资金(U)。影子不读真实权益, 用自己的资金曲线滚:
 	//   0/缺省 = 100U。仓位/保证金/最强风险闸全部按这条曲线算, 与真账户完全隔离。
 	ShadowStartEquity  float64 `json:"shadow_start_equity"`
