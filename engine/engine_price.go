@@ -132,8 +132,14 @@ func (e *Engine) checkL1Stops() {
 			e.addLog(fmt.Sprintf("[监控] %s %s 入%s 现%s 盈亏%.2f%% 最高%.2f%% 持仓%.0f分 SL=%s TP=%s",
 				sym, posCopy.Side, priceStr(posCopy.EntryPrice), priceStr(md.Price), pnl*100, posCopy.HighestPnl, holdMin, priceStr(posCopy.StopLoss), priceStr(posCopy.TakeProfit)))
 		}
-		// 统一走checkPositionPrice（止损/止盈/盈利保护）
-		e.checkPositionPrice(&posCopy, md.Price)
+		// [2026-11-19 价源分离] 止损判定继续用 md.Price(=markPx, 对齐 OCO slTriggerPxType=mark),
+		// TRAIL/止盈改用 WS 最新成交价 last(对齐市价平仓成交价与 OCO tpTriggerPxType=last,
+		// 并与影子仓同口径)。WS 价取不到时回退 md.Price, 不阻塞监控。
+		trailPx := md.Price
+		if ws := e.freshPrice(sym); ws != nil && ws.Price > 0 {
+			trailPx = ws.Price
+		}
+		e.checkPositionPriceEx(&posCopy, md.Price, trailPx, trailPx)
 	}
 }
 

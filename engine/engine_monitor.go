@@ -72,7 +72,23 @@ func max(a, b int) int {
 }
 
 // checkPositionPrice 检查单个持仓的价格（WS回调驱动，毫秒级）
+// [2026-11-19 价源分离] 兼容入口: WS 路径三个价同源(都是 last), 与拆分前逐位一致。
 func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
+	e.checkPositionPriceEx(pos, price, price, price)
+}
+
+// checkPositionPriceEx 价源分离版 —— 三条出场判定的价格基准各不相同:
+//
+//	px      止损判定 + 浮盈展示基准。实盘传 OKX markPx, 对齐 OCO slTriggerPxType="mark"
+//	        (标记价平滑, 不会被薄盘一笔单打穿)。
+//	trailPx TRAIL 判定价。传 WS 最新成交价 last, 对齐市价平仓的真实成交价,
+//	        并与影子仓(纯 last)保持同一口径 —— 否则影子账本无法验证实盘行为。
+//	tpPx    止盈判定价。传 WS last, 对齐 OCO tpTriggerPxType="last"。
+//
+// 为什么必须分离(2026-11-19 UVXY 实盘证据): 同一秒 mark=20.46(浮盈0.81%) 与 last=20.36
+// (浮盈1.25%) 相差 0.49%, 薄盘美股代币上两价源常态差 0.3-0.5%。混用会让"该不该启动
+// TRAIL"由两条路径竞争决定(WS 每秒多次 vs 定时轮30秒一次), 且实盘/影子/回测三方不可比。
+func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx float64) {
 	// [2026-09-29 UNH幽灵止盈修复] 未成交的限价挂单记录不是持仓, 一律不监控:
 	//   OpenPosition 挂单瞬间就写 positions 记录(Filled=false, 先占仓位数防重复开仓)。
 	//   若不拦截, 监控拿信号价当入场价算 pnl, TP 微距(UNH TP仅0.2%)被普通波动穿过
@@ -91,7 +107,7 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 		//   TRAIL 救不了"; 实际它和 POET(真实峰值 +1.92%) 都在 TRAIL 的 1.5% 启动线之上。
 		sp := 0.0
 		if pos.EntryPrice > 0 {
-			sp = (price/pos.EntryPrice - 1) * 100
+			sp = (trailPx/pos.EntryPrice - 1) * 100
 			if pos.Side == "sell" {
 				sp = -sp
 			}
@@ -105,22 +121,22 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 			}
 		}
 		// [2026-10-26] 出场判定统一走 trade.ShadowTryExit(触发价/跳空/数据缺口口径唯一真源)
-		if e.executor.ShadowTryExit(pos, price) {
+		if e.executor.ShadowTryExit(pos, trailPx) {
 			return
 		}
 		// [TRAIL 2026-10-28] 影子仓同样走追踪止损。
 		//   顺序必须放在 SL/TP 之后: 实盘是 OKX OCO 服务端先触发 SL/TP、本地 TRAIL 后判;
 		//   影子若先判 TRAIL, 同一笔单会在影子/实盘以不同原因、不同价位出场,
 		//   影子账本立刻失去验证实盘的价值。
-		if lvl, hit, justArmed, ok := e.trailStep(pos, price); ok {
+		if lvl, hit, justArmed, ok := e.trailStep(pos, trailPx); ok {
 			if justArmed {
 				e.addLog(fmt.Sprintf("[TRAIL·影子] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f",
 					pos.Symbol, sp, lvl))
 			}
 			if hit {
 				e.addLog(fmt.Sprintf("[TRAIL·影子] %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%%",
-					pos.Symbol, price, lvl, sp))
-				e.executor.ShadowExit(pos.Symbol, "影子TRAIL", price)
+					pos.Symbol, trailPx, lvl, sp))
+				e.executor.ShadowExit(pos.Symbol, "影子TRAIL", trailPx)
 			}
 		}
 		return
@@ -128,9 +144,9 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 
 	pnl := 0.0
 	if pos.Side == "buy" {
-		pnl = (price/pos.EntryPrice - 1)
+		pnl = (px/pos.EntryPrice - 1)
 	} else {
-		pnl = (1 - price/pos.EntryPrice)
+		pnl = (1 - px/pos.EntryPrice)
 	}
 
 	// 正在平仓中的持仓不重复触发止损/止盈（防止并发goroutine重复调用ClosePosition）
@@ -159,8 +175,8 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 	// 止损被永久豁免直到强平（07-30 ACH 实亏 -3.21 就是这么来的）。
 	if pos.PinProtectedCount > 0 {
 		crossed := pos.StopLoss > 0 &&
-			((pos.Side == "buy" && price <= pos.StopLoss) ||
-				(pos.Side == "sell" && price >= pos.StopLoss))
+			((pos.Side == "buy" && px <= pos.StopLoss) ||
+				(pos.Side == "sell" && px >= pos.StopLoss))
 		if !crossed {
 			return
 		}
@@ -173,15 +189,24 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 	//   放在插针保护之后: 插针保护生效期间(价格未越止损线)整体 return, TRAIL 同步暂停, 语义一致。
 	//   与影子仓共用 e.trailStep 同一份实现, 禁止两处各写一套(必然漂移)。
 	//   默认 0=关闭, 不改变现役行为。
-	if lvl, hit, justArmed, ok := e.trailStep(pos, price); ok {
+	// [2026-11-19 价源分离] TRAIL 判定与日志一律用 trailPx(last), 不用 px(markPx)。
+	trailPnl := 0.0
+	if pos.EntryPrice > 0 {
+		if pos.Side == "buy" {
+			trailPnl = trailPx/pos.EntryPrice - 1
+		} else {
+			trailPnl = 1 - trailPx/pos.EntryPrice
+		}
+	}
+	if lvl, hit, justArmed, ok := e.trailStep(pos, trailPx); ok {
 		if justArmed {
-			e.addLog(fmt.Sprintf("[TRAIL] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f",
-				pos.Symbol, pnl*100, lvl))
+			e.addLog(fmt.Sprintf("[TRAIL] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f px_src=last",
+				pos.Symbol, trailPnl*100, lvl))
 		}
 		if hit {
 			e.executor.UpdateLastPPLog(pos.Symbol)
 			e.addLog(fmt.Sprintf("[TRAIL] %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%%",
-				pos.Symbol, price, lvl, pnl*100))
+				pos.Symbol, trailPx, lvl, trailPnl*100))
 			go e.executor.ClosePosition(pos.Symbol, "TRAIL")
 			return
 		}
@@ -196,7 +221,7 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 	//   并打一条 log, PONS 那笔因此刷了几十条/秒 —— 既淹没引擎日志(排查全靠它)、又白耗 API 配额。
 	//   同时: 确认 OCO 已触发后触发一次 SyncFromOKX, 让该仓位走"OKX端已被平(补记)"流程清掉,
 	//   否则它会一直挂在内存里被反复检查。
-	if pos.TakeProfit > 0 && pos.Side == "buy" && price >= pos.TakeProfit {
+	if pos.TakeProfit > 0 && pos.Side == "buy" && tpPx >= pos.TakeProfit {
 		if time.Since(pos.LastPPLog) <= 30*time.Second {
 			return // 节流窗口内: 不重复查REST/不刷屏, 也不本地平仓(避免51023)
 		}
@@ -207,11 +232,11 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 			go e.executor.SyncFromOKX()
 			return
 		}
-		e.addLog(fmt.Sprintf("[L1止盈] %s price=%.4f tp=%.4f pnl=%.2f%%", pos.Symbol, price, pos.TakeProfit, pnl*100))
+		e.addLog(fmt.Sprintf("[L1止盈] %s price=%.4f tp=%.4f pnl=%.2f%%", pos.Symbol, tpPx, pos.TakeProfit, pnl*100))
 		go e.executor.ClosePosition(pos.Symbol, "L1止盈")
 		return
 	}
-	if pos.TakeProfit > 0 && pos.Side == "sell" && price <= pos.TakeProfit {
+	if pos.TakeProfit > 0 && pos.Side == "sell" && tpPx <= pos.TakeProfit {
 		if time.Since(pos.LastPPLog) <= 30*time.Second {
 			return // [2026-09-13] 同上节流
 		}
@@ -221,7 +246,7 @@ func (e *Engine) checkPositionPrice(pos *trade.Position, price float64) {
 			go e.executor.SyncFromOKX()
 			return
 		}
-		e.addLog(fmt.Sprintf("[L1止盈] %s price=%.4f tp=%.4f pnl=%.2f%%", pos.Symbol, price, pos.TakeProfit, pnl*100))
+		e.addLog(fmt.Sprintf("[L1止盈] %s price=%.4f tp=%.4f pnl=%.2f%%", pos.Symbol, tpPx, pos.TakeProfit, pnl*100))
 		go e.executor.ClosePosition(pos.Symbol, "L1止盈")
 		return
 	}

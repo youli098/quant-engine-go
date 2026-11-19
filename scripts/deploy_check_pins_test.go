@@ -36,17 +36,20 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 	for _, pin := range []string{
 		`func \(c \*Client\) PlaceOrderIOCWithID`, // 开盘单可注入clOrdID
 		`func \(c \*Client\) GetOrderByClOrdID`,   // 查实三态
-		`func IsDupClOrdID\(err error\) bool`,    // 幂等去重分类
-		`if a == b \{\s*return false, false`,     // inHours a==b fail-closed
-		`champion_note 内文 tp16/TP12 是过时口径`, // docs 陈旧项①
-		`镜像断裂`,                                // docs 陈旧项②
-		`func TrailArmForScore`,                   // [11-07 p分层] 逻辑唯一出处
-		`if pos\.TrailArmPct > 0`,                 // [11-07 p分层] trailStep 本仓档覆盖
-		`risk.TRAIL_P_SPLIT=0.32`,                 // [11-07 p分层] 阈值钉
-		`gates.short_pump_mom24_pct=45.0`,         // [11-07] 拉盘闸改回45钉
-		`risk.ATR_MIN_STOCK=0.2`,                 // [11-12] 美股代币独立 ATR 地板
-		`risk\.IsStockToken\(c\.symbol\)`,        // [11-12] ATR 分币类接线
-		`MaxCorrelation:\s+0\.85,`,              // [11-12] 相关性闸 0.70->0.85
+		`func IsDupClOrdID\(err error\) bool`,     // 幂等去重分类
+		`if a == b \{\s*return false, false`,      // inHours a==b fail-closed
+		`champion_note 内文 tp16/TP12 是过时口径`,        // docs 陈旧项①
+		`镜像断裂`,                                                             // docs 陈旧项②
+		`func TrailArmForScore`,                                            // [11-07 p分层] 逻辑唯一出处
+		`if pos\.TrailArmPct > 0`,                                          // [11-07 p分层] trailStep 本仓档覆盖
+		`risk.TRAIL_P_SPLIT=0.32`,                                          // [11-07 p分层] 阈值钉
+		`gates.short_pump_mom24_pct=45.0`,                                  // [11-07] 拉盘闸改回45钉
+		`risk.ATR_MIN_STOCK=0.2`,                                           // [11-12] 美股代币独立 ATR 地板
+		`risk\.IsStockToken\(c\.symbol\)`,                                  // [11-12] ATR 分币类接线
+		`MaxCorrelation:\s+0\.85,`,                                         // [11-12] 相关性闸 0.70->0.85
+		`e\.trailStep\(pos, trailPx\)`,                                     // [11-19] TRAIL 价源=WS last
+		`pos\.Side == "buy" && px <= pos\.StopLoss`,                        // [11-19] 止损判定仍用 markPx
+		`e\.checkPositionPriceEx\(&posCopy, md\.Price, trailPx, trailPx\)`, // [11-19] 三价接线
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)
