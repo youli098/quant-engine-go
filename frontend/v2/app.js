@@ -283,7 +283,9 @@ function renderKPI() {
     $('k4Label').textContent = '总余额 / 可用';
     $('realEq').textContent = money(cashBal, 2);
     $('realEq').className = 'kpi-value';
-    $('k4Sub').innerHTML = `可用 ${money(avail, 2)} · 占用 ${money(realMargin, 2)}`;
+    // 卡4 不再重复卡1/卡3 已有的「可用/占用」, 改成保证金率(占用/权益), 一眼看风险占用
+    const mrate = (rep.equity > 0) ? (realMargin / rep.equity * 100) : 0;
+    $('k4Sub').innerHTML = `占用 ${money(realMargin, 2)} · 保证金率 ${mrate.toFixed(1)}%`;
   }
 
   if (state._syncView) state._syncView();
