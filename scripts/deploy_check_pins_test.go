@@ -55,6 +55,11 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`TrailBest:\s+trailBest`,                                           // [11-20] 恢复仓接线
 		`rec\.TrailBest, rec\.TrailArmed, rec\.TrailArmPct = old\.`,        // [11-20] 覆盖时继承
 		`e\.executor\.SaveTrailState\(pos\.Symbol, best, true, tArm\)`,     // [11-20] trailStep 落盘
+		`func \(e \*Executor\) SaveHighestPnl`,                             // [11-20] 最高浮盈落盘
+		`func \(e \*Executor\) LoadHighestPnl`,                             // [11-20] 最高浮盈读回
+		`highestPnl, highOK := e\.LoadHighestPnl`,                          // [11-20] 恢复仓接线
+		`priceStr\(posCopy\.EntryPrice\), priceStr\(trailPx\)`,             // [11-20] 监控行 last 口径
+		`highNew-pos\.HighestPnl >= 0\.1`,                                  // [11-20] 节流 0.1pp
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)

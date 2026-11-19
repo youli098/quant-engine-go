@@ -68,6 +68,61 @@ func TestTrailState_实盘仓跨重启持久化(t *testing.T) {
 	}
 }
 
+// TestHighestPnl_最高浮盈跨重启_单调且不干扰TRAIL状态 [2026-11-20]
+// 监控行「最高X%」重启归零会让用户误判(11-19 三仓全报 0.00%), 且必须与 TRAIL 判定
+// 同口径(last), 否则又会出现「最高0.86% 却 1.25% 启动 TRAIL」。
+func TestHighestPnl_最高浮盈跨重启_单调且不干扰TRAIL状态(t *testing.T) {
+	e := &Executor{}
+	t.Cleanup(func() { _ = os.Remove(e.posStopsPath()) })
+	now := time.Now()
+
+	e.SavePosStops("Z-USDT-SWAP", 1.12, 0.48)
+
+	// 单调: 只记创新高
+	e.SaveHighestPnl("Z-USDT-SWAP", 0.5)
+	if v, ok := e.LoadHighestPnl("Z-USDT-SWAP", now); !ok || math.Abs(v-0.5) > 1e-9 {
+		t.Fatalf("首次落盘失败 v=%v ok=%v", v, ok)
+	}
+	e.SaveHighestPnl("Z-USDT-SWAP", 0.3) // 回撤值不许覆盖
+	if v, _ := e.LoadHighestPnl("Z-USDT-SWAP", now); math.Abs(v-0.5) > 1e-9 {
+		t.Fatalf("回撤值不该覆盖新高 v=%v", v)
+	}
+	e.SaveHighestPnl("Z-USDT-SWAP", 1.2) // 新高覆盖
+	if v, _ := e.LoadHighestPnl("Z-USDT-SWAP", now); math.Abs(v-1.2) > 1e-9 {
+		t.Fatalf("新高覆盖失败 v=%v", v)
+	}
+
+	// 与 TRAIL 字段互不干扰: 写 TRAIL 状态不许把 HighestPnl 冲掉, 反之亦然
+	e.SaveTrailState("Z-USDT-SWAP", 0.98, true, 1.25)
+	if v, _ := e.LoadHighestPnl("Z-USDT-SWAP", now); math.Abs(v-1.2) > 1e-9 {
+		t.Fatalf("SaveTrailState 冲掉了 HighestPnl v=%v", v)
+	}
+	if b, a, _, ok := e.LoadTrailState("Z-USDT-SWAP", now); !ok || !a || math.Abs(b-0.98) > 1e-9 {
+		t.Fatalf("TRAIL 状态被 HighestPnl 冲掉 b=%v a=%v ok=%v", b, a, ok)
+	}
+
+	// OCO 补挂覆盖时两者都要继承
+	e.SavePosStops("Z-USDT-SWAP", 1.15, 0.45)
+	if v, _ := e.LoadHighestPnl("Z-USDT-SWAP", now); math.Abs(v-1.2) > 1e-9 {
+		t.Fatalf("SavePosStops 覆盖冲掉了 HighestPnl v=%v", v)
+	}
+
+	// 串仓防线同口径
+	if _, ok := e.LoadHighestPnl("Z-USDT-SWAP", now.Add(2*time.Hour)); ok {
+		t.Fatal("超30min偏差应拒绝(串仓)")
+	}
+	// 无基础记录不新建
+	e.SaveHighestPnl("NOPE-USDT-SWAP", 1.0)
+	if _, ok := e.LoadHighestPnl("NOPE-USDT-SWAP", now); ok {
+		t.Fatal("无 SL/TP 记录时不应新建")
+	}
+	// 清除后不可读
+	e.ClearPosStops("Z-USDT-SWAP")
+	if _, ok := e.LoadHighestPnl("Z-USDT-SWAP", now); ok {
+		t.Fatal("清除后不应读到 HighestPnl")
+	}
+}
+
 // TestTrailState_旧文件向后兼容 —— 线上存量 pos_stops 文件只有 sl/tp/ts,
 // 反序列化不得报错, TRAIL 读回 ok=false, SL/TP 行为逐位不变。
 func TestTrailState_旧文件向后兼容(t *testing.T) {

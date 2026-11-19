@@ -5764,6 +5764,11 @@ func (e *Executor) syncFromOKXOnce() error {
 			logInfo("executor", "[同步] %s 追踪止损状态恢复 best=%.6g armed=%v armPct=%.2f%% (pos_stops)",
 				p.Symbol, trailBest, trailArmed, trailArmPct)
 		}
+		// [2026-11-20] 最高浮盈同样跨重启(last 口径), 否则监控行「最高0.00%」误导判断。
+		highestPnl, highOK := e.LoadHighestPnl(p.Symbol, entryTime)
+		if highOK {
+			logInfo("executor", "[同步] %s 最高浮盈恢复 %.2f%% (pos_stops)", p.Symbol, highestPnl)
+		}
 		newPos := &Position{
 			Symbol:          p.Symbol,
 			Side:            side,
@@ -5783,6 +5788,7 @@ func (e *Executor) syncFromOKXOnce() error {
 			TrailBest:       trailBest,
 			TrailArmed:      trailArmed,
 			TrailArmPct:     trailArmPct,
+			HighestPnl:      highestPnl,
 		}
 		e.positions[p.Symbol] = newPos
 		e.noPosRounds[p.Symbol] = 0 // 新记录从首轮重新数(防旧计数让幽灵清理单轮误删)

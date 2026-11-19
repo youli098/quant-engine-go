@@ -34,6 +34,10 @@ type stopsRec struct {
 	TrailBest   float64 `json:"trail_best,omitempty"`
 	TrailArmed  bool    `json:"trail_armed,omitempty"`
 	TrailArmPct float64 `json:"trail_arm_pct,omitempty"`
+	// [2026-11-20] 最高浮盈%(last 口径, 与监控行「现」和 TRAIL best 同源)。
+	// 只用于日志展示, 但重启归零会让「最高X%」误导判断 —— 11-19 首日重启 10 次,
+	// 三个仓全报「最高0.00%」, 与 TRAIL 实际 best 对不上。
+	HighestPnl float64 `json:"highest_pnl,omitempty"`
 }
 
 var posStopsMu sync.Mutex
@@ -70,6 +74,7 @@ func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
 	// 串仓防线: 旧记录落盘距今 >30min 不继承(可能属于上一个同币仓位)。
 	if old.SL > 0 && math.Abs(float64(old.Ts-time.Now().Unix())) <= posStopsMaxSkewSec {
 		rec.TrailBest, rec.TrailArmed, rec.TrailArmPct = old.TrailBest, old.TrailArmed, old.TrailArmPct
+		rec.HighestPnl = old.HighestPnl
 	}
 	m[symbol] = rec
 	e.savePosStopsLocked(m)
@@ -116,6 +121,46 @@ func (e *Executor) LoadTrailState(symbol string, filledAt time.Time) (best float
 		return 0, false, 0, false
 	}
 	return r.TrailBest, true, r.TrailArmPct, true
+}
+
+// SaveHighestPnl 落盘最高浮盈%(last 口径)。
+// 调用方负责节流(创新高且比上次落盘值高 >=0.1pp): 本函数只做「单调 + 只更新已有记录」。
+// [2026-11-20] 动机: HighestPnl 只在内存, 重启归零 → 监控行「最高0.00%」与 TRAIL 实际
+// best 对不上(11-19 首日重启 10 次, 三个仓全报 0.00%)。
+func (e *Executor) SaveHighestPnl(symbol string, pnlPct float64) {
+	if e == nil || symbol == "" || pnlPct <= 0 {
+		return
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	m := e.loadPosStopsLocked()
+	r, ok := m[symbol]
+	if !ok || r.SL <= 0 {
+		return
+	}
+	if pnlPct <= r.HighestPnl {
+		return // 只记创新高(单调不减)
+	}
+	r.HighestPnl = pnlPct
+	m[symbol] = r
+	e.savePosStopsLocked(m)
+}
+
+// LoadHighestPnl 读回最高浮盈%。串仓口径与 LoadPosStopsAt 完全一致。
+func (e *Executor) LoadHighestPnl(symbol string, filledAt time.Time) (pnlPct float64, ok bool) {
+	if e == nil || symbol == "" {
+		return 0, false
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	r, exists := e.loadPosStopsLocked()[symbol]
+	if !exists || r.HighestPnl <= 0 {
+		return 0, false
+	}
+	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+		return 0, false
+	}
+	return r.HighestPnl, true
 }
 
 // LoadPosStopsAt 按开仓时刻读回原止损止盈。

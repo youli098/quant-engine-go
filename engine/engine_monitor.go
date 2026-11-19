@@ -148,6 +148,17 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 	} else {
 		pnl = (1 - px/pos.EntryPrice)
 	}
+	// [2026-11-20] 浮盈的 last 口径: 监控展示、HighestPnl、TRAIL 判定三方同源。
+	// px(markPx) 口径的 pnl 只用于止损/止盈日志 —— 薄盘美股代币上两者能差 0.5%
+	// (11-19 UVXY 同一秒 mark 0.81% vs last 1.25%)。
+	trailPnl := 0.0
+	if pos.EntryPrice > 0 {
+		if pos.Side == "buy" {
+			trailPnl = trailPx/pos.EntryPrice - 1
+		} else {
+			trailPnl = 1 - trailPx/pos.EntryPrice
+		}
+	}
 
 	// 正在平仓中的持仓不重复触发止损/止盈（防止并发goroutine重复调用ClosePosition）
 	// [Fix10] 用executor.IsClosing()读原始position的Closing标志，而非副本（副本可能过时）
@@ -163,12 +174,22 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 	//   quant-v2 判死清单含盈利回撤保护, exp179 后出场口径回归回测三条)。
 	// 出场只剩: SL(OKX OCO服务端+插针放行) / TP(OCO+L1兜底) / 超时(CheckPositions兜底, 已补读 MAX_HOLD_MIN)。
 	// HighestPnl 保留: 持仓明细日志(engine.go)用它展示峰值浮盈。
+	// [2026-11-20] 改用 last 口径(trailPnl): 与监控行「现」和 TRAIL best 同源,
+	// 否则又会出现"最高0.86% 却在 1.25% 启动 TRAIL"的自相矛盾(11-19 UVXY)。
+	// 创新高且比上次落盘值高 >=0.1pp 才写盘 —— WS 每秒多次, 不节流会打爆磁盘。
+	highUpdated := false
+	highNew := 0.0
 	e.executor.UpdatePositionField(pos.Symbol, func(p *trade.Position) {
-		pnlPct := pnl * 100
+		pnlPct := trailPnl * 100
 		if pnlPct > p.HighestPnl {
 			p.HighestPnl = pnlPct
+			highUpdated = true
+			highNew = pnlPct
 		}
 	})
+	if highUpdated && e.executor != nil && highNew-pos.HighestPnl >= 0.1 {
+		e.executor.SaveHighestPnl(pos.Symbol, highNew)
+	}
 
 	// 插针保护：暂停止损以躲过影线。
 	// 但价格已经越过止损线时必须放行 —— 否则连续急变会让计数器反复续期，
@@ -190,14 +211,6 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 	//   与影子仓共用 e.trailStep 同一份实现, 禁止两处各写一套(必然漂移)。
 	//   默认 0=关闭, 不改变现役行为。
 	// [2026-11-19 价源分离] TRAIL 判定与日志一律用 trailPx(last), 不用 px(markPx)。
-	trailPnl := 0.0
-	if pos.EntryPrice > 0 {
-		if pos.Side == "buy" {
-			trailPnl = trailPx/pos.EntryPrice - 1
-		} else {
-			trailPnl = 1 - trailPx/pos.EntryPrice
-		}
-	}
 	if lvl, hit, justArmed, ok := e.trailStep(pos, trailPx); ok {
 		if justArmed {
 			e.addLog(fmt.Sprintf("[TRAIL] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f px_src=last",

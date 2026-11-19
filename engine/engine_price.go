@@ -120,24 +120,26 @@ func (e *Engine) checkL1Stops() {
 			// WS/REST都无价格: 跳过本轮(不阻塞), OCO在OKX服务端自动止损止盈
 			continue
 		}
+		// [2026-11-19 价源分离] 止损判定继续用 md.Price(=markPx, 对齐 OCO slTriggerPxType=mark),
+		// TRAIL/止盈改用 WS 最新成交价 last(对齐市价平仓成交价与 OCO tpTriggerPxType=last,
+		// 并与影子仓同口径)。WS 价取不到时回退 md.Price, 不阻塞监控。
+		// 提前到监控行之前取: 监控行的「现」与「最高」也必须用 last, 否则用户看到的是
+		// 标记价口径, 与 TRAIL 实际判定价对不上(11-19 UVXY: 最高0.86% 却 1.25% 启动)。
+		trailPx := md.Price
+		if ws := e.freshPrice(sym); ws != nil && ws.Price > 0 {
+			trailPx = ws.Price
+		}
 		// [2026-09-08] 每30秒输出持仓状态心跳(时间驱动, 原价格驱动周期不定5-18分钟, 用户看不清状态)
 		if monitorDue {
 			pnl := 0.0
 			if posCopy.Side == "buy" {
-				pnl = (md.Price/posCopy.EntryPrice - 1)
+				pnl = (trailPx/posCopy.EntryPrice - 1)
 			} else {
-				pnl = (1 - md.Price/posCopy.EntryPrice)
+				pnl = (1 - trailPx/posCopy.EntryPrice)
 			}
 			holdMin := time.Since(posCopy.EntryTime).Minutes()
 			e.addLog(fmt.Sprintf("[监控] %s %s 入%s 现%s 盈亏%.2f%% 最高%.2f%% 持仓%.0f分 SL=%s TP=%s",
-				sym, posCopy.Side, priceStr(posCopy.EntryPrice), priceStr(md.Price), pnl*100, posCopy.HighestPnl, holdMin, priceStr(posCopy.StopLoss), priceStr(posCopy.TakeProfit)))
-		}
-		// [2026-11-19 价源分离] 止损判定继续用 md.Price(=markPx, 对齐 OCO slTriggerPxType=mark),
-		// TRAIL/止盈改用 WS 最新成交价 last(对齐市价平仓成交价与 OCO tpTriggerPxType=last,
-		// 并与影子仓同口径)。WS 价取不到时回退 md.Price, 不阻塞监控。
-		trailPx := md.Price
-		if ws := e.freshPrice(sym); ws != nil && ws.Price > 0 {
-			trailPx = ws.Price
+				sym, posCopy.Side, priceStr(posCopy.EntryPrice), priceStr(trailPx), pnl*100, posCopy.HighestPnl, holdMin, priceStr(posCopy.StopLoss), priceStr(posCopy.TakeProfit)))
 		}
 		e.checkPositionPriceEx(&posCopy, md.Price, trailPx, trailPx)
 	}
