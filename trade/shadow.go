@@ -443,7 +443,13 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 		e.loadShadowTradesLocked()
 	}
 	// [2026-10-26] 影子持仓跨重启恢复(重启不清床, 与实盘"重启后仓位还在"一致)
-	if !e.shadowPosRestored {
+	// [2026-11-19 P0 实盘幻影仓] 本块原只判 shadowPosRestored, 不看 observeOnly →
+	//   实盘启动时照样把 shadow_state 里的影子仓塞进 e.positions:
+	//   ①床位被幻影占满(实测 4/4 → 永不开新仓, 扫描全部记「满仓」)
+	//   ②监控/超时平仓/保护单会拿这些仓位去对交易所发真单(OKX 上根本没有)
+	//   ③止损/止盈触发时按影子规则平一个不存在的仓
+	//   影子仓只应在观察模式存在 → 加观察模式前置条件。
+	if !e.shadowPosRestored && observeOnly.Load() {
 		e.shadowPosRestored = true
 		if b, err := os.ReadFile(e.shadowStatePath()); err == nil {
 			var st shadowStateJSON
