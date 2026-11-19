@@ -21,6 +21,7 @@ const state = {
   logFilter: 'all',
   logPaused: false,
   reportApiOK: true,
+  reportFailN: 0,
   hist: null,        // 全量成交历史(/hist)
   histMode: false,   // 成交面板是否处于「全部/搜索」模式
   histQ: '',
@@ -147,8 +148,15 @@ function renderHeader() {
   else { o.className = 'badge live'; o.textContent = '实盘 · 真单'; }
 
   const a = $('badgeAcct');
-  a.className = 'badge ghost';
-  a.textContent = (st && st.mode === 'demo') ? 'DEMO 账户' : (st ? 'LIVE 账户' : '—');
+  if (state.reportApiOK === false) {
+    a.className = 'badge bad';
+    a.textContent = '数据延迟×' + (state.reportFailN || 1);
+    a.title = '最近一次 /api/positions 拉取失败, 面板显示的是上一次成功的快照';
+  } else {
+    a.className = 'badge ghost';
+    a.textContent = (st && st.mode === 'demo') ? 'DEMO 账户' : (st ? 'LIVE 账户' : '—');
+    a.title = '';
+  }
 
   // [2026-10-29] 启动请求要 10-20s(updateSymbols 两次 10s 超时), 期间轮询会把按钮重新点亮
   //  -> 用户再点一次就撞 "引擎已在运行"。用 starting 标志把整个等待期锁住。
@@ -647,30 +655,36 @@ async function refreshFast() {
     state.mode = status.mode || '—';
     if (Array.isArray(logs.logs)) state.logs = logs.logs;
 
-    // 持仓/账户: /api/positions(影子+实盘通吃) → /api/shadow(旧) → 日志解析
-    if (state.reportApiOK) {
-      try {
-        state.report = await get('/api/positions');
-        state.shadow = state.report.shadow || state.shadow;
-        state.observe = !!state.report.observeOnly;
-      } catch (e) {
-        state.reportApiOK = false;
-      }
-    }
-    if (!state.reportApiOK && state.shadowApiOK) {
-      try {
-        state.shadow = await get('/api/shadow');
-        state.observe = !!state.shadow.observeOnly;
-        state.report = { observeOnly: state.observe, shadow: state.shadow, positions: state.shadow.positions || [] };
-      } catch (e) {
-        state.shadowApiOK = false;
-      }
-    }
-    if (!state.reportApiOK && !state.shadowApiOK) {
-      state.shadow = shadowFromLogs() || state.shadow;
-      if (state.shadow) {
-        state.observe = state.shadow.n !== undefined;
-        state.report = { observeOnly: state.observe, shadow: state.shadow, positions: state.shadow.positions || [] };
+    // 持仓/账户: 每轮都重试 /api/positions(影子+实盘通吃)。
+    // [2026-11-19 修 BUG] 旧逻辑用 reportApiOK 单向标志: 只要某一次失败(反向代理 502 /
+    //   请求超时 / 引擎重启瞬间) 就永久降级到 /api/shadow, 而实盘模式下影子没有仓位 →
+    //   面板长期显示「0 持仓」, 引擎日志却还在 [监控] 同一个仓。现在改成:
+    //   ① 失败不降级、不覆盖上一次成功的快照(宁可显示旧数据也不显示假的 0)
+    //   ② 只有"从未拿到过快照"时才退化到 /api/shadow
+    //   ③ 连续失败在角标上标出来, 用户能看出是数据延迟不是真没仓
+    try {
+      const rep = await get('/api/positions');
+      state.report = rep;
+      state.reportApiOK = true;
+      state.reportFailN = 0;
+      state.shadow = rep.shadow || state.shadow;
+      state.observe = !!rep.observeOnly;
+    } catch (e) {
+      state.reportApiOK = false;
+      state.reportFailN = (state.reportFailN || 0) + 1;
+      if (!state.report) {
+        try {
+          state.shadow = await get('/api/shadow');
+          state.observe = !!state.shadow.observeOnly;
+          state.report = { observeOnly: state.observe, shadow: state.shadow, positions: state.shadow.positions || [] };
+        } catch (e2) {
+          const sh = shadowFromLogs();
+          if (sh) {
+            state.shadow = sh;
+            state.observe = sh.n !== undefined;
+            state.report = { observeOnly: state.observe, shadow: sh, positions: sh.positions || [] };
+          }
+        }
       }
     }
   } catch (e) {
