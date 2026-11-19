@@ -100,6 +100,51 @@ class H(BaseHTTPRequestHandler):
                        "application/json; charset=utf-8")
 
 
+    def _stats(self, qs):
+        """聚合 PF / 胜率 / 盈亏, 只回几百字节(前端每 60s 拉一次)。
+
+        为什么不在前端算: /hist 全量是 100KB+, 手机走公网每 10s 一拉就是几百 MB/天。
+        src=live 读 trades.db; src=shadow 读影子账本。
+        since 是 exit_time 的日期前缀(YYYY-MM-DD), 空=全期。
+        """
+        src = (qs.get("src") or ["live"])[0]
+        since = (qs.get("since") or [""])[0]
+        pnls = []
+        try:
+            if src == "shadow":
+                with open(CFG["shadow"], encoding="utf-8") as f:
+                    d = json.load(f)
+                for t in (d.get("trades") or []):
+                    if since and str(t.get("exitTime") or "")[:10] < since:
+                        continue
+                    pnls.append(float(t.get("pnlU") or 0.0))
+            else:
+                con = sqlite3.connect("file:%s?mode=ro" % CFG["db"], uri=True, timeout=3)
+                try:
+                    if since:
+                        cur = con.execute(
+                            "SELECT pnl FROM trades WHERE account='live' AND exit_time >= ?", (since,))
+                    else:
+                        cur = con.execute("SELECT pnl FROM trades WHERE account='live'")
+                    pnls = [float(r[0] or 0.0) for r in cur.fetchall()]
+                finally:
+                    con.close()
+        except Exception as e:
+            return self._send(json.dumps({"ok": False, "err": str(e)}, ensure_ascii=False), 500,
+                              "application/json; charset=utf-8")
+        n = len(pnls)
+        wins = sum(1 for v in pnls if v > 0)
+        gp = sum(v for v in pnls if v > 0)
+        gl = -sum(v for v in pnls if v < 0)
+        # PF = 总盈利 / 总亏损。无亏损且有盈利 → 999.99(前端显示 ∞), 全平 → None
+        pf = (gp / gl) if gl > 0 else (None if gp <= 0 else 999.99)
+        self._send(json.dumps({
+            "ok": True, "src": src, "since": since,
+            "n": n, "wins": wins, "losses": n - wins,
+            "wr": (100.0 * wins / n if n else None), "pf": pf,
+            "pnl": gp - gl, "grossProfit": gp, "grossLoss": gl,
+        }, ensure_ascii=False), 200, "application/json; charset=utf-8")
+
     def _hist(self, qs):
         """全量成交: 实盘读 trades.db, 影子读账本 json。板子「全部/搜索」用。"""
         src = (qs.get("src") or ["live"])[0]
@@ -148,6 +193,8 @@ class H(BaseHTTPRequestHandler):
             return self._send(LOGIN, 200)
         if not self._auth_ok(qs):
             return self._send(LOGIN, 200)
+        if u.path == "/stats":
+            return self._stats(qs)
         if u.path == "/hist":
             return self._hist(qs)
         # 首次带 ?k= 进来 → 写 Cookie, 之后 /api/*、/v2/* 都能自动带上

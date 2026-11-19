@@ -28,6 +28,8 @@ const state = {
   logQ: '',
   shadowApiOK: true,
   report: null,
+  liveAgg: null,      // [2026-11-20] 实盘本轮聚合(PF/胜率/收益率): /stats > /hist > /api/trades
+  liveAggAt: 0,       // 上次拉聚合的时间戳(60s 节流)
   starting: false,
   lastLogKey: '',
   lastRender: '',
@@ -69,6 +71,94 @@ const eqPct = (s) => {
   if (s.acctPct != null && isFinite(s.acctPct)) return s.acctPct;
   return null;
 };
+
+/* ---------------- 实盘聚合: PF / 胜率 / 收益率 ---------------- */
+// [2026-11-20] 用户要求面板直接给 pf / 胜率 / 收益率。
+//   旧实现只拿 /api/trades 的 50 笔(后端 handleTradeHistory 硬编码 GetRecentTrades(50))算「本轮」,
+//   超过 50 笔后必然截断失真, 而且完全没有 PF 与账户收益率。
+//   新实现三级数据源: ① /stats(战情板代理直读 trades.db 聚合, 只回几百字节)
+//                     ② /hist(全量 100KB+, 仅 18767 门户有)
+//                     ③ /api/trades(近 50 笔, 近似值, 面板上标出来)
+//   实盘本轮起点 2026-11-19: 之前 9-10 月那 445 笔旧仓与本轮本金无关。
+const LIVE_EPOCH = '2026-11-19';
+
+const finiteOrNull = (v) => (v == null || !isFinite(v)) ? null : Number(v);
+
+// PF 展示: 无亏损且有盈利 → ∞(服务端给 999.99), 无数据 → —
+function pfText(pf) {
+  if (pf == null) return '—';
+  if (pf >= 999) return '∞';
+  return Number(pf).toFixed(2);
+}
+function pfCls(pf) {
+  if (pf == null) return '';
+  return pf >= 1.2 ? 'up' : (pf < 1 ? 'down' : '');
+}
+
+// 逐笔聚合成 PF/胜率/净盈亏 (兼容 /api/trades 的 pnl 与 /hist 的 pnlU 两种字段)
+function aggTrades(list, getPnl) {
+  let n = 0, wins = 0, gp = 0, gl = 0;
+  (list || []).forEach((t) => {
+    const v = getPnl(t);
+    if (!isFinite(v)) return;
+    n++;
+    if (v > 0) { wins++; gp += v; } else if (v < 0) { gl += -v; }
+  });
+  return {
+    n, wins, wr: n ? 100 * wins / n : null,
+    pf: gl > 0 ? gp / gl : (gp > 0 ? 999.99 : null),
+    pnl: gp - gl, gp, gl,
+  };
+}
+
+async function loadLiveAgg() {
+  state.liveAggAt = Date.now();
+  // ① 服务端聚合(主路径)
+  try {
+    const r = await fetch('/stats?src=live&since=' + LIVE_EPOCH, { cache: 'no-store' });
+    if (r.ok) {
+      const j = await r.json();
+      if (j && j.ok && j.n != null) {
+        state.liveAgg = { n: j.n, wins: j.wins, wr: j.wr, pf: j.pf, pnl: j.pnl, gp: j.grossProfit, gl: j.grossLoss, src: 'stats' };
+        renderKPI(); renderTrades();
+        return;
+      }
+    }
+  } catch (e) {}
+  // ② 全量成交(18767 门户的 /hist)
+  try {
+    const r = await fetch('/hist?src=live&limit=3000', { cache: 'no-store' });
+    if (r.ok) {
+      const j = await r.json();
+      if (j && j.ok && Array.isArray(j.trades)) {
+        const cur = j.trades.filter((t) => String(t.exitTime || '') >= LIVE_EPOCH);
+        const a = aggTrades(cur, (t) => parseFloat(t.pnlU));
+        a.src = 'hist';
+        state.liveAgg = a;
+        renderKPI(); renderTrades();
+        return;
+      }
+    }
+  } catch (e) {}
+  // ③ 退化: /api/trades(50 笔截断)
+  const cur = (state.trades || []).filter((t) => String(t.exit_time || '') >= LIVE_EPOCH);
+  const a = aggTrades(cur, (t) => parseFloat(t.pnl));
+  a.src = 'trades';
+  state.liveAgg = a;
+  renderKPI(); renderTrades();
+}
+
+// 实盘账户收益率。无出入金时「本轮起始权益」= 现权益 − 本轮已实现 − 当前浮动,
+// 直接数学还原, 不写死本金(写死会在出入金后失真)。
+function liveAcctPct(rep, agg) {
+  const eq = Number(rep && rep.equity);
+  // 本轮还没有平仓单时不报 0%: 那是「没数据」不是「打平」
+  if (!(eq > 0) || !agg || !(Number(agg.n) > 0) || !isFinite(agg.pnl)) return null;
+  const u = Number(rep.realUnrealized) || 0;
+  const base = eq - Number(agg.pnl || 0) - u;
+  if (!(base > 0)) return null;
+  return (eq / base - 1) * 100;
+}
 
 async function get(path) {
   const r = await fetch(path, { cache: 'no-store' });
@@ -198,6 +288,7 @@ function initViewSwitch() {
       if (state.histMode) loadHist();
       sync();
       renderAll();
+      loadLiveAgg();
     });
   });
   sync();
@@ -234,25 +325,29 @@ function renderKPI() {
     $('shLive').className = 'kpi-value ' + cls(floatv);
   }
 
-  // 卡2: 战绩
+  // 卡2: 战绩 = PF(大字) + 笔数 / 胜率 / 账户收益率
+  // [2026-11-20] 用户要求补 pf / 胜率 / 收益率; 实盘改吃 /stats 全量聚合(旧代码只用 50 笔切片)
   if (shadowView) {
     $('k2Label').textContent = '影子战绩';
-    $('shPf').textContent = s.pf ? s.pf.toFixed(2) : '—';
-    $('shPf').className = 'kpi-value ' + (s.pf >= 1.2 ? 'up' : (s.pf && s.pf < 1 ? 'down' : ''));
+    const pf = finiteOrNull(s.pf);
+    $('shPf').textContent = pfText(pf);
+    $('shPf').className = 'kpi-value ' + pfCls(pf);
     const _ep = eqPct(s);
-    $('k2Sub').innerHTML = `${s.closed ?? '—'} 笔 · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'} · 权益 <span class="${cls(_ep)}">${_ep == null ? '—' : pct(_ep, 1)}</span>`
-      + ` <span class="dim" title="逐笔收益率之和(满仓口径)，不是账户收益">(逐笔合计 ${s.sumPct == null ? '—' : pct(s.sumPct, 1)})</span>`;
+    const pu = (s.equity != null && s.startEquity > 0) ? (s.equity - s.startEquity) : null;
+    $('k2Sub').innerHTML = `${s.closed ?? '—'} 笔 · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'}`
+      + ` · 收益率 <span class="${cls(_ep)}">${_ep == null ? '—' : pct(_ep, 1)}</span>`
+      + `<br><span class="dim" title="盈亏=已结算权益−启动资金; 逐笔合计是满仓口径的收益率之和, 不是账户收益">盈亏 ${usd(pu)} · 逐笔合计 ${s.sumPct == null ? '—' : pct(s.sumPct, 1)}</span>`;
   } else {
-    // [2026-11-19] 实盘战绩只算「本轮」(实盘上线 11-19 起), 全期含 10 月旧仓 -382U 与本次本金无关
-    const LIVE_EPOCH = '2026-11-19';
-    const cur = (state.trades || []).filter((t) => String(t.exit_time || '') >= LIVE_EPOCH);
-    const n = cur.length;
-    let pnl = 0, win = 0;
-    cur.forEach((t) => { const v = parseFloat(t.pnl) || 0; pnl += v; if (v > 0) win++; });
+    const a = state.liveAgg || {};
+    const pf = finiteOrNull(a.pf);
     $('k2Label').textContent = '实盘战绩 · 本轮';
-    $('shPf').textContent = money(pnl, 2);
-    $('shPf').className = 'kpi-value ' + cls(pnl);
-    $('k2Sub').innerHTML = `${n} 笔 · 胜率 ${n ? (100 * win / n).toFixed(1) : '—'}% · 每笔 ${n ? (pnl / n).toFixed(2) : '—'}U`;
+    $('shPf').textContent = pfText(pf);
+    $('shPf').className = 'kpi-value ' + pfCls(pf);
+    const _lp = liveAcctPct(rep, a);
+    const srcTag = a.src === 'trades' ? '近50笔' : '全量';
+    $('k2Sub').innerHTML = `${a.n ?? '—'} 笔 · 胜率 ${a.wr == null ? '—' : a.wr.toFixed(1) + '%'}`
+      + ` · 收益率 <span class="${cls(_lp)}">${_lp == null ? '—' : pct(_lp, 1)}</span>`
+      + `<br><span class="dim" title="收益率=账户权益/本轮起始权益−1 (起始=现权益−本轮已实现−浮动, 无出入金时精确)">盈亏 ${usd(a.pnl)} · 每笔 ${a.n ? usd(a.pnl / a.n) : '—'} · ${srcTag}</span>`;
   }
 
   // 卡3: 持仓/保证金
@@ -455,7 +550,10 @@ function renderHist() {
   const q = (state.histQ || '').trim().toUpperCase();
   const rows = state.hist || [];
   const list = q ? rows.filter((r) => String(r.symbol || '').toUpperCase().includes(q)) : rows;
-  $('tradeStat').textContent = `历史 ${list.length} 笔 · ${curView() === 'shadow' ? '影子账本' : '实盘库'}`;
+  // [2026-11-20] 历史模式直接把当前筛选结果的 PF/胜率/合计给出来
+  const ha = aggTrades(list, (t) => parseFloat(t.pnlU));
+  $('tradeStat').innerHTML = `历史 ${list.length} 笔 · 胜率 ${ha.wr == null ? '—' : ha.wr.toFixed(1) + '%'}`
+    + ` · PF ${pfText(finiteOrNull(ha.pf))} · 合计 ${nf(ha.pnl, 2)}U · ${curView() === 'shadow' ? '影子账本' : '实盘库'}`;
   if (!list.length) {
     body.innerHTML = '<tr><td colspan="7" class="empty">无匹配成交</td></tr>';
     return;
@@ -515,16 +613,17 @@ function renderTrades() {
   if (shadowView) {
     if (sh.closed != null) {
       const _ep2 = eqPct(sh);
-      $('tradeStat').textContent = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 权益 ${_ep2 == null ? '—' : pct(_ep2, 1)}`;
+      $('tradeStat').textContent = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}%`
+        + ` · PF ${pfText(finiteOrNull(sh.pf))} · 收益率 ${_ep2 == null ? '—' : pct(_ep2, 1)}`;
     } else {
       $('tradeStat').textContent = `影子 ${shadow.length} 笔`;
     }
   } else {
-    const LIVE_EPOCH = '2026-11-19';
-    const curL = live.filter((t) => String(t.exit_time || '') >= LIVE_EPOCH);
-    let pL = 0, wL = 0;
-    curL.forEach((t) => { const v = parseFloat(t.pnl) || 0; pL += v; if (v > 0) wL++; });
-    $('tradeStat').innerHTML = `本轮 ${curL.length} 笔 · 胜率 ${curL.length ? (100 * wL / curL.length).toFixed(1) : '—'}% · ${nf(pL, 2)}U`;
+    // [2026-11-20] 用全量聚合(/stats 直读 trades.db), 不再拿 /api/trades 的 50 笔切片当「本轮」
+    const a = state.liveAgg || {};
+    const _lp = liveAcctPct(state.report || {}, a);
+    $('tradeStat').innerHTML = `本轮 ${a.n ?? '—'} 笔 · 胜率 ${a.wr == null ? '—' : a.wr.toFixed(1) + '%'}`
+      + ` · PF ${pfText(finiteOrNull(a.pf))} · 收益率 <span class="${cls(_lp)}">${_lp == null ? '—' : pct(_lp, 1)}</span>`;
   }
 
   if (!merged.length) {
@@ -669,6 +768,14 @@ async function refreshFast() {
       state.reportFailN = 0;
       state.shadow = rep.shadow || state.shadow;
       state.observe = !!rep.observeOnly;
+      // [2026-11-20] 首帧时序: report 没到之前 curView() 默认 shadow, 「最近成交」表头会先写
+      //   "影子 0 笔" 再等 10s 的 refreshSlow 才纠正。拿到真实 observeOnly 后立刻同步视图与表头。
+      if (!state.viewSynced) {
+        state.viewSynced = true;
+        if (state._syncView) state._syncView();
+        renderKPI();     // 首帧 report 未到时会先按默认视图写一遍, 拿到真值立刻重画
+        renderTrades();
+      }
     } catch (e) {
       state.reportApiOK = false;
       state.reportFailN = (state.reportFailN || 0) + 1;
@@ -715,6 +822,8 @@ async function refreshSlow() {
     try {
       state.balFull = await get('/api/account/balance/full');
     } catch (e) {}
+  // [2026-11-20] PF/胜率/收益率聚合: 60s 一次(/stats 只回几百字节), 首次进入立刻拉
+  if (Date.now() - (state.liveAggAt || 0) > 60000) loadLiveAgg();
   renderTrades();
   renderSysline();
 }
@@ -826,6 +935,7 @@ if ($('logQ')) {
 /* ---------------- 启动 ---------------- */
 
 initViewSwitch();
+loadLiveAgg();
 refreshFast();
 refreshSlow();
 setInterval(refreshFast, 2000);
