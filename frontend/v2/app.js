@@ -152,6 +152,40 @@ function renderHeader() {
   $('btnStop').disabled = running === false;
 }
 
+/* ---------------- 视图切换 (实盘 / 影子) ---------------- */
+
+// [2026-11-19] 用户要求: 直接给实盘/影子分类, 点一下显示对应那一侧的信息。
+//   state.view 为空时按引擎模式自动选(观察=影子, 实盘=实盘), 点过之后以点击为准。
+function curView() {
+  if (state.view === 'live' || state.view === 'shadow') return state.view;
+  const rep = state.report || {};
+  const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
+  return observe ? 'shadow' : 'live';
+}
+
+function renderAll() {
+  renderKPI();
+  renderPositions();
+  renderTrades();
+  renderFunnel();
+  renderLogs();
+}
+
+function initViewSwitch() {
+  const btns = document.querySelectorAll('.vbtn[data-view]');
+  if (!btns.length) return;
+  const sync = () => btns.forEach((x) => x.classList.toggle('active', x.dataset.view === curView()));
+  btns.forEach((el) => {
+    el.addEventListener('click', () => {
+      state.view = el.dataset.view === 'shadow' ? 'shadow' : 'live';
+      sync();
+      renderAll();
+    });
+  });
+  sync();
+  state._syncView = sync;
+}
+
 /* ---------------- KPI ---------------- */
 
 function renderKPI() {
@@ -161,27 +195,29 @@ function renderKPI() {
   const mon = state.monitor || {};
   const ts = state.tradeStats || {};
   const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
+  const shadowView = curView() === 'shadow';
 
   const realPos = (rep.positions || []).filter((x) => !x.shadow);
   const realMargin = realPos.reduce((a, x) => a + (x.margin || 0), 0);
-  const float = observe ? (s.unrealized ?? 0) : (rep.realUnrealized ?? 0);
 
-  // 卡1: 主权益
-  if (observe) {
+  // 卡1: 主权益(按视图切换 实盘/影子)
+  if (shadowView) {
     $('k1Label').textContent = '影子实时权益';
-    $('k1Tag').textContent = '观察';
-    $('shLive').textContent = money(s.liveEquity);
-    $('k1Sub').innerHTML = `<span class="${cls(float)}">${usd(float)}</span> 浮动 · 已结算 ${money(s.equity)}`;
+    $('k1Tag').textContent = '影子';
+    $('shLive').textContent = money(s.liveEquity ?? s.equity);
+    $('k1Sub').innerHTML = `<span class="${cls(s.unrealized)}">${usd(s.unrealized ?? 0)}</span> 浮动 · 已结算 ${money(s.equity)}`;
+    $('shLive').className = 'kpi-value ' + cls(s.unrealized);
   } else {
+    const floatv = rep.realUnrealized ?? 0;
     $('k1Label').textContent = '账户总权益';
     $('k1Tag').textContent = '实盘';
     $('shLive').textContent = money(rep.equity ?? st.totalEq);
-    $('k1Sub').innerHTML = `<span class="${cls(float)}">${usd(float)}</span> 浮动 · 可用 ${money(rep.balance ?? st.balance)}`;
+    $('k1Sub').innerHTML = `<span class="${cls(floatv)}">${usd(floatv)}</span> 浮动 · 可用 ${money(rep.balance ?? st.balance)}`;
+    $('shLive').className = 'kpi-value ' + cls(floatv);
   }
-  $('shLive').className = 'kpi-value ' + cls(float);
 
-  // 卡2: 战绩(观察=影子 / 实盘=全期成交)
-  if (observe) {
+  // 卡2: 战绩
+  if (shadowView) {
     $('k2Label').textContent = '影子战绩';
     $('shPf').textContent = s.pf ? s.pf.toFixed(2) : '—';
     $('shPf').className = 'kpi-value ' + (s.pf >= 1.2 ? 'up' : (s.pf && s.pf < 1 ? 'down' : ''));
@@ -189,47 +225,52 @@ function renderKPI() {
     $('k2Sub').innerHTML = `${s.closed ?? '—'} 笔 · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'} · 权益 <span class="${cls(_ep)}">${_ep == null ? '—' : pct(_ep, 1)}</span>`
       + ` <span class="dim" title="逐笔收益率之和(满仓口径)，不是账户收益">(逐笔合计 ${s.sumPct == null ? '—' : pct(s.sumPct, 1)})</span>`;
   } else {
-    $('k2Label').textContent = '实盘战绩 · 全期';
-    $('shPf').textContent = money(ts.pnl, 2);
-    $('shPf').className = 'kpi-value ' + cls(parseFloat(ts.pnl));
-    $('k2Sub').innerHTML = `${ts.total ?? '—'} 笔 · 胜率 ${ts.win_rate ?? '—'}% · 每笔 ${ts.total ? ((parseFloat(ts.pnl) / ts.total).toFixed(2)) : '—'}U`;
+    // [2026-11-19] 实盘战绩只算「本轮」(实盘上线 11-19 起), 全期含 10 月旧仓 -382U 与本次本金无关
+    const LIVE_EPOCH = '2026-11-19';
+    const cur = (state.trades || []).filter((t) => String(t.exit_time || '') >= LIVE_EPOCH);
+    const n = cur.length;
+    let pnl = 0, win = 0;
+    cur.forEach((t) => { const v = parseFloat(t.pnl) || 0; pnl += v; if (v > 0) win++; });
+    $('k2Label').textContent = '实盘战绩 · 本轮';
+    $('shPf').textContent = money(pnl, 2);
+    $('shPf').className = 'kpi-value ' + cls(pnl);
+    $('k2Sub').innerHTML = `${n} 笔 · 胜率 ${n ? (100 * win / n).toFixed(1) : '—'}% · 每笔 ${n ? (pnl / n).toFixed(2) : '—'}U`
+      + (ts && ts.total ? ` <span class="dim" title="历史全期(含 10 月旧仓), 与本次本金无关">全期 ${nf(ts.total, 0)} 笔 ${nf(ts.pnl, 2)}U</span>` : '');
   }
 
   // 卡3: 持仓/保证金
   $('k3Label').textContent = '持仓 / 保证金';
-  const nPos = observe ? (s.n ?? (rep.positions || []).length) : realPos.length;
+  const nPos = shadowView ? (s.n ?? (s.positions || []).length) : realPos.length;
   $('posCount').textContent = nPos + ' / ' + (s.maxPos ?? 4);
   $('posCount').className = 'kpi-value';
-  if (observe) {
+  if (shadowView) {
     $('k3Sub').innerHTML = `占用 ${money(s.marginUsed)} · 峰值权益 ${money(s.peak)}`;
   } else {
     $('k3Sub').innerHTML = `占用 ${money(realMargin)} · 可用 ${money(rep.balance ?? st.balance)}`;
   }
 
-  // 卡4: 另一侧账户
-  if (observe) {
-    $('k4Label').textContent = '真账户';
-    $('realEq').textContent = money(rep.equity ?? st.totalEq, 2);
-    $('realEq').className = 'kpi-value';
-    $('k4Sub').innerHTML = `可用 ${money(rep.balance ?? st.balance, 2)} · 扫描 ${st.symbols ?? '—'} 币`;
+  // 卡4: 另一侧
+  if (shadowView) {
+    $('k4Label').textContent = '影子账户';
+    const _ep2 = eqPct(s);
+    $('realEq').textContent = money(s.equity, 2);
+    $('realEq').className = 'kpi-value ' + cls(_ep2);
+    $('k4Sub').innerHTML = `启动 ${money(s.startEquity, 0)} → 现 ${money(s.equity, 2)} · 权益 <span class="${cls(_ep2)}">${_ep2 == null ? '—' : pct(_ep2, 1)}</span>`;
   } else {
-      // [2026-11-19] 实盘不再展示「影子账户·归档」卡: 切实盘后影子已冻结, 挂在实盘板上只会
-      //   让人以为页面在显示影子数据。换成实盘余额三件套(总余额 / 可用 / 总资产)。
-      const bf = state.balFull || {};
-      const usdt = ((bf.details || []).find((d) => d.ccy === 'USDT')) || {};
-      const cashBal = usdt.cashBal != null ? parseFloat(usdt.cashBal) : (rep.balance ?? st.balance ?? 0);
-      const avail = usdt.availBal != null ? parseFloat(usdt.availBal) : (rep.balance ?? st.balance ?? 0);
-      const totalAsset = bf.totalEq != null ? parseFloat(bf.totalEq) : (rep.equity ?? st.totalEq ?? 0);
-      $('k4Label').textContent = '总余额 / 可用';
-      $('realEq').textContent = money(cashBal, 2);
-      $('realEq').className = 'kpi-value';
-      $('k4Sub').innerHTML = `可用 ${money(avail, 2)} · 总资产 ${money(totalAsset, 2)} · 占用 ${money(realMargin, 2)}`;
-    }
+    const bf = state.balFull || {};
+    const usdt = ((bf.details || []).find((d) => d.ccy === 'USDT')) || {};
+    const cashBal = usdt.cashBal != null ? parseFloat(usdt.cashBal) : (rep.balance ?? st.balance ?? 0);
+    const avail = usdt.availBal != null ? parseFloat(usdt.availBal) : (rep.balance ?? st.balance ?? 0);
+    const totalAsset = bf.totalEq != null ? parseFloat(bf.totalEq) : (rep.equity ?? st.totalEq ?? 0);
+    $('k4Label').textContent = '总余额 / 可用';
+    $('realEq').textContent = money(cashBal, 2);
+    $('realEq').className = 'kpi-value';
+    $('k4Sub').innerHTML = `可用 ${money(avail, 2)} · 总资产 ${money(totalAsset, 2)} · 占用 ${money(realMargin, 2)}`;
+  }
 
   $('ver').textContent = mon.version || state.status?.version || ('—');
   $('uptime').textContent = fmtUptime(mon.uptime);
 }
-
 // Go duration "10m19.7652273s" / "1h2m3.4s" / "45.5s" → 10m19s
 function fmtUptime(s) {
   if (!s) return '—';
@@ -246,26 +287,18 @@ function fmtUptime(s) {
 function renderPositions() {
   const rep = state.report || {};
   const s = state.shadow || rep.shadow || {};
-  let list = rep.positions || s.positions || [];
-    const box = $('posList');
-    const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
-    // [2026-11-19] 实盘模式不列影子仓: 切实盘时抓到影子仓会漏进 e.positions(后端已修),
-    //   前端再兜一层 —— 实盘只渲染真实仓位, 观察模式照旧显示影/实合并。
-    if (!observe) list = list.filter((x) => !x.shadow);
-    const nSh = list.filter((x) => x.shadow).length;
-    const nReal = list.length - nSh;
+  const shadowView = curView() === 'shadow';
+  const list = shadowView ? (s.positions || []) : (rep.positions || []).filter((x) => !x.shadow);
+  const box = $('posList');
 
-    $('posHint').textContent = list.length
-      ? (observe
-        ? `${list.length} 仓（影 ${nSh} / 实 ${nReal}）· 名义 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`
-        : `${list.length} 仓 · 名义 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`)
-      : (observe ? '观察模式 · 空仓' : '空仓');
+  $('posHint').textContent = list.length
+    ? `${shadowView ? '影子' : '实盘'} ${list.length} 仓 · 名义 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`
+    : (shadowView ? '影子空仓' : '实盘空仓');
 
   if (!list.length) {
-    box.innerHTML = `<div class="empty">当前空仓${observe ? ' · 影子账户等待信号' : ' · 引擎等待信号'}</div>`;
+    box.innerHTML = `<div class="empty">${shadowView ? '影子账户当前无持仓' : '实盘当前无持仓'}</div>`;
     return;
   }
-
   const html = list.map((p) => {
     const isShort = p.side === 'sell';
     const pn = p.pnlPct || 0;
@@ -399,59 +432,39 @@ function renderSysline() {
 function renderTrades() {
   const body = $('tradeBody');
   const st = state.tradeStats;
-  const rep = state.report || {};
-  const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
-  // [2026-11-19] 实盘模式不展示影子成交/影子筛选: 用户要求「把影子去了」, 且影子已冻结,
-  //   混在实盘成交里会看不出哪笔是真钱。观察模式行为不变。
-  document.querySelectorAll('.chip[data-tf="shadow"], .chip[data-f="shadow"]').forEach((el) => {
-    el.style.display = observe ? '' : 'none';
-  });
-  if (!observe && state.tradeFilter === 'shadow') state.tradeFilter = 'live';
-  if (!observe) {
-    document.querySelectorAll('.chip[data-tf]').forEach((x) => {
-      x.classList.toggle('active', x.dataset.tf === state.tradeFilter);
-    });
-  }
+  const shadowView = curView() === 'shadow';
 
-  // [2026-11-01] 实盘 + 影子合并, 按平仓时间倒序 —— 「最近成交」= 最近发生的成交, 不分账本。
-  //   来源标记走 _src (live/shadow), 只影响前端上色与筛选, 不改变任何后端口径。
   const live = state.trades.map((t) => Object.assign({}, t, { _src: 'live' }));
-  // 10-27 是影子 bug 期(幽灵删除/止损不触发/账本少记), 那 8 笔已在 10-29 整体剔除;
-  // 回填文件里若还残留, 前端按起算日再截一次, 保证列表与账本同为 110 笔。
   const SHADOW_LEDGER_START = '2026-10-28 00:00:00';
   const shadow = (state.shadowTrades || [])
     .filter((t) => String(t.exit_time || '') >= SHADOW_LEDGER_START)
     .map((t) => Object.assign({}, t, { _src: 'shadow' }));
-  let merged = (observe ? live.concat(shadow) : live)
-      .sort((a, b) => String(b.exit_time || '').localeCompare(String(a.exit_time || '')));
-  const f = state.tradeFilter || 'all';
-  if (f !== 'all') merged = merged.filter((t) => t._src === f);
 
-  // 影子汇总用**账本口径**(/api/positions 的 shadow.closed/wr/sumPct) = 单一真源:
-  //   10-27 那批 bug 期坏账已在 10-29 剔除, 账本 110 笔才是真值; 列表只是明细。
-  //   账本字段缺失时退化为按列表自算(离线/降级路径)。
+  // [2026-11-19] 视图切换: 实盘页只列实盘成交, 影子页只列影子成交(不再混排)
+  let merged = (shadowView ? shadow : live)
+    .sort((a, b) => String(b.exit_time || '').localeCompare(String(a.exit_time || '')));
+
   const sh = state.shadow || (state.report && state.report.shadow) || {};
-  let shTxt = '';
-    if (observe && sh.closed != null) {
+  if (shadowView) {
+    if (sh.closed != null) {
       const _ep2 = eqPct(sh);
-      shTxt = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 权益 ${_ep2 == null ? '—' : pct(_ep2, 1)}`;
-    } else if (observe && shadow.length) {
-    const wins = shadow.filter((t) => parseFloat(t.pnl) > 0).length;
-    const sum = shadow.reduce((a, t) => a + (parseFloat(t.pnl_pct) || 0), 0);
-    shTxt = `影子 ${shadow.length} 笔 · 胜率 ${(100 * wins / shadow.length).toFixed(1)}% · 逐笔合计 ${pct(sum, 1)}`;
-  }
-  if (st) {
-    const liveTxt = `实盘 ${nf(st.total, 0)} 笔 · 胜率 ${st.win_rate}% · ${nf(st.pnl, 2)}U`;
-    $('tradeStat').textContent = shTxt ? `${liveTxt} ｜ ${shTxt}` : liveTxt;
-  } else if (shTxt) {
-    $('tradeStat').textContent = shTxt;
+      $('tradeStat').textContent = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 权益 ${_ep2 == null ? '—' : pct(_ep2, 1)}`;
+    } else {
+      $('tradeStat').textContent = `影子 ${shadow.length} 笔`;
+    }
+  } else {
+    const LIVE_EPOCH = '2026-11-19';
+    const curL = live.filter((t) => String(t.exit_time || '') >= LIVE_EPOCH);
+    let pL = 0, wL = 0;
+    curL.forEach((t) => { const v = parseFloat(t.pnl) || 0; pL += v; if (v > 0) wL++; });
+    $('tradeStat').textContent = `本轮 ${curL.length} 笔 · 胜率 ${curL.length ? (100 * wL / curL.length).toFixed(1) : '—'}% · ${nf(pL, 2)}U`
+      + (st && st.total ? ` <span class="dim">全期 ${nf(st.total, 0)} 笔 ${nf(st.pnl, 2)}U</span>` : '');
   }
 
   if (!merged.length) {
-    body.innerHTML = `<tr><td colspan="7" class="empty">暂无成交</td></tr>`;
+    body.innerHTML = `<tr><td colspan="7" class="empty">${shadowView ? '影子暂无成交' : '本轮暂无成交'}</td></tr>`;
     return;
   }
-
   body.innerHTML = merged.slice(0, 14).map((t) => {
     const pnl = parseFloat(t.pnl);
     const pp = parseFloat(t.pnl_pct);
@@ -707,6 +720,7 @@ $('btnPause').addEventListener('click', (e) => {
 
 /* ---------------- 启动 ---------------- */
 
+initViewSwitch();
 refreshFast();
 refreshSlow();
 setInterval(refreshFast, 2000);

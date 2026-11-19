@@ -5,7 +5,15 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>quant-engine · 战情板</title>
-<link rel="stylesheet" href="/v2/styles.css?v=20261119a" />
+<link rel="stylesheet" href="/v2/styles.css?v=20261119d" />
+<style>
+.viewswitch{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--chip);margin-right:6px;vertical-align:middle}
+.viewswitch .vbtn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:5px 12px;border-radius:6px;cursor:pointer}
+.viewswitch .vbtn:hover{color:var(--text)}
+.viewswitch .vbtn.active{color:#fff}
+.viewswitch .vbtn[data-view="live"].active{background:var(--acc)}
+.viewswitch .vbtn[data-view="shadow"].active{background:var(--shadowc)}
+</style>
 </head>
 <body>
 
@@ -25,6 +33,11 @@
   </div>
 
   <div class="actions">
+    <div class="viewswitch" id="viewSwitch">
+      <button class="vbtn active" data-view="live">实盘</button>
+      <button class="vbtn" data-view="shadow">影子</button>
+    </div>
+    
     <button class="btn" id="btnStart">启动</button>
     <button class="btn danger" id="btnStop">停止</button>
     <button class="btn icon" id="btnTheme" title="切换主题: 深夜/深色/浅色">🌙 深夜</button>
@@ -125,6 +138,6 @@
 </main>
 
 <div id="toast" class="toast"></div>
-<script src="/v2/app.js?v=20261119a"></script>
+<script src="/v2/app.js?v=20261119d"></script>
 </body>
 </html>
