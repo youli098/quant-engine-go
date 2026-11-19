@@ -213,11 +213,18 @@ function renderKPI() {
     $('realEq').className = 'kpi-value';
     $('k4Sub').innerHTML = `可用 ${money(rep.balance ?? st.balance, 2)} · 扫描 ${st.symbols ?? '—'} 币`;
   } else {
-    $('k4Label').textContent = '影子账户 · 归档';
-    $('realEq').textContent = money(s.liveEquity);
-    $('realEq').className = 'kpi-value ' + cls(s.sumPct);
-    $('k4Sub').innerHTML = `观察期 ${s.closed ?? '—'} 笔 · PF ${s.pf ? s.pf.toFixed(2) : '—'} · 胜率 ${s.wr == null ? '—' : s.wr.toFixed(1) + '%'}`;
-  }
+      // [2026-11-19] 实盘不再展示「影子账户·归档」卡: 切实盘后影子已冻结, 挂在实盘板上只会
+      //   让人以为页面在显示影子数据。换成实盘余额三件套(总余额 / 可用 / 总资产)。
+      const bf = state.balFull || {};
+      const usdt = ((bf.details || []).find((d) => d.ccy === 'USDT')) || {};
+      const cashBal = usdt.cashBal != null ? parseFloat(usdt.cashBal) : (rep.balance ?? st.balance ?? 0);
+      const avail = usdt.availBal != null ? parseFloat(usdt.availBal) : (rep.balance ?? st.balance ?? 0);
+      const totalAsset = bf.totalEq != null ? parseFloat(bf.totalEq) : (rep.equity ?? st.totalEq ?? 0);
+      $('k4Label').textContent = '总余额 / 可用';
+      $('realEq').textContent = money(cashBal, 2);
+      $('realEq').className = 'kpi-value';
+      $('k4Sub').innerHTML = `可用 ${money(avail, 2)} · 总资产 ${money(totalAsset, 2)} · 占用 ${money(realMargin, 2)}`;
+    }
 
   $('ver').textContent = mon.version || state.status?.version || ('—');
   $('uptime').textContent = fmtUptime(mon.uptime);
@@ -239,15 +246,20 @@ function fmtUptime(s) {
 function renderPositions() {
   const rep = state.report || {};
   const s = state.shadow || rep.shadow || {};
-  const list = rep.positions || s.positions || [];
-  const box = $('posList');
-  const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
-  const nSh = list.filter((x) => x.shadow).length;
-  const nReal = list.length - nSh;
+  let list = rep.positions || s.positions || [];
+    const box = $('posList');
+    const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
+    // [2026-11-19] 实盘模式不列影子仓: 切实盘时抓到影子仓会漏进 e.positions(后端已修),
+    //   前端再兜一层 —— 实盘只渲染真实仓位, 观察模式照旧显示影/实合并。
+    if (!observe) list = list.filter((x) => !x.shadow);
+    const nSh = list.filter((x) => x.shadow).length;
+    const nReal = list.length - nSh;
 
-  $('posHint').textContent = list.length
-    ? `${list.length} 仓（影 ${nSh} / 实 ${nReal}）· 名义 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`
-    : (observe ? '观察模式 · 空仓' : '空仓');
+    $('posHint').textContent = list.length
+      ? (observe
+        ? `${list.length} 仓（影 ${nSh} / 实 ${nReal}）· 名义 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`
+        : `${list.length} 仓 · 名义 ${money(list.reduce((a, p) => a + (p.notional || 0), 0), 0)}`)
+      : (observe ? '观察模式 · 空仓' : '空仓');
 
   if (!list.length) {
     box.innerHTML = `<div class="empty">当前空仓${observe ? ' · 影子账户等待信号' : ' · 引擎等待信号'}</div>`;
@@ -387,6 +399,19 @@ function renderSysline() {
 function renderTrades() {
   const body = $('tradeBody');
   const st = state.tradeStats;
+  const rep = state.report || {};
+  const observe = rep.observeOnly !== undefined ? !!rep.observeOnly : (state.observe !== false);
+  // [2026-11-19] 实盘模式不展示影子成交/影子筛选: 用户要求「把影子去了」, 且影子已冻结,
+  //   混在实盘成交里会看不出哪笔是真钱。观察模式行为不变。
+  document.querySelectorAll('.chip[data-tf="shadow"], .chip[data-f="shadow"]').forEach((el) => {
+    el.style.display = observe ? '' : 'none';
+  });
+  if (!observe && state.tradeFilter === 'shadow') state.tradeFilter = 'live';
+  if (!observe) {
+    document.querySelectorAll('.chip[data-tf]').forEach((x) => {
+      x.classList.toggle('active', x.dataset.tf === state.tradeFilter);
+    });
+  }
 
   // [2026-11-01] 实盘 + 影子合并, 按平仓时间倒序 —— 「最近成交」= 最近发生的成交, 不分账本。
   //   来源标记走 _src (live/shadow), 只影响前端上色与筛选, 不改变任何后端口径。
@@ -397,8 +422,8 @@ function renderTrades() {
   const shadow = (state.shadowTrades || [])
     .filter((t) => String(t.exit_time || '') >= SHADOW_LEDGER_START)
     .map((t) => Object.assign({}, t, { _src: 'shadow' }));
-  let merged = live.concat(shadow)
-    .sort((a, b) => String(b.exit_time || '').localeCompare(String(a.exit_time || '')));
+  let merged = (observe ? live.concat(shadow) : live)
+      .sort((a, b) => String(b.exit_time || '').localeCompare(String(a.exit_time || '')));
   const f = state.tradeFilter || 'all';
   if (f !== 'all') merged = merged.filter((t) => t._src === f);
 
@@ -407,10 +432,10 @@ function renderTrades() {
   //   账本字段缺失时退化为按列表自算(离线/降级路径)。
   const sh = state.shadow || (state.report && state.report.shadow) || {};
   let shTxt = '';
-  if (sh.closed != null) {
-    const _ep2 = eqPct(sh);
-    shTxt = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 权益 ${_ep2 == null ? '—' : pct(_ep2, 1)}`;
-  } else if (shadow.length) {
+    if (observe && sh.closed != null) {
+      const _ep2 = eqPct(sh);
+      shTxt = `影子 ${nf(sh.closed, 0)} 笔 · 胜率 ${sh.wr == null ? '—' : sh.wr.toFixed(1)}% · 权益 ${_ep2 == null ? '—' : pct(_ep2, 1)}`;
+    } else if (observe && shadow.length) {
     const wins = shadow.filter((t) => parseFloat(t.pnl) > 0).length;
     const sum = shadow.reduce((a, t) => a + (parseFloat(t.pnl_pct) || 0), 0);
     shTxt = `影子 ${shadow.length} 笔 · 胜率 ${(100 * wins / shadow.length).toFixed(1)}% · 逐笔合计 ${pct(sum, 1)}`;
@@ -595,8 +620,13 @@ async function refreshSlow() {
     state.shadowTrades = t.shadow_trades || []; // 影子成交(后端独立字段, trades 口径不变)
   } catch (e) {}
   try {
-    state.tradeStats = await get('/api/trades/stats');
-  } catch (e) {}
+      state.tradeStats = await get('/api/trades/stats');
+    } catch (e) {}
+    // [2026-11-19] 实盘余额口径: 总余额/可用/总资产 三个数分开取, 只靠 /api/positions 的
+    // equity 会只剩「权益」一个数字(用户要的是"总余额+可用")。取不到就静默降级。
+    try {
+      state.balFull = await get('/api/account/balance/full');
+    } catch (e) {}
   renderTrades();
   renderSysline();
 }
