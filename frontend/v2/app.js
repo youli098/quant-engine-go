@@ -21,6 +21,10 @@ const state = {
   logFilter: 'all',
   logPaused: false,
   reportApiOK: true,
+  hist: null,        // 全量成交历史(/hist)
+  histMode: false,   // 成交面板是否处于「全部/搜索」模式
+  histQ: '',
+  logQ: '',
   shadowApiOK: true,
   report: null,
   starting: false,
@@ -178,6 +182,8 @@ function initViewSwitch() {
   btns.forEach((el) => {
     el.addEventListener('click', () => {
       state.view = el.dataset.view === 'shadow' ? 'shadow' : 'live';
+      state.hist = null;
+      if (state.histMode) loadHist();
       sync();
       renderAll();
     });
@@ -429,10 +435,56 @@ function renderSysline() {
 
 /* ---------------- 成交 ---------------- */
 
+// [2026-11-19] 历史成交: 点「全部」或输入搜索 → 走 /hist 全量(实盘=trades.db 445笔 / 影子=账本)
+function renderHist() {
+  const body = $('tradeBody');
+  const q = (state.histQ || '').trim().toUpperCase();
+  const rows = state.hist || [];
+  const list = q ? rows.filter((r) => String(r.symbol || '').toUpperCase().includes(q)) : rows;
+  $('tradeStat').textContent = `历史 ${list.length} 笔 · ${curView() === 'shadow' ? '影子账本' : '实盘库'}`;
+  if (!list.length) {
+    body.innerHTML = '<tr><td colspan="7" class="empty">无匹配成交</td></tr>';
+    return;
+  }
+  let lastDay = '';
+  body.innerHTML = list.slice(0, 800).map((t) => {
+    const day = String(t.exitTime || '').slice(0, 10);
+    const pp = parseFloat(t.pnlPct) || 0;
+    const isShort = t.side === 'sell';
+    const reason = String(t.reason || '').replace(/\(.*?\)/g, '').slice(0, 16);
+    let head = '';
+    if (day !== lastDay) {
+      lastDay = day;
+      head = `<tr><td colspan="7" style="background:#11151a;color:#d9741f;font-size:11px;padding:6px">${day}</td></tr>`;
+    }
+    return head + `<tr>
+      <td class="reason">${String(t.exitTime || '').slice(11, 19)}</td>
+      <td><span class="tag ${curView() === 'shadow' ? '' : 'real'}" style="font-size:9.5px">${curView() === 'shadow' ? '影子' : '实盘'}</span></td>
+      <td>${String(t.symbol || '').replace('-USDT-SWAP', '')}</td>
+      <td><span class="side ${isShort ? 'short' : 'long'}" style="font-size:10.5px">${isShort ? '空' : '多'}</span></td>
+      <td class="r ${cls(parseFloat(t.pnlU))}">${nf(t.pnlU, 2)}</td>
+      <td class="r ${cls(pp)}">${pct(pp, 2)}</td>
+      <td class="reason">${reason}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function loadHist() {
+  try {
+    const r = await fetch(`/hist?src=${curView()}&limit=800`, { cache: 'no-store' });
+    const j = await r.json();
+    state.hist = (j.trades || []).sort((a, b) => String(b.exitTime || '').localeCompare(String(a.exitTime || '')));
+  } catch (e) {
+    state.hist = [];
+  }
+  renderTrades();
+}
+
 function renderTrades() {
   const body = $('tradeBody');
   const st = state.tradeStats;
   const shadowView = curView() === 'shadow';
+  if (state.histMode) return renderHist();
 
   const live = state.trades.map((t) => Object.assign({}, t, { _src: 'live' }));
   const SHADOW_LEDGER_START = '2026-10-28 00:00:00';
@@ -510,9 +562,12 @@ function passFilter(line) {
 function renderLogs() {
   if (state.logPaused) return;
   const box = $('log');
-  const rows = state.logs.filter(passFilter).slice(-260);
+  const q = (state.logQ || '').trim().toLowerCase();
+  let src = state.logs.filter(passFilter);
+  if (q) src = src.filter((l) => String(l).toLowerCase().includes(q));
+  const rows = src.slice(-260);
 
-  const key = rows.length + '|' + (rows[rows.length - 1] || '');
+  const key = q + '|' + rows.length + '|' + (rows[rows.length - 1] || '');
   if (key === state.lastLogKey) return;
   state.lastLogKey = key;
 
@@ -717,6 +772,36 @@ $('btnPause').addEventListener('click', (e) => {
   e.target.textContent = state.logPaused ? '继续' : '暂停';
   if (!state.logPaused) { state.lastLogKey = ''; renderLogs(); }
 });
+
+/* ---------------- 成交历史 / 日志搜索 ---------------- */
+
+if ($('btnHist')) {
+  $('btnHist').addEventListener('click', () => {
+    state.histMode = !state.histMode;
+    $('btnHist').classList.toggle('active', state.histMode);
+    if (state.histMode) loadHist();
+    else renderTrades();
+  });
+}
+if ($('histQ')) {
+  $('histQ').addEventListener('input', (e) => {
+    state.histQ = e.target.value;
+    if (!state.histMode) {
+      state.histMode = true;
+      $('btnHist') && $('btnHist').classList.add('active');
+      loadHist();
+    } else {
+      renderTrades();
+    }
+  });
+}
+if ($('logQ')) {
+  $('logQ').addEventListener('input', (e) => {
+    state.logQ = e.target.value;
+    state.lastLogKey = '';
+    renderLogs();
+  });
+}
 
 /* ---------------- 启动 ---------------- */
 

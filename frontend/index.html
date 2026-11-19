@@ -5,7 +5,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>quant-engine · 战情板</title>
-<link rel="stylesheet" href="/v2/styles.css?v=20261119d" />
+<link rel="stylesheet" href="/v2/styles.css?v=20261119e" />
 <style>
 .viewswitch{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line);border-radius:8px;background:var(--chip);margin-right:6px;vertical-align:middle}
 .viewswitch .vbtn{border:0;background:transparent;color:var(--muted);font:inherit;font-size:12px;padding:5px 12px;border-radius:6px;cursor:pointer}
@@ -13,6 +13,8 @@
 .viewswitch .vbtn.active{color:#fff}
 .viewswitch .vbtn[data-view="live"].active{background:var(--acc)}
 .viewswitch .vbtn[data-view="shadow"].active{background:var(--shadowc)}
+.histq{background:var(--chip);border:1px solid var(--line);color:var(--text);border-radius:6px;font-size:11px;padding:4px 8px;width:112px;outline:none;margin-right:4px}
+.histq:focus{border-color:var(--acc)}
 </style>
 </head>
 <body>
@@ -104,9 +106,8 @@
       <div class="panel-head">
         <h2>最近成交</h2>
         <div class="tools">
-          <button class="chip active" data-tf="all">全部</button>
-          <button class="chip" data-tf="live">实盘</button>
-          <button class="chip" data-tf="shadow">影子</button>
+          <input id="histQ" class="histq" placeholder="搜币种 / 看全部" autocomplete="off" />
+          <button class="chip histbtn" id="btnHist">全部</button>
         </div>
         <span class="hint" id="tradeStat">—</span>
       </div>
@@ -124,6 +125,7 @@
       <div class="panel-head">
         <h2>引擎日志</h2>
         <div class="tools">
+          <input id="logQ" class="histq" placeholder="搜日志" autocomplete="off" />
           <button class="chip active" data-f="all">全部</button>
           <button class="chip" data-f="err">错误</button>
           <button class="chip" data-f="sig">信号</button>
@@ -138,6 +140,6 @@
 </main>
 
 <div id="toast" class="toast"></div>
-<script src="/v2/app.js?v=20261119d"></script>
+<script src="/v2/app.js?v=20261119e"></script>
 </body>
 </html>
