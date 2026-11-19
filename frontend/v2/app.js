@@ -176,6 +176,10 @@ function renderAll() {
 }
 
 function initViewSwitch() {
+  try {
+    const v0 = new URLSearchParams(location.search).get('view');
+    if (v0 === 'live' || v0 === 'shadow') state.view = v0;
+  } catch (e) {}
   const btns = document.querySelectorAll('.vbtn[data-view]');
   if (!btns.length) return;
   const sync = () => btns.forEach((x) => x.classList.toggle('active', x.dataset.view === curView()));
@@ -271,9 +275,10 @@ function renderKPI() {
     $('k4Label').textContent = '总余额 / 可用';
     $('realEq').textContent = money(cashBal, 2);
     $('realEq').className = 'kpi-value';
-    $('k4Sub').innerHTML = `可用 ${money(avail, 2)} · 总资产 ${money(totalAsset, 2)} · 占用 ${money(realMargin, 2)}`;
+    $('k4Sub').innerHTML = `可用 ${money(avail, 2)} · 占用 ${money(realMargin, 2)}`;
   }
 
+  if (state._syncView) state._syncView();
   $('ver').textContent = mon.version || state.status?.version || ('—');
   $('uptime').textContent = fmtUptime(mon.uptime);
 }
@@ -322,7 +327,7 @@ function renderPositions() {
     if (p.entry) meta.push(`入 <b>${price(p.entry)}</b>`);
     if (p.price) meta.push(`现 <b>${price(p.price)}</b>`);
     if (p.notional) meta.push(`名义 <b>${money(p.notional, 0)}</b>`);
-    if (p.margin) meta.push(`保证金 <b>${money(p.margin, 0)}</b>`);
+    if (p.margin) meta.push(`保证金 <b>${money(p.margin, 2)}</b>`);
     if (p.slPct) meta.push(`SL <b>${p.slPct.toFixed(2)}%</b>`);
     if (p.tpPct) meta.push(`TP <b>${p.tpPct.toFixed(1)}%</b>`);
     if (p.trailArmed !== undefined) {
@@ -493,7 +498,8 @@ function renderTrades() {
     .map((t) => Object.assign({}, t, { _src: 'shadow' }));
 
   // [2026-11-19] 视图切换: 实盘页只列实盘成交, 影子页只列影子成交(不再混排)
-  let merged = (shadowView ? shadow : live)
+  const LIVE_EPOCH_T = '2026-11-19';
+  let merged = (shadowView ? shadow : live.filter((t) => String(t.exit_time || '') >= LIVE_EPOCH_T))
     .sort((a, b) => String(b.exit_time || '').localeCompare(String(a.exit_time || '')));
 
   const sh = state.shadow || (state.report && state.report.shadow) || {};
@@ -509,12 +515,12 @@ function renderTrades() {
     const curL = live.filter((t) => String(t.exit_time || '') >= LIVE_EPOCH);
     let pL = 0, wL = 0;
     curL.forEach((t) => { const v = parseFloat(t.pnl) || 0; pL += v; if (v > 0) wL++; });
-    $('tradeStat').textContent = `本轮 ${curL.length} 笔 · 胜率 ${curL.length ? (100 * wL / curL.length).toFixed(1) : '—'}% · ${nf(pL, 2)}U`
+    $('tradeStat').innerHTML = `本轮 ${curL.length} 笔 · 胜率 ${curL.length ? (100 * wL / curL.length).toFixed(1) : '—'}% · ${nf(pL, 2)}U`
       + (st && st.total ? ` <span class="dim">全期 ${nf(st.total, 0)} 笔 ${nf(st.pnl, 2)}U</span>` : '');
   }
 
   if (!merged.length) {
-    body.innerHTML = `<tr><td colspan="7" class="empty">${shadowView ? '影子暂无成交' : '本轮暂无成交'}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="7" class="empty">${shadowView ? '影子暂无成交' : '本轮暂无成交（点「全部」看历史）'}</td></tr>`;
     return;
   }
   body.innerHTML = merged.slice(0, 14).map((t) => {
