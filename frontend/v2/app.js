@@ -252,8 +252,7 @@ function renderKPI() {
     $('k2Label').textContent = '实盘战绩 · 本轮';
     $('shPf').textContent = money(pnl, 2);
     $('shPf').className = 'kpi-value ' + cls(pnl);
-    $('k2Sub').innerHTML = `${n} 笔 · 胜率 ${n ? (100 * win / n).toFixed(1) : '—'}% · 每笔 ${n ? (pnl / n).toFixed(2) : '—'}U`
-      + (ts && ts.total ? ` <span class="dim" title="历史全期(含 10 月旧仓), 与本次本金无关">全期 ${nf(ts.total, 0)} 笔 ${nf(ts.pnl, 2)}U</span>` : '');
+    $('k2Sub').innerHTML = `${n} 笔 · 胜率 ${n ? (100 * win / n).toFixed(1) : '—'}% · 每笔 ${n ? (pnl / n).toFixed(2) : '—'}U`;
   }
 
   // 卡3: 持仓/保证金
@@ -525,8 +524,7 @@ function renderTrades() {
     const curL = live.filter((t) => String(t.exit_time || '') >= LIVE_EPOCH);
     let pL = 0, wL = 0;
     curL.forEach((t) => { const v = parseFloat(t.pnl) || 0; pL += v; if (v > 0) wL++; });
-    $('tradeStat').innerHTML = `本轮 ${curL.length} 笔 · 胜率 ${curL.length ? (100 * wL / curL.length).toFixed(1) : '—'}% · ${nf(pL, 2)}U`
-      + (st && st.total ? ` <span class="dim">全期 ${nf(st.total, 0)} 笔 ${nf(st.pnl, 2)}U</span>` : '');
+    $('tradeStat').innerHTML = `本轮 ${curL.length} 笔 · 胜率 ${curL.length ? (100 * wL / curL.length).toFixed(1) : '—'}% · ${nf(pL, 2)}U`;
   }
 
   if (!merged.length) {

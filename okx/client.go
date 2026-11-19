@@ -1314,7 +1314,6 @@ func (c *Client) GetDepthLevels(instID string, depth int) (bids, asks []DepthLev
 	return bids, asks, nil
 }
 
-
 // GetPendingOrders 获取挂单数量
 // GetPendingLimitOrders 获取pending限价单详情
 // Transfer 资金划转
@@ -2432,10 +2431,10 @@ func (c *Client) AddPositionMargin(instID string, amt float64) error {
 		return fmt.Errorf("AddPositionMargin amt<=0: %g", amt)
 	}
 	body := map[string]string{
-		"instId": instID,
+		"instId":  instID,
 		"posSide": "net",
-		"type":   "add",
-		"amt":    strconv.FormatFloat(amt, 'f', -1, 64),
+		"type":    "add",
+		"amt":     strconv.FormatFloat(amt, 'f', -1, 64),
 	}
 	data, err := c.doRequest("POST", "/api/v5/account/position/margin-balance", body)
 	if err != nil {
@@ -2486,7 +2485,48 @@ func (c *Client) ClosePosition(instID, mgnMode, posSide string, sz ...string) er
 	// 被拒的平仓(51115有挂单/51108超市价限额/51023仓位不存在等)当成功 → 调用方删
 	// 本地记录 → 裸奔。错误串保留 sCode/sMsg, 旧 strings.Contains("51115"/"51108"/
 	// "51023") 分支(拆单平仓/查fills)继续可用。
-	return checkOrderResp(data, "平仓")
+	return checkClosePositionResp(data, instID)
+}
+
+// checkClosePositionResp 专用于 /trade/close-position 的响应判定。
+//
+// [2026-11-19 P0] 该接口的 data 行**不返回 sCode**（与 place-order 的双层错误码不同）。
+// 旧实现复用 checkOrderResp 的"sCode 为空=格式异常=失败"规则，把**成功的市价平仓判成失败**：
+//   实测 11-19 一天 4 次（CAP×1 / UVXY×3），随后走「对账确认已平 → 删本地 →
+//   下一轮同步把延迟仓位导成幽灵仓 → 给幽灵仓挂 OCO → 再删本地」，
+//   挂出去的 OCO 再没人撤，交易所留下无仓可保的孤儿单（CAP algoId 4113346454597009408）。
+//
+// 判定规则（宁可判失败也不误判成功，但不再要求 sCode 必须存在）：
+//   code != "0"                    → 失败（外层已拒）
+//   data 为空                       → 失败（无从确认）
+//   行内 sCode 存在且 != "0"        → 失败（逐行拒单原因保留）
+//   行内 instId 与请求不一致         → 失败（防串行/串币误判）
+//   其余（含缺 sCode）              → 成功
+func checkClosePositionResp(data []byte, instID string) error {
+	var resp struct {
+		Code string `json:"code"`
+		Msg  string `json:"msg"`
+		Data []struct {
+			InstID string `json:"instId"`
+			SCode  string `json:"sCode"`
+			SMsg   string `json:"sMsg"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return fmt.Errorf("平仓响应解析失败: %v (raw=%s)", err, string(data))
+	}
+	if resp.Code != "0" || len(resp.Data) == 0 {
+		return fmt.Errorf("OKX API error: %s", string(data))
+	}
+	for _, d := range resp.Data {
+		if d.SCode != "" && d.SCode != "0" {
+			return fmt.Errorf("平仓被拒: sCode=%s sMsg=%s (raw=%s)", d.SCode, d.SMsg, string(data))
+		}
+		if instID != "" && d.InstID != "" && d.InstID != instID {
+			return fmt.Errorf("平仓响应instId不匹配: want=%s got=%s (raw=%s)", instID, d.InstID, string(data))
+		}
+	}
+	return nil
 }
 
 // parseFloat 安全解析interface{}为float64
