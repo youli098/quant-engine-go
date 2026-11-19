@@ -1,0 +1,26 @@
+[Unit]
+Description=Quant Engine (OKX)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/quant
+ExecStart=/opt/quant/engine_linux_amd64
+Restart=always
+RestartSec=5
+
+# [2026-11-18] 引擎自己用 io.MultiWriter 写 engine.log（main.go:70-72），
+# systemd 再抓 stdout 会把每行写两遍（一遍带彩色圆点、一遍纯文本）→ 磁盘翻倍。
+# 这里只丢弃 systemd 侧的 stdout 副本，引擎自写的那份保留。
+StandardOutput=null
+
+# stderr 只接 panic / 启动早期致命错误（Go 默认日志在 SetOutput 之前写 stderr），
+# 单独落一个文件，既不污染 engine.log 也不丢崩溃栈。
+StandardError=append:/opt/quant/engine.stderr.log
+
+LimitNOFILE=65535
+Environment=TZ=Asia/Shanghai
+
+[Install]
+WantedBy=multi-user.target

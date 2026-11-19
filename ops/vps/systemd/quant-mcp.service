@@ -1,0 +1,44 @@
+[Unit]
+Description=Youli Quant read-only MCP server (Super XiaoAi bridge)
+After=network-online.target quant-engine.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=qmcp
+Group=qmcp
+ExecStart=/usr/bin/python3 /opt/quant-mcp/quant_mcp.py
+EnvironmentFile=/opt/quant-mcp/mcp.env
+Restart=always
+RestartSec=3
+TimeoutStopSec=5
+
+NoNewPrivileges=true
+UMask=0077
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ReadOnlyPaths=/opt/quant
+LogsDirectory=quant-mcp
+LogsDirectoryMode=0750
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

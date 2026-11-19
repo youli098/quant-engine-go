@@ -245,6 +245,9 @@ func (e *Engine) wsOnPrice(sym string, md *MarketData) {
 }
 
 // Start 启动引擎
+// BuildVersion 构建期注入的版本标识（ldflags -X），空则回退 git describe。
+var BuildVersion = ""
+
 func (e *Engine) Start() error {
 	// [2026-10-01 P0-3] 重启清零全局 stop 位: UI 停止→再启动 / handleUpdateSymbols 的
 	//   Stop/Restart 循环必须能恢复运行; 不清零则 Stop 后 mainLoop 会被 Stopping() 永久闸死。
@@ -271,7 +274,13 @@ func (e *Engine) Start() error {
 			}
 		}()
 		defer func() { gitCh <- struct{}{} }()
-		if out, gerr := exec.Command("git.exe", "describe", "--tags", "--always").Output(); gerr == nil {
+		// [2026-11-19] 优先用构建期注入的版本(交叉编译/VPS 上没有 .git 也能标对版本)
+		//   go build -ldflags "-X quant-engine/engine.BuildVersion=$(git rev-parse --short HEAD)"
+		//   否则回退 git describe(本机开发); 都没有才 unknown。
+		//   旧写法写死 "git.exe" 在 Linux 上必然失败 → VPS 日志长期显示 unknown, 无法对应到 commit。
+		if BuildVersion != "" {
+			e.Version = BuildVersion
+		} else if out, gerr := exec.Command("git", "describe", "--tags", "--always").Output(); gerr == nil {
 			v := strings.TrimSpace(string(out))
 			if v != "" {
 				e.Version = v

@@ -1,0 +1,15 @@
+[Unit]
+Description=LogSite - engine.log web viewer (mobile friendly)
+After=network.target quant-engine.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/quant
+ExecStart=/usr/bin/python3 /opt/quant/tools/logsite.py --port 18765 --token __TOKEN__ --log /opt/quant/engine.log
+Restart=always
+RestartSec=5
+StandardOutput=append:/opt/quant/logsite.log
+StandardError=append:/opt/quant/logsite.log
+
+[Install]
+WantedBy=multi-user.target
