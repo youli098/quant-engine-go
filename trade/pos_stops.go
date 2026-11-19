@@ -38,6 +38,11 @@ type stopsRec struct {
 	// 只用于日志展示, 但重启归零会让「最高X%」误导判断 —— 11-19 首日重启 10 次,
 	// 三个仓全报「最高0.00%」, 与 TRAIL 实际 best 对不上。
 	HighestPnl float64 `json:"highest_pnl,omitempty"`
+	// [2026-11-20] 持仓上限(分钟)持久化。动机: 恢复仓的 hold 是硬编码常量
+	// (recoveredHoldMinLong/Short), 与策略声明值无关 —— lr_short 的 hold_min 从 360
+	// 调到 600 后, 任何重启都会把在途仓静默降回 6h, 账单上看不出差异。
+	// 旧文件无此字段 → 零值 → 回落常量, 行为与改造前一致(向后兼容)。
+	HoldMin int `json:"hold_min,omitempty"`
 }
 
 var posStopsMu sync.Mutex
@@ -75,6 +80,11 @@ func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
 	if old.SL > 0 && math.Abs(float64(old.Ts-time.Now().Unix())) <= posStopsMaxSkewSec {
 		rec.TrailBest, rec.TrailArmed, rec.TrailArmPct = old.TrailBest, old.TrailArmed, old.TrailArmPct
 		rec.HighestPnl = old.HighestPnl
+	}
+	// [2026-11-20] hold 的落盘可能早于本函数(SaveHoldMin 在开仓即写, 那时 SL/TP 记录还没有),
+	// 所以继承条件不能要求 old.SL>0, 只按时间窗防串仓。
+	if old.Ts > 0 && math.Abs(float64(old.Ts-time.Now().Unix())) <= posStopsMaxSkewSec {
+		rec.HoldMin = old.HoldMin
 	}
 	m[symbol] = rec
 	e.savePosStopsLocked(m)
@@ -161,6 +171,46 @@ func (e *Executor) LoadHighestPnl(symbol string, filledAt time.Time) (pnlPct flo
 		return 0, false
 	}
 	return r.HighestPnl, true
+}
+
+// SaveHoldMin 落盘本仓的持仓上限(分钟)。开仓即写(早于 OCO 落盘):
+// 记录不存在则新建, 此时 SL/TP 为 0 —— LoadPosStopsAt 因 r.SL<=0 会拒绝,
+// 不影响止损链路; 随后的 SavePosStops 会补齐 SL/TP 并继承本字段。
+func (e *Executor) SaveHoldMin(symbol string, holdMin int) {
+	if e == nil || symbol == "" || holdMin <= 0 {
+		return
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	m := e.loadPosStopsLocked()
+	r := m[symbol]
+	if r.HoldMin == holdMin && r.Ts > 0 {
+		return
+	}
+	r.HoldMin = holdMin
+	if r.Ts == 0 {
+		r.Ts = time.Now().Unix()
+	}
+	m[symbol] = r
+	e.savePosStopsLocked(m)
+}
+
+// LoadHoldMin 读回持仓上限(分钟)。串仓口径与 LoadPosStopsAt 一致:
+// 记录落盘时刻与开仓时刻差 >30min 视为同币旧记录, 不认(调用方回落常量)。
+func (e *Executor) LoadHoldMin(symbol string, filledAt time.Time) (int, bool) {
+	if e == nil || symbol == "" {
+		return 0, false
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	r, exists := e.loadPosStopsLocked()[symbol]
+	if !exists || r.HoldMin <= 0 || r.Ts <= 0 {
+		return 0, false
+	}
+	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+		return 0, false
+	}
+	return r.HoldMin, true
 }
 
 // LoadPosStopsAt 按开仓时刻读回原止损止盈。

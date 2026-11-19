@@ -2568,6 +2568,11 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		symbol, formatPrice(slAdj), formatPrice(tpAdj), result.AlgoID)
 	// [2026-10-11] 真实触发价落盘: 带仓重启补挂时按开仓时刻读回, 不再用默认2%/3%几何
 	e.SavePosStops(symbol, placedSL, placedTP)
+	// [2026-11-20] 持仓上限随仓落盘: 恢复仓的 hold 来自常量, 不落盘的话
+	// lr_short hold_min 一改, 任何重启都把在途仓静默打回常量值。
+	if myPos != nil {
+		e.SaveHoldMin(symbol, e.holdMaxMinFor(myPos))
+	}
 	return result.AlgoID, fillPrice, placedSL, placedTP
 }
 
@@ -4576,7 +4581,8 @@ const defaultLossExtX = 0.0
 //	修复前恢复仓走旧链(env MAX_HOLD_MIN=360)→手动/导入多单6h才平(10-21 ISRG/FWDI/IREN 实证, 用户拍板对齐)。
 const (
 	recoveredHoldMinLong  = 180
-	recoveredHoldMinShort = 360
+	recoveredHoldMinShort = 600 // [2026-11-20] 360→600: lr_short 生产 hold_min 改 600(10h),
+	// 恢复仓/手动仓原本硬编码 360 —— 重启会把在途仓静默降回 6h, 与策略口径不一致。
 )
 
 // holdMaxMinFor [2026-10-21 超时口径修复] 解析持仓硬超时分钟, 优先级:
@@ -5773,6 +5779,12 @@ func (e *Executor) syncFromOKXOnce() error {
 		highestPnl, highOK := e.LoadHighestPnl(p.Symbol, entryTime)
 		if highOK {
 			logInfo("executor", "[同步] %s 最高浮盈恢复 %.2f%% (pos_stops)", p.Symbol, highestPnl)
+		}
+		// [2026-11-20] 持仓上限优先读落盘值: 常量只是"记录缺失"时的兜底。
+		// 否则策略 hold_min 改过一次, 每次重启都把在途仓降回旧时长(账单看不出差异)。
+		if hm, ok := e.LoadHoldMin(p.Symbol, entryTime); ok {
+			holdMin = hm
+			logInfo("executor", "[同步] %s 持仓上限恢复 %dmin (pos_stops)", p.Symbol, hm)
 		}
 		newPos := &Position{
 			Symbol:          p.Symbol,
