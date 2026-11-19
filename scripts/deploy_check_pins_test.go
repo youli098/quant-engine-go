@@ -50,6 +50,11 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`e\.trailStep\(pos, trailPx\)`,                                     // [11-19] TRAIL 价源=WS last
 		`pos\.Side == "buy" && px <= pos\.StopLoss`,                        // [11-19] 止损判定仍用 markPx
 		`e\.checkPositionPriceEx\(&posCopy, md\.Price, trailPx, trailPx\)`, // [11-19] 三价接线
+		`func \(e \*Executor\) SaveTrailState`,                             // [11-20] 实盘TRAIL落盘
+		`func \(e \*Executor\) LoadTrailState`,                             // [11-20] 实盘TRAIL读回
+		`TrailBest:\s+trailBest`,                                           // [11-20] 恢复仓接线
+		`rec\.TrailBest, rec\.TrailArmed, rec\.TrailArmPct = old\.`,        // [11-20] 覆盖时继承
+		`e\.executor\.SaveTrailState\(pos\.Symbol, best, true, tArm\)`,     // [11-20] trailStep 落盘
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)

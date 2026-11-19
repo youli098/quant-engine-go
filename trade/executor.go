@@ -5756,6 +5756,14 @@ func (e *Executor) syncFromOKXOnce() error {
 			sl, tp = s, t
 			logInfo("executor", "[同步] %s 止损止盈恢复原值 SL=%.6g TP=%.6g (pos_stops)", p.Symbol, sl, tp)
 		}
+		// [2026-11-20 实盘TRAIL跨重启] 已武装的仓必须带着原 best/档位继续追踪:
+		//   旧实现 TrailArmed/TrailBest 只在内存, 重启后归零 → TRAIL 从开仓价重算,
+		//   价格回落不平仓, 该锁的利润飞掉(11-19 实盘首日重启 10 次, 每次都在赌)。
+		trailBest, trailArmed, trailArmPct, trailOK := e.LoadTrailState(p.Symbol, entryTime)
+		if trailOK {
+			logInfo("executor", "[同步] %s 追踪止损状态恢复 best=%.6g armed=%v armPct=%.2f%% (pos_stops)",
+				p.Symbol, trailBest, trailArmed, trailArmPct)
+		}
 		newPos := &Position{
 			Symbol:          p.Symbol,
 			Side:            side,
@@ -5772,6 +5780,9 @@ func (e *Executor) syncFromOKXOnce() error {
 			Leverage:        int(p.Leverage),
 			OCOManaging:     true,
 			EntryTimeApprox: entryApprox,
+			TrailBest:       trailBest,
+			TrailArmed:      trailArmed,
+			TrailArmPct:     trailArmPct,
 		}
 		e.positions[p.Symbol] = newPos
 		e.noPosRounds[p.Symbol] = 0 // 新记录从首轮重新数(防旧计数让幽灵清理单轮误删)

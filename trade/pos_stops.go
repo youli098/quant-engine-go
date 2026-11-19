@@ -28,6 +28,12 @@ type stopsRec struct {
 	SL float64 `json:"sl"`
 	TP float64 `json:"tp"`
 	Ts int64   `json:"ts"` // 落盘时刻(≈OCO 挂出时刻)
+	// [2026-11-20 实盘TRAIL跨重启] 追踪止损状态。旧文件无这三字段 → 反序列化零值
+	// → 行为与改造前逐位一致(向后兼容)。只落盘 armed 之后的 best: 未武装时重启
+	// 从 EntryPrice 重算即可, 不必写盘。
+	TrailBest   float64 `json:"trail_best,omitempty"`
+	TrailArmed  bool    `json:"trail_armed,omitempty"`
+	TrailArmPct float64 `json:"trail_arm_pct,omitempty"`
 }
 
 var posStopsMu sync.Mutex
@@ -56,18 +62,71 @@ func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
 	posStopsMu.Lock()
 	defer posStopsMu.Unlock()
 	m := e.loadPosStopsLocked()
-	m[symbol] = stopsRec{SL: sl, TP: tp, Ts: time.Now().Unix()}
+	old := m[symbol]
+	rec := stopsRec{SL: sl, TP: tp, Ts: time.Now().Unix()}
+	// [2026-11-20] 保留同仓已落盘的 TRAIL 状态: OCO 补挂/覆盖会重走本函数,
+	// 旧实现直接 m[symbol]=stopsRec{...} 会把已 armed 的 best/armed 冲成零
+	// → 重启后 TRAIL 静默失效(该锁的利润锁不住)。
+	// 串仓防线: 旧记录落盘距今 >30min 不继承(可能属于上一个同币仓位)。
+	if old.SL > 0 && math.Abs(float64(old.Ts-time.Now().Unix())) <= posStopsMaxSkewSec {
+		rec.TrailBest, rec.TrailArmed, rec.TrailArmPct = old.TrailBest, old.TrailArmed, old.TrailArmPct
+	}
+	m[symbol] = rec
 	e.savePosStopsLocked(m)
+}
+
+// SaveTrailState 落盘实盘仓的追踪止损状态(仅 armed 后需要)。
+//
+// [2026-11-20] 动机: 实盘 Position.TrailBest/TrailArmed 只存在内存, 重启后归零 ——
+// 一个已浮盈 2%、TRAIL 已启动的仓, 重启后 TrailArmed=false + TrailBest=0,
+// TRAIL 要从开仓价重新起算, 期间价格回落不会平仓, 该锁的利润直接飞掉。
+// (影子仓 shadow.go 早已持久化同一组字段, 实盘这边一直漏着。)
+//
+// 只更新【已存在】的记录: 没有 SL/TP 记录说明这仓不是本引擎按几何开的(或已清理),
+// 不新建记录 —— 防 ClearPosStops 之后的残留被无限复活。
+func (e *Executor) SaveTrailState(symbol string, best float64, armed bool, armPct float64) {
+	if e == nil || symbol == "" || !armed || best <= 0 {
+		return
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	m := e.loadPosStopsLocked()
+	r, ok := m[symbol]
+	if !ok || r.SL <= 0 {
+		return
+	}
+	r.TrailBest, r.TrailArmed, r.TrailArmPct = best, true, armPct
+	m[symbol] = r
+	e.savePosStopsLocked(m)
+}
+
+// LoadTrailState 读回追踪止损状态。串仓口径与 LoadPosStopsAt 完全一致
+// (记录落盘时刻与开仓时刻差 >30min 视为同币旧记录, 不认)。
+func (e *Executor) LoadTrailState(symbol string, filledAt time.Time) (best float64, armed bool, armPct float64, ok bool) {
+	if e == nil || symbol == "" {
+		return 0, false, 0, false
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	r, exists := e.loadPosStopsLocked()[symbol]
+	if !exists || !r.TrailArmed || r.TrailBest <= 0 {
+		return 0, false, 0, false
+	}
+	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+		return 0, false, 0, false
+	}
+	return r.TrailBest, true, r.TrailArmPct, true
 }
 
 // LoadPosStopsAt 按开仓时刻读回原止损止盈。
 // filledAt 与记录时刻差 >30min 视为串仓(同币旧记录), 返回 false 由调用方走默认值。
 // [P2-① 修复] filledAt 零值(开仓时刻未知)不再整体旁路串仓防线:
-//   旧实现在 filledAt.IsZero() 时直接跳过偏差校验 → 任意陈旧同币记录(几天前的仓)
-//   都能套到新仓头上 = 30min 串仓防线整体失效。新行为: 零值降级为保守校验 ——
-//   仅认【记录落盘时刻距今 ≤30min】的记录(OCO 挂单落盘≈开仓时刻, 新记录才可能是
-//   这个仓的), 超期一律拒绝走默认值; 并 logWarn 留痕。
-//   (调用方在 trade/executor.go 与 engine/, 本路禁改, 零值告警在此函数内发出。)
+//
+//	旧实现在 filledAt.IsZero() 时直接跳过偏差校验 → 任意陈旧同币记录(几天前的仓)
+//	都能套到新仓头上 = 30min 串仓防线整体失效。新行为: 零值降级为保守校验 ——
+//	仅认【记录落盘时刻距今 ≤30min】的记录(OCO 挂单落盘≈开仓时刻, 新记录才可能是
+//	这个仓的), 超期一律拒绝走默认值; 并 logWarn 留痕。
+//	(调用方在 trade/executor.go 与 engine/, 本路禁改, 零值告警在此函数内发出。)
 func (e *Executor) LoadPosStopsAt(symbol string, filledAt time.Time) (float64, float64, bool) {
 	if e == nil || symbol == "" {
 		return 0, 0, false

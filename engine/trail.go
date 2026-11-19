@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"sync"
 
 	"quant-engine/trade"
@@ -117,6 +118,7 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	if pos.TrailArmPct > 0 {
 		tArm = pos.TrailArmPct
 	}
+	prevBestBefore := pos.TrailBest // 落盘节流基准: UpdatePositionField 之后真身已被改写
 	newBest, newArmed, lvl, hit := trailDecide(pos.Side, pos.EntryPrice,
 		pos.TrailBest, pos.TrailArmed, price, tArm, tGap)
 	justArmed = newArmed && !pos.TrailArmed
@@ -128,5 +130,19 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 			p.TrailArmed = true
 		}
 	})
+	// [2026-11-20 实盘TRAIL跨重启] 武装后把状态落盘(pos_stops.<acct>.json), 重启时由
+	// LoadTrailState 读回。否则 TrailArmed/TrailBest 只活一次进程生命周期 —— 重启即归零,
+	// TRAIL 从开仓价重算, 期间价格回落不平仓, 该锁的利润锁不住。
+	// 节流: 仅 armed 后写 + best 相对变化 >0.1% 才写(WS 每秒多次, 不节流会打爆磁盘);
+	// 未武装不写 —— 重启后下一 tick 就能从 EntryPrice 重新判定, 无需持久化。
+	if armed && !pos.Shadow && e.executor != nil && pos.EntryPrice > 0 {
+		prev := prevBestBefore
+		if prev <= 0 {
+			prev = pos.EntryPrice
+		}
+		if justArmed || math.Abs(best-prev)/pos.EntryPrice > 0.001 {
+			e.executor.SaveTrailState(pos.Symbol, best, true, tArm)
+		}
+	}
 	return lvl, hit, justArmed, true
 }
