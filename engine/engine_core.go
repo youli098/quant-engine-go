@@ -176,6 +176,8 @@ func New(client *okx.Client, ws *WSManager, sigEngine *signal.Engine, executor *
 	}
 	// [P2-10/P2-14] 告警埋点与仓位开关配置(默认 vol_target_sizing=false 零行为变化)
 	e.alertConfig = loadAlertConfig()
+	// [2026-11-20 P0] 峰值跨重启: 内存峰值重启即归零 → 回撤刹车被绕过(实测 −14.7% 未触发)。
+	e.restorePeak()
 	logInfo("engine-alert", "[告警配置] vol_target_sizing=%v daily_loss_alert_u=%.1fU (告警只打日志, 不触发任何交易动作)",
 		e.alertConfig.volTargetSizing, e.alertConfig.dailyLossAlertU)
 	// [加速] 拉OKX全量SWAP合约改为异步, 不阻塞启动(同步网络调用曾卡开机数分钟)

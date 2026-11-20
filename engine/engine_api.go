@@ -448,9 +448,12 @@ func (e *Engine) SyncBalance() {
 	}
 	now := time.Now().Unix()
 	resetAt := atomic.LoadInt64(&e.peakResetBits)
+	// [2026-11-20 P0] 峰值变化时落盘一次(不是每次同步都写): 重启后 restorePeak 读回。
+	//   旧实现 peak 只活一个进程生命周期, 重启即被重置成当时权益 → 回撤刹车形同虚设。
 	if now-resetAt > 7*86400 {
 		atomic.StoreUint64(&e.peakEquity, math.Float64bits(currentEq))
 		atomic.StoreInt64(&e.peakResetBits, now)
+		savePeakState(currentEq, now)
 	} else {
 		for {
 			old := atomic.LoadUint64(&e.peakEquity)
@@ -458,6 +461,7 @@ func (e *Engine) SyncBalance() {
 				break
 			}
 			if atomic.CompareAndSwapUint64(&e.peakEquity, old, math.Float64bits(currentEq)) {
+				savePeakState(currentEq, resetAt)
 				break
 			}
 		}

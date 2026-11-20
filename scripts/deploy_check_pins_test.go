@@ -63,6 +63,9 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`func maxDevRefPx`,                                                     // [11-20] 偏离闸基准纯函数
 		`func devFromRefPx`,                                                    // [11-20] 不利偏离纯函数
 		`maxDevRefPx\(sig\.RefPx, currentPrice, os\.Getenv\("MAX_DEV_REF"\)\)`, // [11-20] 接线+回退开关
+		`func peakStatePath`,                                                   // [11-20] 峰值落盘路径
+		`e\.restorePeak\(\)`,                                                   // [11-20] 启动恢复
+		`savePeakState\(currentEq, resetAt\)`,                                  // [11-20] 创新高写盘
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)
