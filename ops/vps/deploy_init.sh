@@ -46,8 +46,10 @@ WorkingDirectory=/opt/quant
 ExecStart=/opt/quant/engine_linux_amd64
 Restart=always
 RestartSec=5
-StandardOutput=append:/opt/quant/engine.log
-StandardError=append:/opt/quant/engine.log
+StandardOutput=null
+# stderr 只接 panic / 启动早期致命错误（Go 默认日志在 SetOutput 之前写 stderr），
+# 单独落一个文件，既不污染 engine.log 也不丢崩溃栈。
+StandardError=append:/opt/quant/engine.stderr.log
 LimitNOFILE=65535
 Environment=TZ=Asia/Shanghai
 # 代理看门狗是给家里 FlClash 用的，VPS 上无意义 -> 指向不存在的路径让它自己跳过

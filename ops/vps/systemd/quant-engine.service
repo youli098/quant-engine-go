@@ -21,6 +21,9 @@ StandardError=append:/opt/quant/engine.stderr.log
 
 LimitNOFILE=65535
 Environment=TZ=Asia/Shanghai
+# 代理看门狗是给家里 FlClash 用的，VPS 上无意义 -> 指向不存在的路径让它自己跳过
+Environment=QUANT_WATCHDOG_PY=/opt/quant/_no_watchdog
+Environment=QUANT_PYTHONW=/opt/quant/_no_python
 
 [Install]
 WantedBy=multi-user.target
