@@ -5245,7 +5245,14 @@ func (e *Executor) syncFromOKXOnce() error {
 		// [2026-10-26 日志降噪] 只在持仓个数变化时打一条(原每 30s 一条 WARN, 51 分钟 95 条噪音)
 		if n := int64(len(positions)); atomic.LoadInt64(&e.shadowLastSyncN) != n {
 			atomic.StoreInt64(&e.shadowLastSyncN, n)
-			logInfo("executor", "[影子·只读同步] 观察模式: OKX持仓 %d 个(仅记录, 不导入本地表/不挂OCO/不动保证金与杠杆)", n)
+			if n > 0 {
+				// [2026-11-20 P1-11] 观察模式下存在真实持仓 = live→observe 切换遗留的在途仓:
+				// ClosePosition/超时/TRAIL/看门狗/滑点平仓全部 observe 短路, 只剩交易所侧
+				// OCO 兜底 —— 必须醒目告警(旧实现只记数, 失管无痕)。
+				logError("executor", "[观察模式·在途真实仓] OKX有 %d 个真实持仓但引擎处于观察模式: 引擎侧超时/TRAIL/看门狗监控全部停用, 仅交易所OCO兜底!请人工处置(手动平仓或切回实盘)", n)
+			} else {
+				logInfo("executor", "[影子·只读同步] 观察模式: OKX持仓 %d 个(仅记录, 不导入本地表/不挂OCO/不动保证金与杠杆)", n)
+			}
 		}
 		return nil
 	}

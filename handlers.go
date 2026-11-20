@@ -376,8 +376,14 @@ func handleSetupKeys(w http.ResponseWriter, r *http.Request) {
 		demo["demo"] = true
 	}
 	out, _ := json.MarshalIndent(configMap, "", "  ")
-	os.WriteFile("config.json", out, 0600) // [2026-09-13 P0-7 审计修复] 0644->0600: 文件含实盘 secret_key/passphrase, 0644 本机其他用户可读
-	cfg, _ = config.Load(exeRelative("config.json"))
+	// [2026-11-20 P1-12] 写读同一路径: 旧实现写走 CWD 裸名、读走 exeRelative ——
+	// Linux VPS(systemd cwd=≠exe 目录)下写读两个文件, API/config 修改静默丢失或回滚
+	// (Windows 双击 cwd==exe 目录碰巧一致)。写失败必须告警(旧实现吞错)。
+	cfgPath := exeRelative("config.json")
+	if werr := os.WriteFile(cfgPath, out, 0600); werr != nil { // [2026-09-13 P0-7 审计修复] 0644->0600: 文件含实盘 secret_key/passphrase, 0644 本机其他用户可读
+		log.Printf("[配置] config.json 保存失败 %s: %v", cfgPath, werr)
+	}
+	cfg, _ = config.Load(cfgPath)
 	if cfg.OKXReal.APIKey != "" {
 		client = okx.NewClient(cfg.OKXReal.APIKey, cfg.OKXReal.SecretKey, cfg.OKXReal.Passphrase, cfg.Proxy)
 		client.SetDemo(false)

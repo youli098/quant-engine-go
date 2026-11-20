@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -75,6 +76,13 @@ type WSManager struct {
 	// 直接重建字段还会把旧 worker 遗弃在旧通道上(泄漏)。
 	workerMu         sync.Mutex
 	workerStopClosed bool
+	// [2026-11-20 P1-9] batch 级 WS 真实推送时钟: 仅在 readMessages 收到 tickers 帧时写。
+	// priceCache.Timestamp 被 REST 兜底每 3s 无条件重置, 区分不了「WS 在推」与「REST 在补」
+	// → WS 真断流/订阅失败(假活)时引擎显示一切正常, 无任何检测手段。本字段是唯一可信
+	// WS 推送时钟, 用于真断流告警(只告警不自动重连: 闭市币"无推送"与断流在时钟上不可分,
+	// 直接接重连判据会重现 4fcdaf1 压掉的风暴; 安全判据需交叉 REST 成交 ts, 暂缓)。
+	wsLastMsgAt   map[int]int64 // batchID → 最近 tickers 帧 unix 秒
+	wsLastMsgAtMu sync.RWMutex
 }
 
 // NewWSManager 创建WS管理器
@@ -88,6 +96,7 @@ func NewWSManager(proxyURL string) *WSManager {
 		// [2026-08-29 F-06 Fix] 行情更新异步通道：缓冲区1024防短时洪峰
 		updateCh:     make(chan *MarketData, 1024),
 		workerStopCh: make(chan struct{}),
+		wsLastMsgAt:  make(map[int]int64), // [P1-9] WS 真实推送时钟
 	}
 }
 
@@ -398,6 +407,17 @@ func (w *WSManager) wsLoop(symbols []string, batchID int, gen int64) {
 		// (原注释承诺"存活>5分钟才重置"但代码从未实现 -> 累计100次后整批~120币永久断供)
 		connStart := time.Now()
 
+		// [2026-11-20 P1-8] connect() 可阻塞 10s+(握手+订阅写), 返回后代际可能已被
+		// Stop→Start(engine_api.UpdateSymbols 零间隔)翻新: 不复核直接注册会把旧代际 conn
+		// 覆盖进 wsConnsByBatch[batchID] → 同批双推价/ReconnectStaleBatch 关错连接。
+		w.mu.RLock()
+		staleConn := !w.running || w.generation != gen
+		w.mu.RUnlock()
+		if staleConn {
+			conn.Close()
+			return
+		}
+
 		w.mu.Lock()
 		// 追加新连接，清理已关闭的旧连接
 		var alive []*websocket.Conn
@@ -444,6 +464,22 @@ func (w *WSManager) wsLoop(symbols []string, batchID int, gen int64) {
 					// 暖机期跳过：连接建立后N秒内不判假活
 					if time.Now().Unix()-atomic.LoadInt64(&w.lastStartTime) < warmupSecs {
 						continue
+					}
+					// [2026-11-20 P1-9] 真断流告警(batch 级 WS 推送时钟): 连接"存活"但
+					// tickers 帧静默超 10 分钟 = 订阅失败/假活/断流 —— 此前无任何检测手段
+					// (priceCache.Timestamp 被 REST 兜底每 3s 重置, 全部旧判据恒不成立)。
+					// 只告警不自动重连: 闭市/周末全市场无成交时同样无帧, 与故障在时钟上不可分,
+					// 自动重连会重现 4fcdaf1 压掉的风暴。从未收到帧的用 connStart 兜底锚点。
+					w.wsLastMsgAtMu.RLock()
+					lastMsg := w.wsLastMsgAt[batchID]
+					w.wsLastMsgAtMu.RUnlock()
+					anchor := lastMsg
+					if anchor == 0 {
+						anchor = connStart.Unix()
+					}
+					if time.Since(time.Unix(anchor, 0)) > 10*time.Minute {
+						logWarnThrottled(fmt.Sprintf("ws-stall-%d", batchID), 10*time.Minute,
+							"ws-manager", "[WS-%d] 真断流告警: 连接存活但 tickers 帧已静默 %.0f 分钟(订阅失败/假活可能; 闭市时段可忽略)", batchID, time.Since(time.Unix(anchor, 0)).Minutes())
 					}
 					// 统计本batch订阅币种的价格冻结占比，≥50%即判假活/冻结合连
 					ratio, frozen, total := w.silentRatio(symbols)
@@ -735,6 +771,10 @@ func (w *WSManager) readMessages(conn *websocket.Conn, batchID int) {
 		if msg.Arg.Channel != "tickers" || len(msg.Data) == 0 {
 			continue
 		}
+		// [2026-11-20 P1-9] WS 真实推送时钟(唯一可信的 WS 存活判据来源)
+		w.wsLastMsgAtMu.Lock()
+		w.wsLastMsgAt[batchID] = time.Now().Unix()
+		w.wsLastMsgAtMu.Unlock()
 
 		// 解析ticker数据
 		for _, raw := range msg.Data {
