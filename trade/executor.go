@@ -670,6 +670,25 @@ func (e *Executor) recoverOrdIDAfterTimeout(req entryOrderReq, clOrdID, accFillS
 	return ""
 }
 
+// isDefinitiveEntryReject 判定错误是否 OKX【确定性业务拒单】(白名单原样子串匹配,
+// 与 okx.IsDupClOrdID 同契约)。命中 = 交易所明确拒绝受理 = 绝无在途单, 调用方换新
+// clOrdID 重下安全; 不命中 = 未知态(网络失败/超时/响应异常/未列 sCode), 在途单可能
+// 存在, 绝不携带拒单标签。白名单宁窄勿宽: 误判保守方向 = 少开一单, 误判激进方向 = 双开。
+var entryRejectCodes = []string{"51004", "51008", "51121", "51001", "51003", "51087", "51155", "50011", "50013"}
+
+func isDefinitiveEntryReject(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	for _, code := range entryRejectCodes {
+		if strings.Contains(s, code) {
+			return true
+		}
+	}
+	return false
+}
+
 // executeEntryOrder [必修④] 入场下单唯一执行路径(幂等断路):
 //
 //   - clOrdID 由 OpenPosition 层生成一次, 本函数所有重试(51004缩张/超时后安全重下)复用它;
@@ -744,11 +763,24 @@ func (e *Executor) executeEntryOrder(clOrdID string, req entryOrderReq, rescale 
 		if err2 == nil && r2 != nil {
 			return r2, szStr, size, nil
 		}
+		if err2 != nil && okx.IsDupClOrdID(err2) {
+			// [2026-11-20 P1-10] 同ID重下撞幂等去重(51016) = 首单已被交易所受理(可能已成交),
+			// 绝不能当失败返回(占位回滚后在途单失控) → 再查实一轮裁决, retriesLeft 防无限递归。
+			logWarn("executor", "[开仓] %s 同ID重下撞幂等去重(51016,首单已在交易所), 再查实裁决: clOrdID=%s", req.instID, clOrdID)
+			return arbitrate(sz, szStr, size, retriesLeft-1)
+		}
 		return nil, szStr, size, fmt.Errorf("超时后同ID重下失败 %s: %v", req.instID, err2)
 	}
 
 	r, err, timedOut := tryPlace(req.sz)
 	if timedOut {
+		return arbitrate(req.sz, req.sz, 0, 1)
+	}
+	if err != nil && okx.IsDupClOrdID(err) {
+		// [2026-11-20 P1-10] 51016 = 同 clOrdID 首发已被交易所受理(可能已成交)。
+		// 按失败返回会让 OpenPosition 回滚占位 → 在途/已成交订单无本地管理(裸奔看门狗
+		// 不覆盖 !Filled、无 OCO 补挂), 直到下轮 SyncFromOKX 才补回。必须转查实裁决。
+		logWarn("executor", "[开仓] %s 首单撞幂等去重(51016,首单已在交易所), 转查实裁决不回滚: clOrdID=%s", req.instID, clOrdID)
 		return arbitrate(req.sz, req.sz, 0, 1)
 	}
 	if err != nil && strings.Contains(err.Error(), "51004") {
@@ -774,7 +806,20 @@ func (e *Executor) executeEntryOrder(clOrdID string, req entryOrderReq, rescale 
 					logWarn("executor", "[开仓] %s 51004降级重试成功, 新张数=%s ordId=%s", req.instID, newSzStr, r2.OrderID)
 					return r2, newSzStr, newSize, nil
 				}
-				return nil, newSzStr, newSize, fmt.Errorf("51004降级重试仍失败 %s: %v", req.instID, err2)
+				if err2 != nil && okx.IsDupClOrdID(err2) {
+					// [2026-11-20 P1-10] 缩张单撞幂等去重 = 缩张单已被交易所受理, 查实裁决而非当失败。
+					logWarn("executor", "[开仓] %s 降级重试撞幂等去重(缩张单已在交易所), 转查实裁决: clOrdID=%s", req.instID, clOrdID)
+					return arbitrate(newSzStr, newSzStr, newSize, 1)
+				}
+				if isDefinitiveEntryReject(err2) {
+					// [2026-11-20 P0-3] 仅确定性业务拒单(交易所明确不受理=绝无在途单)才携带
+					// "51004"标签, engine_scan 据此减半重试是安全语义。
+					return nil, newSzStr, newSize, fmt.Errorf("51004降级重试仍失败 %s: %v", req.instID, err2)
+				}
+				// [2026-11-20 P0-3 双开链修复] 未知态(网络失败/超时/响应异常): 缩张单可能已存在于
+				// 交易所。错误串绝不携带 51004/51008 字样 —— engine_scan 的 Contains(err,"51004")
+				// 会换新 clOrdID 再开一单 = 同币双开。交 SyncFromOKX 对账收敛。
+				return nil, newSzStr, newSize, fmt.Errorf("降级重试状态未知(防双开不带拒单标签, 交SyncFromOKX对账) %s clOrdID=%s: %v", req.instID, clOrdID, err2)
 			}
 		}
 	}
