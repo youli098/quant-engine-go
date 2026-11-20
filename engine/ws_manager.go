@@ -678,8 +678,8 @@ func (w *WSManager) silentRatio(symbols []string) (float64, int, int) {
 // 实测 8322 次/天（≈每10秒一次，4条连接合计）；300s 后约 1150 次/天，推送丢失窗口从 27s一次降到 5min一次。
 // ⚠ 本次只降频、不改判据语义。根治要靠独立的 wsLastMsgAt(WS真实推送时间)，须先测量分布再切。
 const batchReconnectCooldown = 300
-// batchReconnectCooldownHeld 旧常量：v1.34.25 移除 heldBatches 强制重连后已无使用点，保留仅作对照。
-const batchReconnectCooldownHeld = 5
+// [2026-11-20 P2-WS-06] 死常量 batchReconnectCooldownHeld(=5) 已删除: v1.34.25 移除
+// heldBatches 强制重连后全项目零使用点; 702 行"30秒"注释与实际 300 秒差 10 倍, 一并修正。
 func (w *WSManager) ReconnectStaleBatch(expiredBatches map[int]int, threshold int, heldBatches map[int]bool) int {
 	if len(expiredBatches) == 0 && len(heldBatches) == 0 {
 		return 0
@@ -699,7 +699,7 @@ func (w *WSManager) ReconnectStaleBatch(expiredBatches map[int]int, threshold in
 	// 重连后ticker仍卡→下一轮又重连→死循环(日志每秒断重连)。
 	// 只保留"batch大面积过期(>=threshold)才重连"的正常逻辑。
 	for bid := range trigger {
-		// 冷却防抖：同batch 30秒内不重复主动重连(防抖)
+		// 冷却防抖：同batch batchReconnectCooldown(300s)内不重复主动重连(防抖)
 		cooldown := int64(batchReconnectCooldown)
 		w.wsConnsBatchMu.Lock()
 		last := w.lastBatchReconnect[bid]

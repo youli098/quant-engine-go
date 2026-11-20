@@ -524,7 +524,7 @@ REGISTRY = [
     ('恢复仓 hold 落盘(SaveHoldMin 开仓即写)', 'trade/pos_stops.go', 'grep', 'trade/pos_stops.go', r'func \(e \*Executor\) SaveHoldMin'),
     ('恢复仓 hold 读回(LoadHoldMin, 30min 串仓防线)', 'trade/pos_stops.go', 'grep', 'trade/pos_stops.go', r'func \(e \*Executor\) LoadHoldMin'),
     ('恢复仓 hold 优先读落盘值(缺失才回落常量)', 'trade/executor.go', 'grep', 'trade/executor.go', r'e\.LoadHoldMin\(p\.Symbol, entryTime\)'),
-    ('OCO 落盘时写入 hold(placeOCO 内)', 'trade/executor.go', 'grep', 'trade/executor.go', r'e\.SaveHoldMin\(symbol, e\.holdMaxMinFor\(myPos\)\)'),
+    ('OCO 落盘时写入 hold(persistProtectState 统一出口, 2026-11-20 P1-2)', 'trade/pos_stops.go', 'grep', 'trade/pos_stops.go', r'e\.SaveHoldMin\(symbol, e\.holdMaxMinFor\(myPos\)\)'),
     ('flex 贴顶禁空阈值(short_top_prox_pct, 值+存在性)', '0.01', 'json', 'configs/config.flex.json', 'gates.short_top_prox_pct=0.01'),
     ('flex 日亏熔断阈值(daily_loss_halt_pct, 值+存在性)', '30', 'json', 'configs/config.flex.json', 'gates.daily_loss_halt_pct=30'),
     ('flex 动态空闸开关(short_dyn_on)', 'false', 'json', 'configs/config.flex.json', 'gates.short_dyn_on=false'),

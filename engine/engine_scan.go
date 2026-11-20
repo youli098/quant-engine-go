@@ -752,10 +752,12 @@ func (e *Engine) scanCycle() {
 			e.signalCooldown[c.symbol] = time.Now().Unix() + 180
 			e.signalCooldownMu.Unlock()
 			e.addLog(fmt.Sprintf("[跳过] %s 总杠杆刹车: 已用$%.2f+本次$%.2f > 总权益×1.00=$%.2f",
-				c.symbol, usedMargin, dynamicMargin, totalEquity*0.95))
+				c.symbol, usedMargin, dynamicMargin, totalEquity*1.0)) // [P2-RISK-06] 打印值与判定值同口径(旧打 0.95 判 1.0)
 			break
 		}
-		allocatedThisCycle += dynamicMargin
+		// [2026-11-20 P2-OPEN-05] 保证金预留已移到真正下单前(见 openWithTimeout 调用处):
+		// 旧在此处累加, 被单笔风险闸/时段/ATR/组合风控拒掉的候选也虚占总杠杆刹车额度
+		// → 同轮后续候选被误拦(副作用残留)。
 
 		// size 已在上方计算并检查过，这里直接用于风险检查
 
@@ -1031,9 +1033,16 @@ func (e *Engine) scanCycle() {
 				len(e.executor.GetPositions()), e.executor.GetMaxPos(), sc, sp, spf, swr*100))
 			continue
 		}
+		// [2026-11-20 P2-OPEN-05] 保证金预留在真正下单前累加(闸门全过才占额度);
+		// observe 影子分支不占真实保证金, 上方 continue 已自然不累加。
+		allocatedThisCycle += dynamicMargin
 		outcome, err, ok := openWithTimeout(size)
 		if err != nil { // [关键] fail-fast
 			e.addLog(fmt.Sprintf("[开仓失败] %s: %v", c.symbol, err))
+			if ok {
+				// 确定失败(非超时未知态) → 回退本次预留, 不让失败候选占后续候选的额度
+				allocatedThisCycle -= dynamicMargin
+			}
 			// [P1-3] 超时(60s)后 goroutine 不会被取消, 迟到仍可能下单成交占槽。
 			//   本轮停止开新仓, 防止继续叠加「意图已放弃但订单可能落地」→ 超开。
 			if !ok {

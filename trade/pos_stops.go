@@ -328,7 +328,22 @@ func (e *Executor) loadPosStopsLocked() map[string]stopsRec {
 	}
 	if json.Unmarshal(b, &file) == nil && file.Stops != nil {
 		m = file.Stops
+		return m
 	}
+	// [2026-11-20 P2-PERS-07] 主文件损坏绝不静默返回空表: 空表下一次保存即全 symbol
+	// 记录蒸发(在途仓 SL/TP/TRAIL/hold 一次性丢)。回退 .bak(savePosStopsLocked 每次
+	// 保存都留)并留痕。
+	logError("executor", "[止损原值] %s 解析失败, 尝试回退 .bak", e.posStopsPath())
+	if b2, err2 := os.ReadFile(e.posStopsPath() + ".bak"); err2 == nil {
+		var fb struct {
+			Stops map[string]stopsRec `json:"stops"`
+		}
+		if json.Unmarshal(b2, &fb) == nil && fb.Stops != nil {
+			logWarn("executor", "[止损原值] 已从 .bak 恢复 %d 条记录", len(fb.Stops))
+			return fb.Stops
+		}
+	}
+	logError("executor", "[止损原值] .bak 也不可用 —— 状态丢失, 在途仓将退 fallback 几何")
 	return m
 }
 
