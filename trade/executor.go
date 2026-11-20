@@ -1752,8 +1752,9 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	e.positions[sig.Symbol] = pos
 	openRegistered = true // 正式记录已落位: 失败回滚 defer 不再删(P1-E 占位→正式)
 	e.mu.Unlock()
-	log.Printf("[持仓记录] %s %s 信号价=%s 张数=%s SL=%s TP=%s",
-		sig.Symbol, sig.Direction, formatPrice(sig.Price), szStr, formatPrice(sl), formatPrice(tp))
+	log.Printf("[持仓记录] %s %s 信号价=%s 张数=%s SL=%s TP=%s | p分层 strategy=%s score=%.4f(p=%.4f) armPct=%.2f%%",
+		sig.Symbol, sig.Direction, formatPrice(sig.Price), szStr, formatPrice(sl), formatPrice(tp),
+		sig.Strategy, sig.Score, 1.0-sig.Score, pos.TrailArmPct)
 
 	// maker 外侧挂单超时撤单（不回退 taker 市价单）：
 	// 挂出的是 bid-tick / ask+tick 的 maker 单，可能长期不成交。

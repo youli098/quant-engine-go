@@ -106,6 +106,10 @@ func (e *Executor) persistProtectState(symbol string, placedSL, placedTP float64
 	e.SaveHoldMin(symbol, e.holdMaxMinFor(myPos))
 	if myPos.TrailArmPct > 0 {
 		e.SaveTrailState(symbol, 0, false, myPos.TrailArmPct)
+		// [2026-11-20 观测] 强单档落盘必须可从日志验证: 11-20 全天 12 笔 TRAIL 全在
+		// 1.24-1.42% 启动, 但日志没有任何一行能证明档位是 2.5 还是 0, 只能靠事后翻
+		// pos_stops 文件反推。这行补齐验收真值点。
+		logInfo("executor", "[TRAIL定档] %s 强单档 armPct=%.2f%% 开仓即落盘(重启可恢复)", symbol, myPos.TrailArmPct)
 	}
 }
 
