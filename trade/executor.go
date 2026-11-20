@@ -2952,7 +2952,7 @@ func (e *Executor) recordGhostCloseUnlocked(pos *Position, reason string) {
 		logInfo("executor", "[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(OKX已平,补记)",
 			pos.Symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason)
 		if e.onCloseLog != nil {
-			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(补记)",
+			e.closeLogAsync(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(补记)",
 				pos.Symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 		}
 		e.recordTrade(pos, exitPrice, pnl, reason+"(OKX已平,补记)", withExitTs(exitTs))
@@ -2960,7 +2960,7 @@ func (e *Executor) recordGhostCloseUnlocked(pos *Position, reason string) {
 	} else {
 		logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录（盈亏以OKX账单为准）", pos.Symbol)
 		if e.onCloseLog != nil {
-			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", pos.Symbol, pos.Side, reason))
+			e.closeLogAsync(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", pos.Symbol, pos.Side, reason))
 		}
 		// [2026-09-28 记账漏洞修复] 查不到成交价≠可以零写库: 留 PENDING_RECONCILE 占位行。
 		e.recordPending(pos, reason+"(OKX已平,成交价未知)")
@@ -2990,7 +2990,7 @@ func (e *Executor) settleVanishedPosLocked(lp *Position, exitPx float64, exitTs 
 		logInfo("executor", "[平仓补记] %s %s 入=%.6g 出=%.6g 盈亏=%.2f%% 原因=%s",
 			lp.Symbol, lp.Side, lp.EntryPrice, exitPx, pnl*100, reason)
 		if e.onCloseLog != nil {
-			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(补记)",
+			e.closeLogAsync(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(补记)",
 				lp.Symbol, lp.Side, formatPrice(lp.EntryPrice), formatPrice(exitPx), pnl*100, reason))
 		}
 		e.recordTradeLocked(lp, exitPx, pnl, reason, append([]recordOpt{withExitTs(exitTs)}, opts...)...)
@@ -3131,7 +3131,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 				// 本地记录已删, 注释说"下一轮SyncFromOKX再补记"但届时无对象可补 —— 必须先留行。
 				logInfo("executor", "[平仓] %s 仓位已不存在但查不到成交记录，删除本地记录（盈亏以OKX账单为准，写PENDING占位行）", symbol)
 				if e.onCloseLog != nil {
-					e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=OCO/强平", symbol, pos.Side))
+					e.closeLogAsync(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=OCO/强平", symbol, pos.Side))
 				}
 				e.recordPending(pos, "OCO/强平(51023,成交价未知)")
 				e.mu.Lock()
@@ -3156,7 +3156,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 			closeMsg := fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=OCO/强平",
 				symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100)
 			if e.onCloseLog != nil {
-				e.onCloseLog(closeMsg)
+				e.closeLogAsync(closeMsg)
 			}
 			// 写入交易记录
 			e.recordTrade(pos, exitPrice, pnl, "OCO/强平(51023)", withExitTs(exitTs))
@@ -3264,7 +3264,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 						logInfo("executor", "[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s(请求超时已成交)",
 							symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason)
 						if e.onCloseLog != nil {
-							e.onCloseLog(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
+							e.closeLogAsync(fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
 								symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 						}
 						e.recordTrade(pos, exitPrice, pnl, reason+"(超时已成交)", withExitTs(exitTs))
@@ -3275,7 +3275,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 						logInfo("executor", "[平仓] %s %s 已平仓但成交价或入价未知(锚定挑单失败/入价缺失) 原因=%s 盈亏以OKX账单为准, 写PENDING占位行",
 							symbol, pos.Side, reason)
 						if e.onCloseLog != nil {
-							e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", symbol, pos.Side, reason))
+							e.closeLogAsync(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", symbol, pos.Side, reason))
 						}
 						e.recordPending(pos, reason+"(超时已成交,成交价未知)")
 						e.mu.Lock()
@@ -3359,7 +3359,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 		logInfo("executor", "[平仓] %s %s 已平仓但成交价未知(fills+reconcile均无记录) 原因=%s 写入待对账记录",
 			symbol, pos.Side, reason)
 		if e.onCloseLog != nil {
-			e.onCloseLog(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", symbol, pos.Side, reason))
+			e.closeLogAsync(fmt.Sprintf("[平仓] %s %s 成交价待核对 原因=%s", symbol, pos.Side, reason))
 		}
 		// [2026-08-29 F-05 Fix] 拿不到真实成交价时不放弃记账，写 PENDING_RECONCILE 临时记录
 		// 避免 trades.db 大面积缺失平仓记录导致盈亏统计失真；SyncFromOKX/看门狗后续用真实成交价补全
@@ -3386,7 +3386,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	closeMsg := fmt.Sprintf("[平仓] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
 		symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason)
 	if e.onCloseLog != nil {
-		e.onCloseLog(closeMsg)
+		e.closeLogAsync(closeMsg)
 	}
 
 	// 写入交易记录
@@ -3717,7 +3717,7 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 	log.Printf("[平仓-限价] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
 		symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason)
 	if e.onCloseLog != nil {
-		e.onCloseLog(fmt.Sprintf("[平仓-限价] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
+		e.closeLogAsync(fmt.Sprintf("[平仓-限价] %s %s 入=%s 出=%s 盈亏=%.2f%% 原因=%s",
 			symbol, pos.Side, formatPrice(pos.EntryPrice), formatPrice(exitPrice), pnl*100, reason))
 	}
 	e.recordTrade(pos, exitPrice, pnl, reason, withExitTs(exitTs))
@@ -5052,6 +5052,18 @@ func (e *Executor) AddBlacklist(symbol string, duration time.Duration) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.setBlacklistLocked(symbol, duration)
+}
+
+// closeLogAsync 异步推送平仓日志回调(与 go e.onCloseSync() 同款惯例)。
+// [2026-11-20 P0-1 死锁修复] 原 10 处同步 e.onCloseLog(...) 会在 executor.e.mu 持锁段
+// (settleVanishedPosLocked 等)内进入 addLog(engine.e.mu), 与 GetStatus
+// (engine.e.mu → executor.GetPositions) 构成锁序环 → 平仓补记撞上 /api/status 轮询
+// 即双向永久死锁(全冻结只能重启)。改为 go 异步发, 断开锁链。
+// onCloseLog 只在构造期经 SetOnCloseLog 绑定一次后只读, goroutine 内取用安全。
+func (e *Executor) closeLogAsync(msg string) {
+	if e.onCloseLog != nil {
+		go e.onCloseLog(msg)
+	}
 }
 
 // SetOnCloseSync 设置平仓后回调

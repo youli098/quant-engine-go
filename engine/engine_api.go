@@ -681,6 +681,10 @@ func (e *Engine) SetDemoMode(demo bool) {
 
 // GetStatus 获取引擎状态
 func (e *Engine) GetStatus() map[string]interface{} {
+	// [2026-11-20 P0-1 死锁修复] posCount 必须在取 engine.e.mu 之前算好:
+	// 持 engine.e.mu 期间调 executor.GetPositions(executor.e.mu.RLock) 会与
+	// syncFromOKXOnce(executor.e.mu → addLog→engine.e.mu) 构成锁序环 → 死锁。
+	posCount := len(e.executor.GetPositions())
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	// mode 必须反映真实下单账户：旧代码写死 "live"，模拟盘余额被当成实盘看，
@@ -701,7 +705,7 @@ func (e *Engine) GetStatus() map[string]interface{} {
 		"marginMode":      "isolated",
 		"balance":         e.getPaperBal(),
 		"totalEq":         e.getTotalEq(),
-		"positions":       len(e.executor.GetPositions()),
+		"positions":       posCount,
 		"symbols":         len(e.symbols),
 		"goroutines":      runtime.NumGoroutine(),
 		"logs":            e.logs,
