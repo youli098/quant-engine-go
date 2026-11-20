@@ -1358,7 +1358,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		}
 		e.mu.Lock()
 		if cur, ok := e.positions[sig.Symbol]; ok && cur == ph {
-			delete(e.positions, sig.Symbol)
+			e.retirePos(sig.Symbol)
 			logWarn("executor", "[开仓回滚] %s 开仓链路失败, 删除占位记录(槽位释放)", sig.Symbol)
 		}
 		e.mu.Unlock()
@@ -1799,7 +1799,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						logWarn("executor", "[maker超时] %s 订单canceled但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
 						return
 					}
-					delete(e.positions, sym)
+					e.retirePos(sym)
 					// [P2-13] canceled删记录必须冷却: 无冷却下一轮同信号立即重开(BEAT 8秒反手同型)。
 					// 不计连亏(非已实现亏损)、不写recentCloses(若OKX仍有真实仓位, 让SyncFromOKX能重新导入)。
 					e.setCooldownLocked(sym, 15*time.Minute)
@@ -1881,7 +1881,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 						logWarn("executor", "[maker超时] %s 订单未成交但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
 						return
 					}
-					delete(e.positions, sym)
+					e.retirePos(sym)
 				}
 				e.mu.Unlock()
 			}
@@ -1900,7 +1900,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 					logWarn("executor", "[maker超时] %s 撤单成功但已有OCO保护(algoId=%s), 保留本地仓位不删", sym, algoID)
 					return
 				}
-				delete(e.positions, sym)
+				e.retirePos(sym)
 			}
 			e.mu.Unlock()
 		}
@@ -2035,7 +2035,7 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				if cur, ok := e.positions[sig.Symbol]; !ok || cur == myPos {
 					logWarn("executor", "[幽灵持仓] %s 限价单未成交已撤单，删除持仓记录", sig.Symbol)
 					myPos.OCOManaging = false
-					delete(e.positions, sig.Symbol)
+					e.retirePos(sig.Symbol)
 					e.setCooldownLocked(sig.Symbol, 15*time.Minute)
 				} else {
 					logWarn("executor", "[幽灵持仓] %s 记录已被新仓替换, 跳过删除", sig.Symbol)
@@ -3181,7 +3181,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 				}
 				e.recordPending(pos, "OCO/强平(51023,成交价未知)")
 				e.mu.Lock()
-				delete(e.positions, symbol)
+				e.retirePos(symbol)
 				e.setCooldownLocked(symbol, 15*time.Minute)
 				e.mu.Unlock()
 				if e.onCloseSync != nil {
@@ -3208,7 +3208,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 			e.recordTrade(pos, exitPrice, pnl, "OCO/强平(51023)", withExitTs(exitTs))
 			e.setCooldownByPnl(symbol, pnl, pos.Side)
 			e.mu.Lock()
-			delete(e.positions, symbol)
+			e.retirePos(symbol)
 			e.setBlacklistLocked(symbol, 30*time.Minute)
 			e.mu.Unlock()
 			if e.onCloseSync != nil {
@@ -3242,7 +3242,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 						logInfo("executor", "[平仓] %s OKX已无此仓位，删除本地记录（盈亏以OKX账单为准）", symbol)
 						e.recordGhostCloseUnlocked(pos, reason)
 						e.mu.Lock()
-						delete(e.positions, symbol)
+						e.retirePos(symbol)
 						// [P0-B2] setCooldownLocked 取 max: recordGhostClose 内部已按盈亏写了 15min/24h
 						// 连亏冷却, 这里的 5min 只能延长不能覆盖(MAGIC 事故: 止损平 9 分钟重开再挨刀)。
 						e.setCooldownLocked(symbol, 5*time.Minute)
@@ -3329,7 +3329,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 						e.mu.Unlock()
 					}
 					e.mu.Lock()
-					delete(e.positions, symbol)
+					e.retirePos(symbol)
 					e.mu.Unlock()
 					if e.onCloseSync != nil {
 						go e.onCloseSync()
@@ -3360,7 +3360,7 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 
 	// 平仓成功，删除本地记录
 	e.mu.Lock()
-	delete(e.positions, symbol)
+	e.retirePos(symbol)
 	// 加黑名单30分钟：防止刚平完立刻被新信号反手重开同一币
 	// 【修复2026-08-12】实测KAITO平完(OCO/强平-4u)后立刻反手再开→二次亏损。
 	// 平完应冷却，不让同一币马上回来(尤其亏损单)。30分钟足够OKX完成清算。
@@ -3742,7 +3742,7 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 		logInfo("executor", "[平仓-限价] %s %s 已成交但成交价未知(fills无60秒内记录), 删记录并写PENDING占位行", symbol, pos.Side)
 		e.recordPending(pos, reason+"(限价已成交,成交价未知)")
 		e.mu.Lock()
-		delete(e.positions, symbol)
+		e.retirePos(symbol)
 		e.mu.Unlock()
 		// [P1-⑦] 限价平仓不走 ClosePosition, 原来没有任何残留单清理: 无 reduceOnly 的
 		// 保护单(OCO/条件单)平仓后再触发 = net 模式反向开仓。尾部补 cancelOrdersForClose
@@ -3769,7 +3769,7 @@ func (e *Executor) settleFilledClose(symbol, reason string) error {
 	e.recordTrade(pos, exitPrice, pnl, reason, withExitTs(exitTs))
 	e.setCooldownByPnl(symbol, pnl, pos.Side)
 	e.mu.Lock()
-	delete(e.positions, symbol)
+	e.retirePos(symbol)
 	e.mu.Unlock()
 	// [P1-⑦] 同上: 尾部补 cancelOrdersForClose + 60s×12 延迟撤单
 	e.cancelOrdersForClose(symbol, pos)
@@ -5549,7 +5549,7 @@ func (e *Executor) syncFromOKXOnce() error {
 		}
 		if pendingSyms[sym] {
 			logInfo("executor", "[同步] %s 有pending限价单但OKX无仓位，删除本地记录(由placeOCO处理)", sym)
-			delete(e.positions, sym)
+			e.retirePos(sym)
 			e.noPosRounds[sym] = 0
 			continue
 		}
@@ -5600,7 +5600,7 @@ func (e *Executor) syncFromOKXOnce() error {
 		// 立即反手重开（BEAT 实测8秒反手两亏）。ClosePosition 路径修过，
 		// SyncFromOKX 这条路径漏了。
 		e.setBlacklistLocked(sym, 30*time.Minute)
-		delete(e.positions, sym)
+		e.retirePos(sym)
 		e.noPosRounds[sym] = 0 // 记录已删, 防抖计数归零(下次新记录从首轮重新数)
 	}
 
@@ -5648,7 +5648,7 @@ func (e *Executor) syncFromOKXOnce() error {
 					} else {
 						e.recordPendingLocked(lp, "OKX返回size=0确认平仓(同步补记)")
 					}
-					delete(e.positions, p.Symbol)
+					e.retirePos(p.Symbol)
 					e.noPosRounds[p.Symbol] = 0 // 记录已删, 防抖计数归零
 				}
 			}

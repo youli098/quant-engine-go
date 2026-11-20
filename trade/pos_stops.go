@@ -308,6 +308,15 @@ func (e *Executor) ClearPosStops(symbol string) {
 	e.savePosStopsLocked(m)
 }
 
+// retirePos 本地仓记录终结: 删持仓表项 + 清 pos_stops 状态(SL/TP/TRAIL/hold/最高浮盈)。
+// [2026-11-20 P1-3] ClearPosStops 此前全项目零生产调用 → 平仓后旧记录永不清,
+// 同币 30min 内重开时 SavePosStops 继承块把上一仓 TrailArmed/best/HoldMin 套进新仓
+// (假武装/假追踪线), 文件也无限增长。所有 delete(e.positions,…) 统一走这里。
+func (e *Executor) retirePos(sym string) {
+	delete(e.positions, sym)
+	e.ClearPosStops(sym)
+}
+
 func (e *Executor) loadPosStopsLocked() map[string]stopsRec {
 	m := map[string]stopsRec{}
 	b, err := os.ReadFile(e.posStopsPath())

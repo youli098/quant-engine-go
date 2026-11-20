@@ -197,7 +197,7 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	e.setCooldownByPnl(p.Symbol, pnl, p.Side)
 
 	e.mu.Lock()
-	delete(e.positions, p.Symbol)
+	e.retirePos(p.Symbol)
 	// [2026-11-07] 启动资金兜底: 未初始化时 shadowStartEq=0 会让账户收益率恒为 0%。
 	//   只填默认值, 不能调 shadowAcctLocked() —— 那个会顺带从磁盘恢复持仓/流水,
 	//   在"刚 delete 掉本仓"的时点调用会把本仓装回来(实测 Z-USDT-SWAP 开第二仓直接报"已有持仓")。
