@@ -623,8 +623,14 @@ func (w *WSManager) silentRatio(symbols []string) (float64, int, int) {
 // expiredBatches: 一批里过期币数量≥threshold的batchID集合。
 // heldBatches: 含持仓币的batchID集合——持仓币单独过期(即使<threshold)也强制重连(实时性优先)。
 // 返回真正触发重连的batch数。
-const batchReconnectCooldown = 10    // 秒，大面积过期同一batch 10秒内不重复主动重连(缩短让假活/过期更快自愈)
-const batchReconnectCooldownHeld = 5 // 秒，含持仓币的batch冷却更短(5s)，确保持仓监控实时
+// [2026-11-20] 10s → 300s：重连判据是"价格90秒不变"，而 REST 每3秒全市场刷新会把
+// priceCache.Timestamp 重置为 time.Now()（ws_manager.go:905），所以「Timestamp过期」分支永不成立，
+// 实际在触发的只剩「低流动性币90秒无成交」——那不是故障，是市场没交易（414币里233个美股代币占多数）。
+// 实测 8322 次/天（≈每10秒一次，4条连接合计）；300s 后约 1150 次/天，推送丢失窗口从 27s一次降到 5min一次。
+// ⚠ 本次只降频、不改判据语义。根治要靠独立的 wsLastMsgAt(WS真实推送时间)，须先测量分布再切。
+const batchReconnectCooldown = 300
+// batchReconnectCooldownHeld 旧常量：v1.34.25 移除 heldBatches 强制重连后已无使用点，保留仅作对照。
+const batchReconnectCooldownHeld = 5
 func (w *WSManager) ReconnectStaleBatch(expiredBatches map[int]int, threshold int, heldBatches map[int]bool) int {
 	if len(expiredBatches) == 0 && len(heldBatches) == 0 {
 		return 0
