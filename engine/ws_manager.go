@@ -70,6 +70,11 @@ type WSManager struct {
 	updateCh chan *MarketData
 	// workerPool 控制并发worker数量（默认8），通过channel分发行情更新
 	workerStopCh chan struct{}
+	// [2026-11-20 P0-2] workerStopCh 关闭/重建的互斥与单次关闭标志:
+	// 原 select-default-close 非原子, 并发 Stop/Start 双关 panic 崩进程;
+	// 直接重建字段还会把旧 worker 遗弃在旧通道上(泄漏)。
+	workerMu         sync.Mutex
+	workerStopClosed bool
 }
 
 // NewWSManager 创建WS管理器
@@ -202,26 +207,35 @@ func (w *WSManager) Start(symbols []string, onUpdate func(string, *MarketData)) 
 }
 
 // startUpdateWorkers 启动N个worker goroutine消费updateCh中的行情更新
-// 每个worker独立调用w.onUpdate处理分配到的行情数据
+// 每个worker独立调用onUpdate处理分配到的行情数据
 func (w *WSManager) startUpdateWorkers(n int) {
-	// 先停止旧的worker pool（如果存在）
-	select {
-	case <-w.workerStopCh:
-	default:
+	// [2026-11-20 P0-2] 旧实现两处缺陷: ①208-211 空 select 是死代码(什么都不做),
+	// 旧 worker 从未被停, 直接重建字段会把它们永久遗弃在旧通道上(泄漏, 且 Stop 后
+	// 仍在消费 updateCh 调 onUpdate); ②无锁读写 workerStopCh, 与 Stop() 并发可双关 panic。
+	// 现: workerMu 内先关旧通道(旧 worker 退出)再建新通道, worker 持启动时快照通道。
+	w.workerMu.Lock()
+	if w.workerStopCh != nil && !w.workerStopClosed {
+		close(w.workerStopCh)
 	}
-	w.workerStopCh = make(chan struct{})
+	stopCh := make(chan struct{})
+	w.workerStopCh = stopCh
+	w.workerStopClosed = false
+	w.workerMu.Unlock()
+	w.mu.RLock()
+	onUpd := w.onUpdate // 快照回调, worker 不再裸读字段(与 Start 的写解耦)
+	w.mu.RUnlock()
 	for i := 0; i < n; i++ {
 		go func(id int) {
 			for {
 				select {
-				case <-w.workerStopCh:
+				case <-stopCh: // 启动时快照的通道, 与字段重建解耦
 					return
 				case md := <-w.updateCh:
 					if md == nil {
 						continue
 					}
-					if w.onUpdate != nil {
-						w.onUpdate(md.Symbol, md)
+					if onUpd != nil {
+						onUpd(md.Symbol, md)
 					}
 				}
 			}
@@ -257,12 +271,14 @@ func (w *WSManager) Stop() {
 	// 不会与新实例长期并存(见 goRefreshTickersREST/restAlive)。
 	atomic.StoreInt32(&w.restRunning, 0)
 	// [2026-08-29 F-06 Fix] 停止行情更新worker pool
-	select {
-	case <-w.workerStopCh:
-		// 已关闭或未启动
-	default:
+	// [2026-11-20 P0-2] 原 select-default-close 非原子: 两个并发 Stop()/Stop+Start
+	// 同时过 default 分支 → close of closed channel panic 崩进程。改 workerMu+标志单次关闭。
+	w.workerMu.Lock()
+	if w.workerStopCh != nil && !w.workerStopClosed {
 		close(w.workerStopCh)
+		w.workerStopClosed = true
 	}
+	w.workerMu.Unlock()
 }
 
 // GetPrice 获取最新价格
@@ -400,7 +416,11 @@ func (w *WSManager) wsLoop(symbols []string, batchID int, gen int64) {
 
 		// 启动ping保活（done channel控制生命周期）
 		done := make(chan struct{})
-		go w.pingLoop(conn, batchID, done)
+		// [2026-11-20 P0-2] done 的两个关闭者(wsLoop/pingLoop defer)原用 select-default-close,
+		// 并发双关 panic 崩进程 → 收敛到 sync.Once 单次关闭, 两者共用 closeDone。
+		var doneOnce sync.Once
+		closeDone := func() { doneOnce.Do(func() { close(done) }) }
+		go w.pingLoop(conn, batchID, done, closeDone)
 
 		// 连接级健康检查：OKX有时TCP不断(pong正常回)但停止推ticker行情
 		// → readTimeout(基于任何WS帧)检测不到"假活"，被迫用REST兜底打爆限流。
@@ -452,11 +472,7 @@ func (w *WSManager) wsLoop(symbols []string, batchID int, gen int64) {
 		w.readMessages(conn, batchID)
 
 		// readMessages返回=连接断开，通知pingLoop退出
-		select {
-		case <-done:
-		default:
-			close(done)
-		}
+		closeDone() // [P0-2] sync.Once 单次关闭, 防与 pingLoop defer 并发双关 panic
 		select {
 		case <-healthStop:
 		default:
@@ -485,14 +501,11 @@ func (w *WSManager) wsLoop(symbols []string, batchID int, gen int64) {
 }
 
 // pingLoop 定期发送ping保持连接
-func (w *WSManager) pingLoop(conn *websocket.Conn, batchID int, done chan struct{}) {
-	defer func() {
-		select {
-		case <-done:
-		default:
-			close(done)
-		}
-	}()
+// [2026-11-20 P0-2] closeDone 由 wsLoop 传入(sync.Once 单次关闭): 原 defer 里的
+// select-default-close 与 wsLoop 的同款写法在断网瞬间(ReadMessage 报错 + WriteMessage
+// 报错同时发生)双 close panic 崩进程。
+func (w *WSManager) pingLoop(conn *websocket.Conn, batchID int, done chan struct{}, closeDone func()) {
+	defer closeDone()
 	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
