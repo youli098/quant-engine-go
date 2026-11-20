@@ -563,7 +563,12 @@ func main() {
 	mux.HandleFunc("/ws", frontendWS.Handler())
 	mux.Handle("/", noCacheMiddleware(fs))
 
-	addr := ":8081"
+	// [2026-11-20 P1] 只绑回环地址。8081 上挂 52 个零鉴权控制接口
+	// (autotrade/stop、trade/contract 下单、contract/close 平仓、account/sell-all、
+	//  setup/keys 覆盖密钥、account/transfer 划转), 绑 0.0.0.0 时安全全靠 UFW 一条
+	// 放行表拦着 —— ufw reset / 换机重装 / 加错规则即全站裸奔, 外部扫到就能停单下单。
+	// 18767 战情板与 18770 MCP 都走 127.0.0.1:8081, 改绑不影响任何链路。
+	addr := "127.0.0.1:8081"
 	logInfo("main", "HTTP服务器启动 %s", addr)
 	logInfo("main", "前端页面: http://localhost:8081")
 	logInfo("main", "WebSocket: ws://localhost:8081/ws")
