@@ -90,17 +90,41 @@ func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
 	e.savePosStopsLocked(m)
 }
 
-// SaveTrailState 落盘实盘仓的追踪止损状态(仅 armed 后需要)。
+// persistProtectState OCO 落地后的状态统一落盘(SL/TP/hold/TRAIL档位)。
+// [2026-11-20 P1-1/P1-2] 两个根因一起堵:
+//   P1-1: 强单档位 TrailArmPct 必须开仓即落盘 —— 旧实现未武装不落档位, 重启后
+//         LoadTrailState 返回 0 → 降级全局 1.25 档 → 强单"让利润跑"设计失效;
+//   P1-2: placeOCOWithPrice(首挂失败重试链/防线②收紧/启动对账补挂)成功后此前零落盘
+//         → 该仓 pos_stops 无记录 → SaveTrailState 拒写、hold 退常量, 任何重启丢全部状态。
+// 所有 OCO 落地路径(placeOCO/placeOCOWithPrice)统一走这里。sl<=0 时 SavePosStops 自动
+// 跳过(复用旧单场景只补 hold/档位, SL/TP 依赖旧单当时的落盘)。
+func (e *Executor) persistProtectState(symbol string, placedSL, placedTP float64, myPos *Position) {
+	e.SavePosStops(symbol, placedSL, placedTP)
+	if myPos == nil {
+		return
+	}
+	e.SaveHoldMin(symbol, e.holdMaxMinFor(myPos))
+	if myPos.TrailArmPct > 0 {
+		e.SaveTrailState(symbol, 0, false, myPos.TrailArmPct)
+	}
+}
+
+// SaveTrailState 落盘实盘仓的追踪止损状态。
 //
-// [2026-11-20] 动机: 实盘 Position.TrailBest/TrailArmed 只存在内存, 重启后归零 ——
-// 一个已浮盈 2%、TRAIL 已启动的仓, 重启后 TrailArmed=false + TrailBest=0,
-// TRAIL 要从开仓价重新起算, 期间价格回落不会平仓, 该锁的利润直接飞掉。
-// (影子仓 shadow.go 早已持久化同一组字段, 实盘这边一直漏着。)
+// [2026-11-20 P1-1 语义扩展] armed=false 时只更新档位 armPct: 强单档(p<=P_SPLIT→2.5%)
+// 必须与武装状态无关地跨重启 —— 旧实现 !armed 直接 return, 未武装强单重启后
+// LoadTrailState 返回 0 → 档位降级全局 1.25% → 浮盈 1.25~2.5% 被提前武装早平
+// (11-11 假 TRAIL 事故的实盘侧同型)。
+// [2026-11-20 P1-4 节流修正] 节流基准改为「上次落盘值 r.TrailBest」: 旧实现调用侧拿
+// 内存单步增量当基准, 慢趋势(每 tick <0.1%entry)永不落盘 → 重启后追踪线停在武装时刻值。
 //
 // 只更新【已存在】的记录: 没有 SL/TP 记录说明这仓不是本引擎按几何开的(或已清理),
 // 不新建记录 —— 防 ClearPosStops 之后的残留被无限复活。
 func (e *Executor) SaveTrailState(symbol string, best float64, armed bool, armPct float64) {
-	if e == nil || symbol == "" || !armed || best <= 0 {
+	if e == nil || symbol == "" {
+		return
+	}
+	if armPct <= 0 && (!armed || best <= 0) {
 		return
 	}
 	posStopsMu.Lock()
@@ -110,13 +134,29 @@ func (e *Executor) SaveTrailState(symbol string, best float64, armed bool, armPc
 	if !ok || r.SL <= 0 {
 		return
 	}
-	r.TrailBest, r.TrailArmed, r.TrailArmPct = best, true, armPct
-	m[symbol] = r
-	e.savePosStopsLocked(m)
+	changed := false
+	if armPct > 0 && r.TrailArmPct != armPct {
+		r.TrailArmPct = armPct
+		changed = true
+	}
+	if armed && best > 0 {
+		// 与上次落盘值比较: 相对漂移 >0.01% 才写(0.01% 远小于 gap 0.1%, 恢复精度足够);
+		// 首次武装(r.TrailBest<=0 / 未armed)必写。
+		if !r.TrailArmed || r.TrailBest <= 0 || math.Abs(best-r.TrailBest)/r.TrailBest > 0.0001 {
+			r.TrailBest, r.TrailArmed = best, true
+			changed = true
+		}
+	}
+	if changed {
+		m[symbol] = r
+		e.savePosStopsLocked(m)
+	}
 }
 
 // LoadTrailState 读回追踪止损状态。串仓口径与 LoadPosStopsAt 完全一致
 // (记录落盘时刻与开仓时刻差 >30min 视为同币旧记录, 不认)。
+// [2026-11-20 P1-1] 未武装记录也返回档位 armPct(best=0/armed=false): 强单档跨重启
+// 独立于武装状态, 与 SaveTrailState 的语义扩展对称。
 func (e *Executor) LoadTrailState(symbol string, filledAt time.Time) (best float64, armed bool, armPct float64, ok bool) {
 	if e == nil || symbol == "" {
 		return 0, false, 0, false
@@ -124,10 +164,16 @@ func (e *Executor) LoadTrailState(symbol string, filledAt time.Time) (best float
 	posStopsMu.Lock()
 	defer posStopsMu.Unlock()
 	r, exists := e.loadPosStopsLocked()[symbol]
-	if !exists || !r.TrailArmed || r.TrailBest <= 0 {
+	if !exists {
 		return 0, false, 0, false
 	}
 	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+		return 0, false, 0, false
+	}
+	if !r.TrailArmed || r.TrailBest <= 0 {
+		if r.TrailArmPct > 0 {
+			return 0, false, r.TrailArmPct, true
+		}
 		return 0, false, 0, false
 	}
 	return r.TrailBest, true, r.TrailArmPct, true

@@ -434,6 +434,13 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 				logWarn("executor", "[影子账户·恢复] 启动资金 $%.2f → 当前权益 $%.2f (已用保证金 $%.2f) 累计 %d 笔 账户%+.1f%% 合计%+.1f%% PF%.2f 胜率%.1f%%",
 					e.shadowStartEq, e.shadowEquity, e.shadowMarginUsed,
 					e.shadowClosed, acctPct, e.shadowPnlSum*100, e.shadowPF(), e.shadowWR()*100)
+			} else {
+				// [2026-11-20 P1-6] 解析失败/数据非法绝不静默: 旧实现悄悄按默认 $100 重开,
+				// 随后任意一次 saveShadowLocked 用空账覆盖损坏文件 = 影子权益/账本永久归零无痕
+				// (10-27「账本累计跨重启归零」事故类)。损坏件转存 .corrupt 供人工抢救。
+				logError("executor", "[影子账户] 状态文件损坏/非法 %s —— 按新账初始化, 账本累计丢失!损坏件已转存 .corrupt", e.shadowStatePath())
+				_ = os.Rename(e.shadowStatePath(), e.shadowStatePath()+".corrupt")
+				e.saveShadowLocked()
 			}
 		} else {
 			logWarn("executor", "[影子账户·新开] 虚拟启动资金 $%.2f (不读真实权益)", e.shadowEquity)
@@ -579,7 +586,33 @@ func (e *Executor) saveShadowLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(e.shadowStatePath(), b, 0o644)
+	// [2026-11-20 P1-6] 原子写(.tmp+rename): 直接 os.WriteFile 断电/磁盘满留半截 JSON,
+	// 下次解析失败按新账重置 = 影子权益/账本整表蒸发。写失败留原文件并告警(旧实现吞错)。
+	path := e.shadowStatePath()
+	tmp := path + ".tmp"
+	if werr := os.WriteFile(tmp, b, 0o644); werr != nil {
+		logError("executor", "[影子] 状态落盘失败(保留原文件) %s: %v", path, werr)
+		return
+	}
+	if rerr := os.Rename(tmp, path); rerr != nil {
+		logError("executor", "[影子] 状态原子替换失败 %s: %v", path, rerr)
+	}
+}
+
+// SaveShadowPosState 触发一次影子状态全量落盘(快照 e.positions 影子仓的 Trail*/HighestPnl 等)。
+// [2026-11-20 P1-5] 影子仓状态此前只在开/平仓时整体保存, TRAIL armed/best/最高浮盈的
+// 中途更新只活在内存 → 无新成交窗口内重启即归零(实测 11-19 一天重启 10 次),
+// 影子 TRAIL 静默退回未武装, 影子账与实盘出场口径漂移。调用方(trailStep/影子监控)自带节流。
+func (e *Executor) SaveShadowPosState() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.shadowInited {
+		return
+	}
+	e.saveShadowLocked()
 }
 
 // ShadowPeak 影子账户历史峰值权益(回撤刹车在观察模式下必须用它, 不能用真账户峰值)。

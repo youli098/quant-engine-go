@@ -2612,12 +2612,8 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	logInfo("executor", "[OCO] %s 已挂 SL=%s(市价) TP=%s(限价) algoId=%s",
 		symbol, formatPrice(slAdj), formatPrice(tpAdj), result.AlgoID)
 	// [2026-10-11] 真实触发价落盘: 带仓重启补挂时按开仓时刻读回, 不再用默认2%/3%几何
-	e.SavePosStops(symbol, placedSL, placedTP)
-	// [2026-11-20] 持仓上限随仓落盘: 恢复仓的 hold 来自常量, 不落盘的话
-	// lr_short hold_min 一改, 任何重启都把在途仓静默打回常量值。
-	if myPos != nil {
-		e.SaveHoldMin(symbol, e.holdMaxMinFor(myPos))
-	}
+	// [2026-11-20 P1-1/P1-2] 统一落盘出口 persistProtectState(含 hold + 强单档位)
+	e.persistProtectState(symbol, placedSL, placedTP, myPos)
 	return result.AlgoID, fillPrice, placedSL, placedTP
 }
 
@@ -2695,10 +2691,11 @@ func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl,
 	// SL 距强平价 <15%×强平距 → 收紧并 logWarn("[SL越界]")。锚取本地入场价(缺失退现价)。
 	ref := 0.0
 	e.mu.RLock()
-	if p := e.positions[symbol]; p != nil && p.EntryPrice > 0 {
-		ref = p.EntryPrice
-	}
+	posPtr := e.positions[symbol]
 	e.mu.RUnlock()
+	if posPtr != nil && posPtr.EntryPrice > 0 {
+		ref = posPtr.EntryPrice
+	}
 	if ref <= 0 {
 		ref = mkt
 	}
@@ -2721,12 +2718,13 @@ func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl,
 		//   校验不过 = 孤儿旧单, 不复用(复用孤儿=挂着对本仓不生效的保护=裸奔) → 撤旧挂新。
 		//   撤失败 fail-closed: 标 NeedsStopGuard 且不挂新单(孤儿还在就挂新 = 双单,
 		//   都触发时第二单在 net 模式反向开仓)。
-		e.mu.RLock()
-		posPtr := e.positions[symbol]
-		e.mu.RUnlock()
+		// [P1-⑥] 孤儿单四重校验用 posPtr(函数级, 锁内快照)
 		if id, ok := FirstValidProtectAlgo(rows, direction, size, ref, PosOpenTimeFor(posPtr)); ok {
 			// [P1-2b] 复用旧单标记 reused=true: 挂的仍是旧SL/TP, 调用方不得回写本次值
 			logInfo("executor", "[OCO] %s 已有OCO单(algoId=%s)，复用不重复挂(reused)", symbol, id)
+			// [2026-11-20 P1-2] 复用也补落盘: 旧单可能出自零落盘路径(placeOCOWithPrice 旧版),
+			// 至少 hold/档位要补齐(sl=0 → SavePosStops 跳过, 不冒充实际挂单价)。
+			e.persistProtectState(symbol, 0, 0, posPtr)
 			return id, true, 0
 		}
 		for _, r := range rows {
@@ -2801,6 +2799,9 @@ func (e *Executor) placeOCOWithPrice(symbol, direction string, size float64, sl,
 	}
 	logInfo("executor", "[OCO重试] %s 已挂 SL=%s(市价) TP=%s(限价) algoId=%s",
 		symbol, formatPrice(sl), formatPrice(tpAdj), result.AlgoID)
+	// [2026-11-20 P1-2] 重试链/防线②收紧/启动对账补挂的仓必须落盘: 此前本函数成功路径
+	// 零落盘 → 该仓 pos_stops 无记录 → SaveTrailState 拒写/hold 退常量, 重启丢全部状态。
+	e.persistProtectState(symbol, parsePx(slStr), placedTP, posPtr)
 	return result.AlgoID, false, placedTP
 }
 

@@ -37,11 +37,33 @@ func TestTrailState_实盘仓跨重启持久化(t *testing.T) {
 		t.Fatalf("往返失败 ok=%v armed=%v best=%v armPct=%v", ok, armed, best, armPct)
 	}
 
-	// 3) armed=false 不落盘(未武装重启后从 EntryPrice 重算即可)
+	// 3) [P1-1 语义变更 2026-11-20] 未武装只落档位, 不动 best/armed:
+	//    强单档(p<=P_SPLIT→2.5%)必须跨重启 —— 旧语义「未武装不落盘」会让强单重启后
+	//    降级全局 1.25 档(11-11 假 TRAIL 事故同型)。best=0/armed=false, armPct=2.5 落盘。
 	e.SavePosStops("Y-USDT-SWAP", 1.12, 0.48)
-	e.SaveTrailState("Y-USDT-SWAP", 0.98, false, 1.25)
-	if _, _, _, ok := e.LoadTrailState("Y-USDT-SWAP", now); ok {
-		t.Fatal("未武装不应落盘")
+	e.SaveTrailState("Y-USDT-SWAP", 0.98, false, 2.5)
+	bestY, armedY, armPctY, okY := e.LoadTrailState("Y-USDT-SWAP", now)
+	if !okY {
+		t.Fatal("未武装但有档位应返回 ok=true(档位跨重启)")
+	}
+	if armedY || bestY != 0 {
+		t.Fatalf("未武装不应写 best/armed: best=%v armed=%v", bestY, armedY)
+	}
+	if math.Abs(armPctY-2.5) > 1e-9 {
+		t.Fatalf("强单档位应落盘: armPct=%v", armPctY)
+	}
+
+	// 3b) [P1-4 节流钉] 落盘节流基准=上次落盘值: 相对漂移 ≤0.01% 不写, >0.01% 写
+	//     (旧实现调用侧拿内存单步增量当基准, 慢趋势永不落盘)。
+	e.SavePosStops("T-USDT-SWAP", 1.12, 0.48)
+	e.SaveTrailState("T-USDT-SWAP", 100.0, true, 1.25) // 首写必落
+	e.SaveTrailState("T-USDT-SWAP", 100.005, true, 1.25) // +0.005% ≤0.01% 不写
+	if b, _, _, _ := e.LoadTrailState("T-USDT-SWAP", now); math.Abs(b-100.0) > 1e-9 {
+		t.Fatalf("微小漂移不该落盘: best=%v", b)
+	}
+	e.SaveTrailState("T-USDT-SWAP", 100.05, true, 1.25) // +0.05% >0.01% 写
+	if b, _, _, ok := e.LoadTrailState("T-USDT-SWAP", now); !ok || math.Abs(b-100.05) > 1e-9 {
+		t.Fatalf("慢趋势推进必须落盘(P1-4 核心): best=%v ok=%v", b, ok)
 	}
 
 	// 4) OCO 补挂重走 SavePosStops, 不许把已武装的 TRAIL 状态冲成零

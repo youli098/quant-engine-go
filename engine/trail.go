@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"math"
 	"sync"
 
 	"quant-engine/trade"
@@ -125,7 +124,12 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	best := newBest
 	armed := newArmed
 	e.executor.UpdatePositionField(pos.Symbol, func(p *trade.Position) {
-		p.TrailBest = best
+		// [2026-11-20 P1-7 单调守卫] trailStep 的读-算-写非原子: 并发路径(WS 多 worker +
+		// 30s 轮询)用陈旧副本算出的 best 无条件写回会把累计最优价回退 → lvl 倒退
+		// → 追踪止损该平不平, 错误值还会落盘。只允许向更优方向推进(空=更低, 多=更高)。
+		if p.TrailBest <= 0 || (pos.Side == "sell" && best < p.TrailBest) || (pos.Side != "sell" && best > p.TrailBest) {
+			p.TrailBest = best
+		}
 		if armed {
 			p.TrailArmed = true
 		}
@@ -133,14 +137,15 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	// [2026-11-20 实盘TRAIL跨重启] 武装后把状态落盘(pos_stops.<acct>.json), 重启时由
 	// LoadTrailState 读回。否则 TrailArmed/TrailBest 只活一次进程生命周期 —— 重启即归零,
 	// TRAIL 从开仓价重算, 期间价格回落不平仓, 该锁的利润锁不住。
-	// 节流: 仅 armed 后写 + best 相对变化 >0.1% 才写(WS 每秒多次, 不节流会打爆磁盘);
-	// 未武装不写 —— 重启后下一 tick 就能从 EntryPrice 重新判定, 无需持久化。
-	if armed && !pos.Shadow && e.executor != nil && pos.EntryPrice > 0 {
-		prev := prevBestBefore
-		if prev <= 0 {
-			prev = pos.EntryPrice
-		}
-		if justArmed || math.Abs(best-prev)/pos.EntryPrice > 0.001 {
+	// [2026-11-20 P1-4] 节流基准移到 SaveTrailState 内部(与上次落盘值比): 旧调用侧拿
+	// 内存单步增量当基准, 慢趋势每 tick <0.1%entry 永不落盘 → 重启丢追踪线。
+	// 此处只判「状态有变化」(best 变化/刚武装), 真正的写盘频率由落盘值节流控制。
+	if armed && e.executor != nil && pos.EntryPrice > 0 && (justArmed || best != prevBestBefore) {
+		if pos.Shadow {
+			// [2026-11-20 P1-5] 影子仓状态中途更新同样落盘: 旧实现显式排除影子(!pos.Shadow),
+			// 无新成交窗口内重启即丢 armed/best → 影子 TRAIL 静默退回未武装, 验证口径漂移。
+			e.executor.SaveShadowPosState()
+		} else {
 			e.executor.SaveTrailState(pos.Symbol, best, true, tArm)
 		}
 	}
