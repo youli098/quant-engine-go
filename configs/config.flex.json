@@ -28,7 +28,7 @@
       "thr_up": 0.34,
       "exec": {
         "sl_atr": 16,
-        "sl_cap_pct": 12,
+        "sl_cap_pct": 14,
         "tp_atr": 72,
         "hold_min": 600
       },
