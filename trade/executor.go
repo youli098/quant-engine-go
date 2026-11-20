@@ -3136,6 +3136,8 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	}
 	pos.Closing = true
 	e.mu.Unlock()
+	// [2026-11-20] 平仓发起即登记"刚平仓"，堵"成交→记账"窗口里的同步滞后快照重建（见 noteCloseIntent）。
+	e.noteCloseIntent(symbol)
 
 	// 函数结束时重置Closing标记（无论成功失败）
 	defer func() {
@@ -3608,6 +3610,8 @@ func (e *Executor) ClosePositionLimit(symbol, reason string) error {
 	}
 	pos.Closing = true
 	e.mu.Unlock()
+	// [2026-11-20] 同上: 平仓发起即登记"刚平仓"（限价平仓路径同样会删本地仓→同步滞后快照可重建）。
+	e.noteCloseIntent(symbol)
 	defer func() {
 		e.mu.Lock()
 		if p, ok := e.positions[symbol]; ok && p == pos {
@@ -3860,6 +3864,47 @@ func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64, side strin
 	e.recentClosesMu.Unlock()
 	// [10-09] 状态落盘: 重启不清零连亏/冷却(MAGIC 22:58重启后连亏2笔记录蒸发又开仓)
 	e.saveRiskStateLocked()
+}
+
+// ghostImportWindow 同步侧"刚平仓禁止反查重建"窗口。与旧内联 5 分钟同口径。
+const ghostImportWindow = 5 * time.Minute
+
+// noteCloseIntent 平仓【发起】即登记 recentCloses（防幽灵仓重导）。
+//
+// [2026-11-20 P1 幽灵仓事故] PROS 实盘：21:09:37 TRAIL 触发平仓 → 市价单成交、本地仓删除 →
+// 21:09:38 SyncFromOKX 读到 OKX 的滞后持仓快照（仓已平、交易所列表未刷新）→ 走"新持仓导入"
+// 分支把同一笔仓重建 555 张，并对它真挂了一笔 OCO（algoId 4116383203137028096），靠后续
+// 两轮查无此仓才清掉，存活 67 秒。
+//
+// 根因是登记时机：旧实现只在 setCooldownByPnlLocked（平仓全流程结束后）写 recentCloses，
+// 而"发市价单 → 等成交 → 撤 OCO → 打印平仓行 → 记账"是秒级链路，同步 goroutine 恰好能
+// 插在这个窗口里，此时 recentCloses 还是空的 → 5 分钟过滤形同虚设。
+//
+// 修法：把登记前移到 Closing=true 的同一时刻（ClosePosition / ClosePositionLimit 两处入口）。
+// 平仓失败**不清除**登记，理由：①失败时仓位仍在 e.positions，同步走"已有仓位"分支更新，
+// 不受本过滤影响；②宁可在极端异常的 5 分钟里少重建一次，也绝不再造幽灵仓（已造成真实
+// 虚假算法单）。与 setCooldownByPnlLocked 的重复写入是幂等覆盖。
+func (e *Executor) noteCloseIntent(symbol string) {
+	if e == nil || symbol == "" {
+		return
+	}
+	e.recentClosesMu.Lock()
+	if e.recentCloses == nil { // 防御: 不经 NewExecutor 构造的实例(含单测)也安全
+		e.recentCloses = make(map[string]int64)
+	}
+	e.recentCloses[symbol] = time.Now().Unix()
+	e.recentClosesMu.Unlock()
+}
+
+// ghostImportBlocked 该币是否处于"刚平仓"窗口 —— 同步侧见到 OKX 滞后仓位快照时禁止当新仓导入。
+func (e *Executor) ghostImportBlocked(symbol string) bool {
+	if e == nil || symbol == "" {
+		return false
+	}
+	e.recentClosesMu.Lock()
+	lastClose, hasClose := e.recentCloses[symbol]
+	e.recentClosesMu.Unlock()
+	return hasClose && time.Since(time.Unix(lastClose, 0)) < ghostImportWindow
 }
 
 // parseProtectAlgoIDs 消费 GetPendingAlgos 结果: 全部条目都要能取出 algoId,
@@ -5708,10 +5753,9 @@ func (e *Executor) syncFromOKXOnce() error {
 		}
 
 		// 【P1修复】幽灵仓过滤：如果该币种5分钟内有过平仓记录，跳过导入
-		e.recentClosesMu.Lock()
-		lastClose, hasClose := e.recentCloses[p.Symbol]
-		e.recentClosesMu.Unlock()
-		if hasClose && time.Since(time.Unix(lastClose, 0)) < 5*time.Minute {
+		// [2026-11-20] 判定抽成 ghostImportBlocked（与 noteCloseIntent 成对），登记时机已前移到
+		// 平仓发起(Closing=true)，避免"平仓成交 → 记账完成"这段秒级窗口漏过本防线。
+		if e.ghostImportBlocked(p.Symbol) {
 			logWarn("executor", "[同步] %s OKX返回持仓但5分钟内有平仓记录，跳过（防幽灵仓）", p.Symbol)
 			continue
 		}
