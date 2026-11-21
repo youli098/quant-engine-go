@@ -2350,6 +2350,75 @@ func (c *Client) GetFillsByOrder(instID, ordID, clOrdID string, limit ...int) ([
 	return resp.Data, nil
 }
 
+// PosHistory [2026-11-21] OKX /account/positions-history 的一条已平仓位（唯一真账）。
+//
+// 用途：平仓后 fills 尚未落库（实测平仓后 1-2 秒查 fills 会返回空）时，用它按
+// openAvgPx 锚定本仓、补真实平仓均价与已实现盈亏，避免落 PENDING_RECONCILE 占位行。
+// 11-21 三笔（AT/DATA/SAPIEN，合计 +9.17U）就是这么漏账的。
+type PosHistory struct {
+	InstID      string
+	PosID       string
+	Direction   string // long / short
+	OpenAvgPx   float64
+	CloseAvgPx  float64
+	RealizedPnl float64 // 含费净盈亏 USDT
+	Fee         float64
+	FundingFee  float64
+	CTimeMs     int64
+	UTimeMs     int64
+}
+
+// GetPositionsHistory 查已平仓位（instID 空=全市场）。
+//
+// 与 trade.OKXAPI.FetchPositionsHistory 同源不同壳：后者由 config 自建实例、供 24h 对账用；
+// 这里挂在引擎 Client 上供平仓当场补价，Executor 因此不需要知道 config.json 路径。
+func (c *Client) GetPositionsHistory(instID string, limit int) ([]PosHistory, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	path := fmt.Sprintf("/api/v5/account/positions-history?instType=SWAP&limit=%d", limit)
+	if instID != "" {
+		path += "&instId=" + url.QueryEscape(instID)
+	}
+	data, err := c.doRequest("GET", path, nil)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Code string `json:"code"`
+		Data []struct {
+			InstID      string `json:"instId"`
+			PosID       string `json:"posId"`
+			Direction   string `json:"direction"`
+			OpenAvgPx   string `json:"openAvgPx"`
+			CloseAvgPx  string `json:"closeAvgPx"`
+			RealizedPnl string `json:"realizedPnl"`
+			Fee         string `json:"fee"`
+			FundingFee  string `json:"fundingFee"`
+			CTime       string `json:"cTime"`
+			UTime       string `json:"uTime"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(data, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Code != "0" {
+		return nil, fmt.Errorf("OKX API error: %s", string(data))
+	}
+	f := func(s string) float64 { v, _ := strconv.ParseFloat(s, 64); return v }
+	i64 := func(s string) int64 { v, _ := strconv.ParseInt(s, 10, 64); return v }
+	out := make([]PosHistory, 0, len(resp.Data))
+	for _, d := range resp.Data {
+		out = append(out, PosHistory{
+			InstID: d.InstID, PosID: d.PosID, Direction: d.Direction,
+			OpenAvgPx: f(d.OpenAvgPx), CloseAvgPx: f(d.CloseAvgPx),
+			RealizedPnl: f(d.RealizedPnl), Fee: f(d.Fee), FundingFee: f(d.FundingFee),
+			CTimeMs: i64(d.CTime), UTimeMs: i64(d.UTime),
+		})
+	}
+	return out, nil
+}
+
 // ErrSetLeverageNoData [2026-10-11 F组②] set-leverage 外层 code=0 但 data 为空。
 // set-leverage 正常一定回一条明细；空 data = 响应结构变化/被中间层改写，杠杆到底
 // 设没设上根本无法确认。旧实现按成功放行（fail-open）：杠杆没设上却继续按新杠杆算

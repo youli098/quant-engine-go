@@ -456,6 +456,7 @@ func main() {
 		frontendWS.BroadcastLog(msg)
 	})
 	engine.StartReconcileHook(eng, tradeDB, exeRelative("config.json")) // [P0-1] 每24h自动对账(只读+只告警, 绝不自动动作)
+	engine.StartPendingBackfillHook(tradeDB, exeRelative("config.json")) // [2026-11-21 P0] 每10min补价 PENDING_RECONCILE(fills 落库延迟导致)
 
 	// 启动价格广播到前端WS（独立于引擎）
 	go func() {

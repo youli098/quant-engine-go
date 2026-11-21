@@ -3404,6 +3404,15 @@ func (e *Executor) ClosePosition(symbol, reason string) error {
 	if exitPrice <= 0 {
 		exitPrice, exitTs, _ = e.reconcileByFillsTS(pos)
 	}
+	// [2026-11-21 P0] fills 落库延迟兜底: 实测平仓后 1-2 秒查 fills 常为空(11-21 三笔
+	// AT/DATA/SAPIEN 共 +9.17U 因此写成 PENDING_RECONCILE, 当日统计少算 28%)。
+	// positions-history 是交易所真账, 按 openAvgPx≈EntryPrice 锚定本仓, 不依赖 exit_time。
+	if exitPrice <= 0 {
+		if px, ts, ok := e.reconcileByPosHistory(pos); ok {
+			exitPrice, exitTs = px, ts
+			logInfo("executor", "[平仓] %s 成交价由 positions-history 补全 %.8g (fills 未落库)", symbol, px)
+		}
+	}
 	if exitPrice <= 0 {
 		logInfo("executor", "[平仓] %s %s 已平仓但成交价未知(fills+reconcile均无记录) 原因=%s 写入待对账记录",
 			symbol, pos.Side, reason)

@@ -130,6 +130,74 @@ func runReconcileOnce(tradeDB *trade.TradeDB, cfgPath string) {
 	Alertf(AlertReconcile, "[对账告警] %s", summary)
 }
 
+// ---- [2026-11-21 P0] PENDING_RECONCILE 补价 hook ----
+//
+// 24h 对账太慢: PENDING 行挂一天 = 当日盈亏统计失真(11-21 实测少算 28%)。本 hook 每
+// 10 分钟扫一次, 用 OKX positions-history(真账)按 openAvgPx 锚定回填。无待办时不打网络。
+var (
+	// PendingBackfillInterval 扫 PENDING 行周期
+	PendingBackfillInterval = 10 * time.Minute
+	// PendingBackfillLookback 只补最近 48h (更早的交给 24h 完整对账去修)
+	PendingBackfillLookback = 48 * time.Hour
+	// PendingBackfillInitialDelay 启动后首跑延迟(避开启动期 API 高峰)
+	PendingBackfillInitialDelay = 2 * time.Minute
+)
+
+// StartPendingBackfillHook 启动 PENDING 补价 goroutine(内部起协程, 立即返回)。
+func StartPendingBackfillHook(tradeDB *trade.TradeDB, cfgPath string) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				logError("reconcile", "[补价] hook panic(不影响引擎主流程): %v", r)
+			}
+		}()
+		logInfo("reconcile", "[补价] hook 已启动: 每 %s 扫 PENDING_RECONCILE(窗口 %s), 首次 %s 后",
+			PendingBackfillInterval, PendingBackfillLookback, PendingBackfillInitialDelay)
+		timer := time.NewTimer(PendingBackfillInitialDelay)
+		defer timer.Stop()
+		for {
+			<-timer.C
+			runPendingBackfillOnce(tradeDB, cfgPath)
+			timer.Reset(PendingBackfillInterval)
+		}
+	}()
+}
+
+// runPendingBackfillOnce 跑一轮补价。任何失败只告警不中断。
+func runPendingBackfillOnce(tradeDB *trade.TradeDB, cfgPath string) {
+	if tradeDB == nil {
+		return
+	}
+	since := time.Now().Add(-PendingBackfillLookback)
+	n, err := tradeDB.CountPendingTrades(since)
+	if err != nil {
+		logWarn("reconcile", "[补价] 查询 PENDING 行失败: %v", err)
+		return
+	}
+	if n == 0 {
+		return // 无待办 → 零网络开销
+	}
+	api, err := trade.LoadOKXAPIFromConfig(cfgPath, "okx_real")
+	if err != nil {
+		logWarn("reconcile", "[补价] 加载 OKX 密钥失败: %v", err)
+		return
+	}
+	hist, err := api.FetchPositionsHistory()
+	if err != nil {
+		logWarn("reconcile", "[补价] 拉 positions-history 失败: %v", err)
+		return
+	}
+	hist = trade.FilterOKXSince(hist, since)
+	fixed, unmatched, detail := trade.BackfillPendingTrades(tradeDB, hist, since)
+	if fixed == 0 && unmatched == 0 {
+		return
+	}
+	logInfo("reconcile", "[补价] PENDING %d 笔: 回填 %d, 未匹配 %d", n, fixed, unmatched)
+	for _, d := range detail {
+		logInfo("reconcile", "[补价] %s", d)
+	}
+}
+
 // reconcileSummary 差异摘要: 计数 + 明细最多 5 条(防刷屏, 完整版在报告文件里)
 func reconcileSummary(rep *trade.ReconcileReport, reportPath string) string {
 	var b strings.Builder

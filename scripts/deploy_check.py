@@ -492,6 +492,8 @@ REGISTRY = [
     ('regime 喂入 ctx', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'PoolRet24h:\s+b\.poolRegime\(\)'),
     ('flex lr_short sl_atr(10-22放宽:被扫率14%->3%,盈亏比0.81->1.06)', '16', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_atr=16'),
     ('flex lr_short sl_cap_pct(11-21 12→14: 3年含生产风控 每笔0.531→0.609/MDD-51.0→-42.7/2026段MDD-51.0→-36.9; 风控限仓1354笔均缩至95.6%已建模)', '14', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=14'),
+    ('PENDING补价hook接线(11-21: 10min扫PENDING_RECONCILE, fills落库延迟兜底)', 'engine.StartPendingBackfillHook', 'grep', 'main.go', r'engine\.StartPendingBackfillHook\(tradeDB'),
+    ('平仓当场positions-history补价(openAvgPx锚定,不依赖exit_time)', 'e.reconcileByPosHistory', 'grep', 'trade/executor.go', r'e\.reconcileByPosHistory\(pos\)'),
     ('多单重开冷却4h(代码钉:空单不受影响)', 'trade/executor.go', 'grep', 'trade/executor.go', r'LONG_REENTRY_CD_H\", 4'),
     ('盈利平仓重开冷却30分钟(10-28 对齐回测GAP=6根5m; 旧值3分钟->实盘61%重开间隔<30分钟每笔仅+0.22U)', 'trade/executor.go', 'grep', 'trade/executor.go', r'WIN_REENTRY_CD_MIN\", 30'),
     ('空单亏损重开冷却30分钟(10-28; 旧值15分钟)', 'trade/executor.go', 'grep', 'trade/executor.go', r'LOSS_REENTRY_CD_MIN\", 30'),
