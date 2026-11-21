@@ -585,7 +585,11 @@ async function loadHist() {
   try {
     const r = await fetch(`/hist?src=${curView()}&limit=800`, { cache: 'no-store' });
     const j = await r.json();
-    state.hist = (j.trades || []).sort((a, b) => String(b.exitTime || '').localeCompare(String(a.exitTime || '')));
+    // [2026-11-21] 历史库只保留「实盘上线(11-19)之后」——9/10 月那 445 笔是老版本策略，混进来会把
+    // PF/胜率算歪(全量 481 笔 PF 0.68 vs 实盘 36 笔 PF 0.96)。用户明确要求不再显示老版本数据。
+    state.hist = (j.trades || [])
+      .filter((t) => String(t.exitTime || '') >= LIVE_EPOCH)
+      .sort((a, b) => String(b.exitTime || '').localeCompare(String(a.exitTime || '')));
   } catch (e) {
     state.hist = [];
   }
@@ -630,7 +634,9 @@ function renderTrades() {
     body.innerHTML = `<tr><td colspan="7" class="empty">${shadowView ? '影子暂无成交' : '本轮暂无成交（点「全部」看历史）'}</td></tr>`;
     return;
   }
-  body.innerHTML = merged.slice(0, 14).map((t) => {
+  // [2026-11-21] 14 → 50: 实盘上线至今才 36 笔, 14 条会被当天交易填满, 看起来像"只显示当天"。
+  // 50 条可完整覆盖 11-19 起的全部成交(目前 36 笔), 再往前点「全部」看。
+  body.innerHTML = merged.slice(0, 50).map((t) => {
     const pnl = parseFloat(t.pnl);
     const pp = parseFloat(t.pnl_pct);
     const isShort = t.side === 'sell';
