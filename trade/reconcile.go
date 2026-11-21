@@ -656,8 +656,11 @@ func normalizePos(m map[string]interface{}) (OKXPosition, bool) {
 	p.Pnl = firstFloat(m, "pnl", "pnlNet")
 	p.Fee = firstFloat(m, "fee")
 	p.LiqPenalty = firstFloat(m, "liqPenalty", "liq_penalty")
-	p.OpenPx = firstFloat(m, "openPx", "open_px", "avgPx")
-	p.ClosePx = firstFloat(m, "closePx", "close_px")
+	p.OpenPx = firstFloat(m, "openAvgPx", "openPx", "open_px", "avgPx")
+	// [2026-11-21 P0] 补 closeAvgPx: OKX /account/positions-history 的平仓均价字段就是
+	// closeAvgPx, 旧实现只认 closePx/close_px → ClosePx 恒 0 → ①24h 对账永远修不好
+	// PENDING 行的 exit_price(11-21 三笔实证) ②配对把能配的全算成"多单"(日报 24 条差异)。
+	p.ClosePx = firstFloat(m, "closeAvgPx", "closePx", "close_px")
 	p.Direction = firstStr(m, "dir", "direction")
 	if p.Direction == "" {
 		if ps := firstStr(m, "posSide"); ps == "long" || ps == "short" {

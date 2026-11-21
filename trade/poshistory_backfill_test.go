@@ -150,3 +150,39 @@ func TestBackfillPendingTrades_不重复分配(t *testing.T) {
 		t.Fatalf("应只回填 1 行、另 1 行未匹配: fixed=%d unmatched=%d", fixed, unmatched)
 	}
 }
+// TestNormalizePos_OKX原始字段 回归 2026-11-21 漏账根因:
+// OKX /account/positions-history 的平仓均价字段叫 closeAvgPx, 旧实现只认 closePx/close_px
+// → ClosePx 恒 0 → 24h 对账永远修不好 PENDING 行的 exit_price, 且配对全算"多单"。
+func TestNormalizePos_OKX原始字段(t *testing.T) {
+	now := time.Now()
+	m := map[string]interface{}{
+		"instId":      "SAPIEN-USDT-SWAP",
+		"posSide":     "short",
+		"type":        "2",
+		"openAvgPx":   "0.04224",
+		"closeAvgPx":  "0.0418035",
+		"realizedPnl": "3.375",
+		"fee":         "-0.2433",
+		"cTime":       float64(now.Add(-3 * time.Minute).UnixMilli()),
+		"uTime":       float64(now.UnixMilli()),
+	}
+	p, ok := normalizePos(m)
+	if !ok {
+		t.Fatal("解析失败")
+	}
+	if p.OpenPx <= 0 {
+		t.Fatalf("OpenPx=0 —— openAvgPx 未解析")
+	}
+	if p.ClosePx <= 0 {
+		t.Fatalf("ClosePx=0 —— closeAvgPx 未解析（这正是 11-21 三笔漏账的根因）")
+	}
+	if math.Abs(p.ClosePx-0.0418035) > 1e-9 {
+		t.Fatalf("ClosePx=%.8f 期望 0.0418035", p.ClosePx)
+	}
+	if p.Direction != "short" {
+		t.Fatalf("Direction=%q 期望 short（posSide 兜底）", p.Direction)
+	}
+	if math.Abs(p.RealizedPnl-3.375) > 1e-9 {
+		t.Fatalf("RealizedPnl=%.6f", p.RealizedPnl)
+	}
+}
