@@ -2457,6 +2457,15 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	//   会触发 24h 连亏冷却误封该币一整天)。
 	topupMerged := false
 	if fillSize > 0 && fillSize < size-1e-9 {
+		// [竞态复核] 等待/决策期间仓位可能已被 SL/TRAIL 平掉或易主: 补单/弃单都会动真单,
+		// 对着不存在的仓位操作 = 裸奔新开仓或误平新仓, 先验身份再决策。
+		e.mu.RLock()
+		curPos := e.positions[symbol]
+		e.mu.RUnlock()
+		if curPos != myPos {
+			logWarn("executor", "[OCO] %s 窗口结束时仓位已易主/已平, 放弃本次部分成交决策", symbol)
+			return "", fillPrice, 0, 0
+		}
 		ctValD := e.ctValOf(symbol)
 		keepPct := envFloat("FILL_KEEP_PCT", 50) / 100
 		discPct := envFloat("FILL_DISCARD_PCT", 5) / 100
@@ -2464,6 +2473,18 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		tier := decideFillTier(fillSize, size, fillPrice, ctValD, keepPct, discPct, discMinUsd)
 		if tier == fillTierTopup {
 			if addSz, addPx := e.fillTopup(symbol, direction, size-fillSize); addSz > 0 {
+				// [竞态复核] 补单最长等 30s, 期间仓位可能被 SL/TRAIL 平掉:
+				// 补入的成交会变成无保护的裸奔新仓 —— 立即市价清理残留(平掉交易所全部余量)。
+				e.mu.RLock()
+				curPos2 := e.positions[symbol]
+				e.mu.RUnlock()
+				if curPos2 != myPos {
+					logWarn("executor", "[补单] %s 补单期间仓位已平/易主, 市价清理补入残留防裸奔(补入%.4g张)", symbol, addSz)
+					if cerr := e.client.ClosePosition(symbol, "isolated", ""); cerr != nil {
+						logError("executor", "[补单] %s 竞态清理失败: %v (交SyncFromOKX补记, 绝不留下裸奔仓)", symbol, cerr)
+					}
+					return "", fillPrice, 0, 0
+				}
 				fillSize, fillPrice = mergeFillVWAP(fillSize, fillPrice, addSz, addPx)
 				topupMerged = true
 				logInfo("executor", "[补单] %s 合并后 %.4g/%.4g张 均价%.6g", symbol, fillSize, size, fillPrice)
