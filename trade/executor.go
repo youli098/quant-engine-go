@@ -108,6 +108,7 @@ type Executor struct {
 	recentClosesMu sync.Mutex           // 保护recentCloses
 	recordedKeys   map[string]int64     // [2026-09-04] 已记账指纹(symbol|side|入场分钟|pnl)→首记时间, 防双路径重复写DB
 	recordedKeysMu sync.Mutex           // 保护recordedKeys
+	discardCdOnce  map[string]bool     // [2026-11-22 残单弃单] 一次性标记: 下一次 setCooldownByPnl 走中性档(冷却30min, 连亏计数不动), 由 ClosePositionDiscard 设置/清除
 	makerFailUntil map[string]time.Time // [2026-09-25 maker冷却] 同币maker超时撤单后的冷却到期时间
 	makerFailMu    sync.Mutex           // 保护makerFailUntil
 
@@ -1791,7 +1792,9 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 				// [2026-09-13 P2-3 审计修复] 浮点相等改指针比对(与 663/676/685 行统一):
 				//   EntryPrice 可能被 fills 纠偏更新, 浮点等值判断不可靠。
 				if p, ok := e.positions[sym]; ok && p == pos {
-					if p.AlgoID != "" {
+					if p.AlgoID != "" || p.OCOManaging {
+						// [2026-11-22] OCOManaging 也必须放行: placeOCO 可能还在等成交/补单/弃单决策
+						// (撤余量发生在窗口结束后, OCO 可能还没挂), 此时删记录会让在途决策失去归属。
 						// 部分成交后 placeOCO 已挂保护单(algoId已填), 此时订单可能因剩余量被撤而报 canceled,
 						// 但仓位真实存在且有OCO保护, 删记录会导致仓位裸奔(止盈/止损/超时全部失效)。
 						// 保留本地记录, 由 placeOCO / SyncFromOKX 继续管理。
@@ -2235,54 +2238,72 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	// nakedTimeout 60s / suspectWindow 90s 给挂单链充足时间。
 
 	// [2026-08-20 Fix] 检测成交
-	// OKX /trade/fills 接口部分成交时不返回记录，只有全部成交才返回。
-	// 用户要求：全部成交后再挂保护单（部分成交期间裸奔）。
-	filled := false
-	for i := 0; i < 120; i++ {
+	// [2026-11-22 撤单逻辑修复] 等成交语义改为"等满窗口再决策"(用户定规: 挂单期间别动它,
+	//   说不定窗口结束之前全部都成交了)。机制真相(OKX 订单原始记录实测): 入场限价单是
+	//   排队单 —— PROS 333→2 张的余量活了 2.3 秒被旧码撤掉(cancelSource=1=用户撤单),
+	//   AI 的余量 176 张在 +0.96s 真实成交。旧码"看到第一笔成交就 break + 立即撤余单"
+	//   = 把还没来得及成交的余量杀掉(PROS 只留 2 张=3 毛钱保证金残仓的直接根源)。
+	//   另: 成交真值改用 GetOrderState 的 accFillSz(权威) —— fills 接口记录滞后 1~3s,
+	//   旧码拿滞后读数(如 13/189)就判部分成交去撤单 = "盲区补成交"告警噪音的根源。
+	filled := false // 语义收紧: 只表示【全部成交】; 部分成交继续等
+	orderTerminal := false
+	lastAccFill := 0.0
+	lastAvgPx := 0.0
+	waitRounds := int(envFloat("FILL_WAIT_SEC", 120))
+	if waitRounds < 5 {
+		waitRounds = 5
+	}
+	for i := 0; i < waitRounds; i++ {
 		time.Sleep(1 * time.Second)
 
-		// 方式1：检查fills（优先，拿到准确成交价）
+		// 方式1: 订单状态权威读数(state/accFillSz/avgPx), 不吃 fills 记录滞后
+		state, accFill, avgPx, sErr := e.client.GetOrderState(symbol, ordID)
+		if sErr != nil {
+			// [吞错清理] 查询失败此前静默轮询, 补上下文(symbol/ordId/轮次), 轮询逻辑不变
+			logWarn("executor", "[OCO] %s GetOrderState查询失败(ordId=%s 第%d/%d轮): %v", symbol, ordID, i+1, waitRounds, sErr)
+		} else {
+			if accFill > lastAccFill {
+				lastAccFill, lastAvgPx = accFill, avgPx
+			}
+			// 有真实成交就是持仓: 注册 Filled 让本地监控(SL/TRAIL)看见它 —— 部分成交也是真仓,
+			// 旧码只在 break 时才置位, 窗口拉长后必须逐轮置位, 否则 120s 内裸奔无本地止损。
+			if lastAccFill > 0 {
+				e.mu.Lock()
+				if p, ok := e.positions[symbol]; ok && p == myPos && !p.Filled {
+					p.Filled = true
+					p.FilledAt = time.Now()
+					p.Size = lastAccFill
+				}
+				e.mu.Unlock()
+			}
+			if state == "filled" || lastAccFill >= size {
+				filled = true
+				break
+			}
+			if state == "canceled" {
+				orderTerminal = true // 订单已死(本方/他方撤单): 余量不会再成交, 转窗口后决策
+				break
+			}
+		}
+
+		// 方式2: fills 按 OrderID 累加交叉验证(兼拿分段成交明细), 只用于加总, 不提前收工
 		fills, err := e.client.GetFills(symbol, 100)
 		if err != nil {
-			// [吞错清理] fills查询失败此前静默轮询, 补上下文(symbol/ordId/轮次), 轮询逻辑不变
-			logWarn("executor", "[OCO] %s GetFills查成交失败(ordId=%s 第%d/120轮): %v", symbol, ordID, i+1, err)
-		}
-		if err == nil && len(fills) > 0 {
-			now := time.Now().UnixMilli()
+			logWarn("executor", "[OCO] %s GetFills查成交失败(ordId=%s 第%d/%d轮): %v", symbol, ordID, i+1, waitRounds, err)
+		} else {
+			var sum float64
 			for _, f := range fills {
-				if f.Symbol == symbol && now-f.Timestamp < 60000 && f.OrderID == ordID {
-					filled = true
-					break
+				if f.Symbol == symbol && f.OrderID == ordID {
+					sum += f.Size
 				}
 			}
-		}
-
-		// 方式2：fills未返回时，用订单状态兜底（仅检测全部成交）
-		if !filled {
-			if state, _, _, stateErr := e.client.GetOrderState(symbol, ordID); stateErr != nil {
-				// [吞错清理] 订单状态查询失败此前静默, 补上下文(symbol/ordId/轮次), 轮询逻辑不变
-				logWarn("executor", "[OCO] %s GetOrderState兜底查询失败(ordId=%s 第%d/120轮): %v", symbol, ordID, i+1, stateErr)
-			} else {
-				// [2026-08-20 Fix] 只检测全部成交，部分成交继续等
-				if state == "filled" {
-					logInfo("executor", "[OCO] %s 成交检测兜底: 订单状态=%s", symbol, state)
-					filled = true
-				}
-				if state == "canceled" {
-					logWarn("executor", "[OCO] %s 订单已撤（maker超时），跳过OCO挂单", symbol)
-					return "", 0, 0, 0
-				}
+			if sum > lastAccFill {
+				lastAccFill = sum
 			}
-		}
-
-		if filled {
-			e.mu.Lock()
-			if p, ok := e.positions[symbol]; ok && p == myPos && !p.Filled {
-				p.Filled = true
-				p.FilledAt = time.Now()
+			if lastAccFill >= size {
+				filled = true
+				break
 			}
-			e.mu.Unlock()
-			break
 		}
 	}
 
@@ -2292,7 +2313,7 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 	// 不再无脑按未成交放弃。
 	maybeFilled := false
 	if !filled {
-		logWarn("executor", "[OCO] %s 限价单120秒未成交，撤单 ordId=%s", symbol, ordID)
+		logWarn("executor", "[OCO] %s 窗口结束订单未全成(已知成交%.4g/%.4g张), 撤余量 ordId=%s", symbol, lastAccFill, size, ordID)
 		if _, err := e.client.CancelOrder(symbol, ordID); err != nil {
 			if strings.Contains(err.Error(), "51400") {
 				// 51400 = "The order has been filled, canceled or does not exist."
@@ -2327,12 +2348,15 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 					return "", 0, 0, 0
 				}
 			} else {
-				logError("executor", "[撤单] %s ordId=%s 失败: %v", symbol, ordID, err)
-				return "", 0, 0, 0
+				// [2026-11-22] 非51400撤单失败不再放弃已成交部分: 落到下方成交真值处置;
+				// 余量若之后补进来由 retryCancelAndGuard 盯防成交变化并补保护(防裸奔)。
+				logError("executor", "[撤单] %s ordId=%s 失败: %v (余量交后台盯防, 已成交部分照常处置)", symbol, ordID, err)
+				go e.retryCancelAndGuard(symbol, ordID, lastAccFill)
 			}
 		} else {
-			logWarn("executor", "[撤单] %s ordId=%s", symbol, ordID)
-			return "", 0, 0, 0
+			// [2026-11-22] 撤单成功不再直接放弃: 部分成交可能真实存在, 落到下方成交真值统一裁决
+			// (旧码这里 return 会把已成交的部分仓位整个丢掉 —— 残仓被弃的另一张脸)。
+			logWarn("executor", "[撤单] %s ordId=%s(余量已撤, 按下方成交真值处置)", symbol, ordID)
 		}
 	}
 	// 获取实际成交价和成交张数（带重试）
@@ -2381,6 +2405,23 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 			time.Sleep(2 * time.Second)
 		}
 	}
+	// [2026-11-22] 订单态权威读数覆盖 fills 读数(fills 记录滞后 1~3s 会低估成交,
+	// "盲区补成交 13→189"就是滞后追平的假象)。accFillSz/avgPx 来自订单本体, 是终值。
+	if lastAccFill > 0 {
+		if !matchedAny || lastAccFill > fillSize {
+			fillSize = lastAccFill
+		}
+		if lastAvgPx > 0 {
+			fillPrice = lastAvgPx
+		}
+		matchedAny = true
+	}
+	// 零成交裁决: 订单终态 + 两路读数都无成交 = 确定没成交, 放弃(无仓位, 不占床)
+	if orderTerminal && !matchedAny {
+		logWarn("executor", "[OCO] %s 订单已终态且零成交, 放弃该信号: ordId=%s", symbol, ordID)
+		return "", 0, 0, 0
+	}
+
 	// [2026-08-20 Fix] 部分成交兜底：fills API 只返回全部成交记录时，
 	// 用当前市价作为部分成交的近似成交价（比信号价更接近真实成交）
 	if !matchedAny && fillPrice <= 0 {
@@ -2407,6 +2448,42 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		}
 		logError("executor", "[OCO] %s fills API获取失败，用信号价%.6f兜底挂OCO", symbol, expectedPrice)
 		fillPrice = expectedPrice
+	}
+
+	// === [2026-11-22 部分成交决策] 窗口结束才动(用户定规), 三档 ===
+	//   ≥50%: 留仓正常挂保护单 / 5%~50%: 补单一次(补完仍低于弃单线则弃单) /
+	//   <5% 或名义<$10: 弃单 —— 残仓平掉不占床(原因=残单弃单, 冷却30min防自转,
+	//   连亏计数豁免: 这是盘口深度造成的执行事故, 不代表该币不适合模型, 计入连亏
+	//   会触发 24h 连亏冷却误封该币一整天)。
+	topupMerged := false
+	if fillSize > 0 && fillSize < size-1e-9 {
+		ctValD := e.ctValOf(symbol)
+		keepPct := envFloat("FILL_KEEP_PCT", 50) / 100
+		discPct := envFloat("FILL_DISCARD_PCT", 5) / 100
+		discMinUsd := envFloat("FILL_DISCARD_MIN_USD", 10)
+		tier := decideFillTier(fillSize, size, fillPrice, ctValD, keepPct, discPct, discMinUsd)
+		if tier == fillTierTopup {
+			if addSz, addPx := e.fillTopup(symbol, direction, size-fillSize); addSz > 0 {
+				fillSize, fillPrice = mergeFillVWAP(fillSize, fillPrice, addSz, addPx)
+				topupMerged = true
+				logInfo("executor", "[补单] %s 合并后 %.4g/%.4g张 均价%.6g", symbol, fillSize, size, fillPrice)
+			}
+			tier = decideFillTier(fillSize, size, fillPrice, ctValD, keepPct, discPct, discMinUsd)
+		}
+		if tier == fillTierDiscard {
+			e.mu.Lock()
+			if p, ok := e.positions[symbol]; ok && p == myPos {
+				p.Size = fillSize
+				if fillPrice > 0 {
+					p.EntryPrice = fillPrice
+				}
+			}
+			e.mu.Unlock()
+			logWarn("executor", "[残单弃单] %s 成交%.4g/%.4g张(名义$%.2f) 低于留仓线, 平掉残仓释放床位",
+				symbol, fillSize, size, fillSize*fillPrice*ctValD)
+			_ = e.ClosePositionDiscard(symbol)
+			return "", fillPrice, 0, 0
+		}
 	}
 
 	// [P1-B] 用实际成交价重算SL/TP —— 统一走几何唯一源 calcStopsRef(fillPrice, refClosed, ...),
@@ -2459,32 +2536,9 @@ func (e *Executor) placeOCO(symbol, direction string, size float64, slPct, tpPct
 		logInfo("executor", "[滑点警告] %s 偏差%.2f%% > 0.3%%", symbol, slippage)
 	}
 
-	// 部分成交检测：用实际成交张数更新持仓记录
-	if fillSize < size {
-		// [2026-09-27 P0] 立即撤掉剩余未成交限价单 —— 否则它会继续挂着,
-		// 之后每一段补成交都是无 OCO 保护的裸奔仓位(本单 fills 匹配只看60秒窗口,
-		// 补成交永远在盲区)。ISRG 09-27 实盘案例: 0.17单成交0.06后挂OCO(0.06),
-		// 剩余0.11在28/59分钟后分两段成交, 20:03 止损只平掉0.06, 0.11张裸奔。
-		// 撤单重试3次, 全失败则打P0告警(仓位可能超本地记录, 人工介入)。
-		cancelOK := false
-		for retry := 0; retry < 3; retry++ {
-			if _, cerr := e.client.CancelOrder(symbol, ordID); cerr == nil {
-				cancelOK = true
-				break
-			}
-			time.Sleep(1 * time.Second)
-		}
-		if cancelOK {
-			logWarn("executor", "[部分成交] %s 已撤销剩余限价单(原始%.4g张, 成交%.4g张), 防补成交裸奔", symbol, size, fillSize)
-		} else {
-			logError("executor", "[P0告警] %s 部分成交%.4g/%.4g张, 剩余限价单撤单3次全失败! 补成交将无OCO保护, 转后台持续重试+成交即补保护", symbol, fillSize, size)
-			// [2026-10-12 W-USDT-SWAP 裸奔事故] 从"告警了事"升级: 后台继续重试撤单(≤5次/退避),
-			// 且一旦发现被撤方成交张数变化(剩余单在 fills 匹配盲区里又成交)立即触发保护
-			// 覆盖校验(补保护)按合并式收敛为一副全仓 OCO(2026-10-15, 用户 10-11 定规)。
-			// W 事故正是这条路径只告警不动作:
-			// 剩余 1890 张后来成交, 裸奔到 -34.5% 靠 360min 超时兜底才平。
-			go e.retryCancelAndGuard(symbol, ordID, fillSize)
-		}
+	// [2026-11-22] 按实际成交更新仓位记录(含补单合并后的量/价)。位置刻意在滑点检查之后:
+	// 滑点口径必须对比原始挂单价(旧码顺序如此), 不能先被成交价覆盖。
+	if fillSize < size-1e-9 || topupMerged {
 		e.mu.Lock()
 		if p, ok := e.positions[symbol]; ok && p == myPos {
 			p.Size = fillSize
@@ -3104,6 +3158,26 @@ func (e *Executor) cancelOrdersForClose(symbol string, pos *Position) {
 			}
 		}
 	}
+}
+
+// ClosePositionDiscard [2026-11-22 残单弃单] 平掉部分成交留下的微型残仓(执行弃单, 非策略出场):
+//
+//	记账照常(原因=残单弃单, 可与正常盈亏分开统计); 冷却 30 分钟(防"开→残→弃→马上又开"
+//	自转空付手续费); 连亏计数豁免(不++也不清零) —— 弃单是盘口深度造成的执行事故,
+//	不代表该币不适合模型, 计入连亏会触发 24h 连亏冷却误封该币一整天。
+func (e *Executor) ClosePositionDiscard(symbol string) error {
+	e.mu.Lock()
+	if e.discardCdOnce == nil {
+		e.discardCdOnce = make(map[string]bool)
+	}
+	e.discardCdOnce[symbol] = true
+	e.mu.Unlock()
+	err := e.ClosePosition(symbol, "残单弃单")
+	// 无论成败清掉一次性标记, 防止泄漏污染后续正常平仓的连亏口径
+	e.mu.Lock()
+	delete(e.discardCdOnce, symbol)
+	e.mu.Unlock()
+	return err
 }
 
 func (e *Executor) ClosePosition(symbol, reason string) error {
@@ -3845,6 +3919,19 @@ func reentryCooldownMin(pnl float64, side string) time.Duration {
 //	OKX端止损(OCO触发)平仓后 无冷却无连亏计数, MAGIC 22:32亏平 22:41 就重开再挨一刀(-15U/h)。
 //	连亏冷却对止损路径失效 = 最常见的亏损路径全裸奔, 必须补记。
 func (e *Executor) setCooldownByPnlLocked(symbol string, pnl float64, side string) {
+	// [2026-11-22 残单弃单中性] 执行弃单不是策略亏损: 连亏计数不动(既不++也不清零),
+	// 单币当日亏损闸/滚动战绩不累计; 冷却统一 30 分钟(与盈利平仓同档)防自转。
+	// 记账(recentCloses 防幽灵仓/风险状态落盘)照常 —— 幽灵仓防线不能少。
+	if e.discardCdOnce != nil && e.discardCdOnce[symbol] {
+		cd := time.Duration(envFloat("WIN_REENTRY_CD_MIN", 30) * float64(time.Minute))
+		e.setCooldownLocked(symbol, cd)
+		e.recentClosesMu.Lock()
+		e.recentCloses[symbol] = time.Now().Unix()
+		e.recentClosesMu.Unlock()
+		e.saveRiskStateLocked()
+		logInfo("executor", "[残单弃单] %s 冷却%.0f分钟, 连亏计数不动(执行弃单中性)", symbol, cd.Minutes())
+		return
+	}
 	cooldown := reentryCooldownMin(pnl, side)
 	if e.lossStreak == nil { // 防御: 不经 NewExecutor 构造的实例(含单测)也安全
 		e.lossStreak = make(map[string]int)
