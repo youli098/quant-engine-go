@@ -20,6 +20,8 @@ import (
 // 用途: refreshCacheGeneric 每轮都能看到同一根 bar, 只在"出现新 bar"时打一行延迟探针,
 // 把「K线收盘 → 真正进缓存」的滞后量化出来(约 1 行/5 分钟, 不刷屏)。
 var _last5mBarTs int64
+var _last5mBarSeenAt int64   // 上次"看到新 bar"的墙钟 ms（0=尚未见过）
+var _last5mStaleWarnAt int64 // 上次打"刷新假活"告警的墙钟 ms（12 分钟节流）
 
 func (e *Engine) addLog(msg string) {
 	log.Printf("[引擎] %s", msg) // 直接调 log.Printf, 不走 logf 的 _logMu (避免死锁)
@@ -299,21 +301,59 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	mu.Unlock()
 	*ts = time.Now().Unix()
 	// [2026-11-23 观测埋点] 「5m K线收盘 → 真正进缓存」的滞后探针(纯日志, 不参与决策)。
-	//   取本轮拉到的最大 bar 起始 ts, 其应收盘时刻 = ts+5min; 与当前时刻相减就是真实滞后。
-	//   只在出现新 bar 时报一行(约 1 行/5 分钟), 配合 [下单成功] 的 滞后=/缓存龄= 字段,
-	//   可把「滞后 N 秒 → 滑点多少 bp」量化出来。根因: 刷新触发是"满 1 分钟", 与 :00/:05 收盘时刻无关,
-	//   且一轮全量 1.5-3 分钟、CAS 失败即丢轮, 导致收盘后 1.5-3 分钟数据才可用。
+	//   v2: 从"单点最大 ts"升级为**分布**: 中位/P90/最坏 + 陈旧币数 + 失败币数。
+	//   原因: 只报 max ts 等于只报"最快的那个币", 是下限不是典型值; 逐币分布才看得出
+	//         "大多数币几秒到位 vs 少数币掉队", 也才能在整轮拉空时区分"还没收盘"与"刷新死了"。
+	//   只在出现新 bar 时报一行(约 1 行/5 分钟); 另外若连续 >12 分钟没见到新 bar, 单独告警一次。
 	if bar == "5m" && len(temp) > 0 {
+		nowMs := time.Now().UnixMilli()
 		var maxTs int64
+		lags := make([]float64, 0, len(temp))
 		for _, cs := range temp {
-			if n := len(cs); n > 0 && cs[n-1].Ts > maxTs {
-				maxTs = cs[n-1].Ts
+			if n := len(cs); n > 0 {
+				if ts := cs[n-1].Ts; ts > maxTs {
+					maxTs = ts
+				}
 			}
 		}
-		if maxTs > 0 && atomic.SwapInt64(&_last5mBarTs, maxTs) != maxTs {
-			lagS := float64(time.Now().UnixMilli()-(maxTs+5*60*1000)) / 1000
-			logInfo("engine-api", "[5m收盘延迟] 新bar=%s 入缓存滞后=%.0fs 本轮=%d币 耗时=%.0fs",
-				time.UnixMilli(maxTs).Format("15:04"), lagS, count, time.Since(t0).Seconds())
+		if maxTs > 0 {
+			stale := 0
+			for _, cs := range temp {
+				n := len(cs)
+				if n == 0 {
+					continue
+				}
+				ts := cs[n-1].Ts
+				lags = append(lags, float64(nowMs-(ts+5*60*1000))/1000)
+				if ts < maxTs { // 手上不是最新那根 => 本轮对它而言是陈旧的
+					stale++
+				}
+			}
+			if atomic.SwapInt64(&_last5mBarTs, maxTs) != maxTs {
+				atomic.StoreInt64(&_last5mBarSeenAt, nowMs)
+				sort.Float64s(lags)
+				med := lags[len(lags)/2]
+				p90i := int(float64(len(lags)) * 0.9)
+				if p90i >= len(lags) {
+					p90i = len(lags) - 1
+				}
+				logInfo("engine-api", "[5m缓存分布] 最新bar=%s 滞后 中位=%.0fs P90=%.0fs 最坏=%.0fs 陈旧=%d/%d 失败=%d 本轮=%.0fs",
+					time.UnixMilli(maxTs).Format("15:04"), med, lags[p90i], lags[len(lags)-1],
+					stale, len(temp), failCnt, time.Since(t0).Seconds())
+			}
+		}
+	}
+	// [2026-11-23] 刷新"假活"告警: 5m bar 每 5 分钟必出新, 连续 12 分钟没见到新 bar
+	//   = 刷新链路已死(全量拉空/限速打满/goroutine 卡死), 而 drop-in 探针本身不会吭声。
+	//   12 分钟节流报一次, 避免刷屏。
+	if bar == "5m" {
+		nowMs := time.Now().UnixMilli()
+		if seen := atomic.LoadInt64(&_last5mBarSeenAt); seen > 0 && nowMs-seen > 12*60*1000 {
+			if nowMs-atomic.LoadInt64(&_last5mStaleWarnAt) > 12*60*1000 {
+				atomic.StoreInt64(&_last5mStaleWarnAt, nowMs)
+				logWarn("engine-api", "[5m刷新告警] 已 %.0f 分钟没有新 5m bar 进缓存(最后一根=%s), 检查限速/网络",
+					float64(nowMs-seen)/60000, time.UnixMilli(atomic.LoadInt64(&_last5mBarTs)).Format("15:04"))
+			}
 		}
 	}
 	if failCnt > 0 {
