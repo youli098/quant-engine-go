@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"os"
 	"sync"
 
 	"quant-engine/trade"
@@ -118,8 +119,14 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 		tArm = pos.TrailArmPct
 	}
 	prevBestBefore := pos.TrailBest // 落盘节流基准: UpdatePositionField 之后真身已被改写
-	newBest, newArmed, lvl, hit := trailDecide(pos.Side, pos.EntryPrice,
+	newBest, newArmed, lvlAbs, hitAbs := trailDecide(pos.Side, pos.EntryPrice,
 		pos.TrailBest, pos.TrailArmed, price, tArm, tGap)
+	// [2026-11-24] 盈利回撤模式: 平仓线改吃"峰值浮盈的百分比", 其余(best/armed 推进)与 abs 完全一致。
+	//   实测 abs 0.1% 小于 tick 跳价 → 实盘退化成固定止盈; rel 让赢单均值 +1.25%→+2.15%。
+	lvl, hit = lvlAbs, hitAbs
+	if relMode, relGap := trailRelCfg(); relMode {
+		lvl, hit = trailDecideRel(pos.Side, pos.EntryPrice, newBest, newArmed, price, tArm, relGap)
+	}
 	justArmed = newArmed && !pos.TrailArmed
 	best := newBest
 	armed := newArmed
@@ -150,4 +157,75 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 		}
 	}
 	return lvl, hit, justArmed, true
+}
+
+// ===== [2026-11-24] 盈利回撤模式 (rel): 回撤"峰值浮盈的百分比", 而不是"价格的固定 0.1%" =====
+//
+// 病根: 绝对 gap 0.1% 小于一个 tick 的跳价(实测中位 0.112%), 实盘一武装就被噪声打掉,
+// TRAIL 实际退化成"固定止盈 ~1.15%", gap 参数不参与决策。
+// 改法: 平仓线 = 开仓价 ± 峰值浮盈×(1-rel) —— 峰值越大, 允许回撤的绝对空间越大
+//
+//	(峰值 1.25% → 底线 0.875%; 峰值 3% → 2.1%; 峰值 6% → 4.2%)
+//
+// 回测(重放, 两个窗口): 9-10月 每笔 +0.147%→+0.870% MDD −38.2%→−25.6%;
+//
+//	11月 +0.381%→+0.645% MDD −17.2%→−14.1%; 四种"动态"变体均未超过固定 30%。
+var (
+	trailModeOnce sync.Once
+	trailRelMode  bool    // true = 盈利回撤
+	trailRelGap   float64 // 回撤峰值浮盈的比例 (0.30 = 回落 30%)
+)
+
+// trailRelCfg 惰性读取盈利回撤参数(与 trailCfg 同源: main.go 把 config.json risk 段注入环境变量)。
+func trailRelCfg() (bool, float64) {
+	trailModeOnce.Do(func() {
+		m := os.Getenv("TRAIL_GAP_MODE")
+		if m == "" {
+			m = "abs"
+		}
+		trailRelMode = (m == "rel" || m == "REL" || m == "relative")
+		trailRelGap = envFloat("TRAIL_REL_GAP", 0)
+	})
+	if !trailRelMode || trailRelGap <= 0 || trailRelGap >= 1 {
+		return false, 0
+	}
+	return true, trailRelGap
+}
+
+// trailDecideRel 盈利回撤纯判定的核心(与 trailDecide 同为纯函数, 表驱动测试逐项钉死)。
+//
+//	峰值浮盈 = 开仓价与最优价之间的最大浮盈(%, 空单: (entry-best)/entry; 多单: (best-entry)/entry)
+//	保留线   = 峰值 × (1-relGap)
+//	平仓线   = 开仓价 ± 保留线对应的价格
+//	hit      = armed && 现价已回到平仓线之外
+//
+// 三道保护:
+//  1. 未武装 → 不动作(武装线仍是 armPct, 由 trailDecide 的 armed 语义决定)
+//  2. 峰值 < armPct(历史遗留的 armed=true 但峰值不足) → 不动作, 避免"峰值0 → 底线0 → 保本秒平"
+//  3. 峰值 <= 0 → 不动作
+func trailDecideRel(side string, entry, best float64, armed bool, price, armPct, relGap float64) (lvl float64, hit bool) {
+	if entry <= 0 || relGap <= 0 || !armed {
+		return 0, false
+	}
+	if best <= 0 {
+		best = entry
+	}
+	var peak float64
+	// 浮盈% 的分母必须是【开仓价】(与日志"盈亏/最高"同口径), 不是现价:
+	//   空单 (entry-best)/entry, 多单 (best-entry)/entry
+	if side == "buy" {
+		peak = (best - entry) / entry * 100.0
+	} else {
+		peak = (entry - best) / entry * 100.0
+	}
+	if peak <= 0 || peak < armPct { // 保护 2/3: 峰值不足武装线不动作
+		return 0, false
+	}
+	keep := peak * (1.0 - relGap)
+	if side == "buy" {
+		lvl = entry * (1.0 + keep/100.0)
+		return lvl, price <= lvl
+	}
+	lvl = entry * (1.0 - keep/100.0)
+	return lvl, price >= lvl
 }

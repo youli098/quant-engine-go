@@ -455,7 +455,7 @@ func main() {
 	eng.SetOnLog(func(msg string) {
 		frontendWS.BroadcastLog(msg)
 	})
-	engine.StartReconcileHook(eng, tradeDB, exeRelative("config.json")) // [P0-1] 每24h自动对账(只读+只告警, 绝不自动动作)
+	engine.StartReconcileHook(eng, tradeDB, exeRelative("config.json"))  // [P0-1] 每24h自动对账(只读+只告警, 绝不自动动作)
 	engine.StartPendingBackfillHook(tradeDB, exeRelative("config.json")) // [2026-11-21 P0] 每10min补价 PENDING_RECONCILE(fills 落库延迟导致)
 
 	// 启动价格广播到前端WS（独立于引擎）
@@ -754,6 +754,13 @@ func applyRiskConfig(cfg *config.Config) {
 		logInfo("main", "[配置] TRAIL p分层=关闭 (TRAIL_P_SPLIT=%q TRAIL_ARM_PCT_STRONG=%q; 在 config.json risk 段配置两键即启用)", splitEnv, strongEnv)
 	} else {
 		logWarn("main", "[配置] TRAIL p分层=启用 LR信号 p<=%s 的强单用 %s%%启动线(让利润跑), 其余单维持 %s%% —— 实盘仓与影子仓同一份实现", splitEnv, strongEnv, trailArmEnv)
+	}
+	// [2026-11-24] TRAIL 出场模式: abs(绝对回撤) / rel(盈利回撤 峰值百分比)
+	if mode := os.Getenv("TRAIL_GAP_MODE"); mode == "rel" || mode == "REL" || mode == "relative" {
+		logWarn("main", "[配置] TRAIL 出场=盈利回撤: 回撤峰值浮盈的 %s%%(保留 %s%%) —— 绝对 gap %s%% 已停用; 回滚=config risk.TRAIL_GAP_MODE 改 abs",
+			os.Getenv("TRAIL_REL_GAP"), os.Getenv("TRAIL_REL_GAP"), trailGapEnv)
+	} else {
+		logInfo("main", "[配置] TRAIL 出场=绝对回撤 %s%% (TRAIL_GAP_MODE=%q; 盈利回撤未启用)", trailGapEnv, mode)
 	}
 	if len(skipped) > 0 {
 		logInfo("main", "[配置] 被 env 覆盖(优先级更高): %s", strings.Join(skipped, " "))
