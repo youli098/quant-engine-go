@@ -181,6 +181,11 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	var wg sync.WaitGroup
 	var muCount sync.Mutex
 	temp := make(map[string][]okx.Candle)
+	// [2026-11-23] 逐币到位时刻: 记录"这个币的新 K 线是在哪一刻进缓存的"。
+	//   没有它, 探针只能在轮末统一取 now, 得出"所有币滞后相同"的退化分布,
+	//   看不出"队首 28 秒 / 队尾 125 秒"的真实差异。
+	var arrMu sync.Mutex
+	arrival := make(map[string]int64, 64)
 	// [P2-13] 原逐币 `if err == nil` 静默吞错: 汇总失败数+首例上下文, 刷新结束打一条
 	failCnt := 0
 	firstFail := ""
@@ -262,6 +267,9 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 				count++
 				nDone := count
 				muCount.Unlock()
+				arrMu.Lock()
+				arrival[s] = time.Now().UnixMilli() // [2026-11-23] 逐币到位时刻(纯观测)
+				arrMu.Unlock()
 				// [2026-09-26] 增量发布+落盘: 冷启动 5m 要 ~2095 请求(~4 分钟),
 				//   旧逻辑只在 wg.Wait 后一次性写 target+落盘, 中途杀进程全丢。
 				//   每 50 币把 temp 快照发布到 target 并持久化, 中断后已拉部分不丢。
@@ -308,7 +316,6 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	if bar == "5m" && len(temp) > 0 {
 		nowMs := time.Now().UnixMilli()
 		var maxTs int64
-		lags := make([]float64, 0, len(temp))
 		for _, cs := range temp {
 			if n := len(cs); n > 0 {
 				if ts := cs[n-1].Ts; ts > maxTs {
@@ -317,19 +324,30 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 			}
 		}
 		if maxTs > 0 {
+			barClose := maxTs + 5*60*1000
 			stale := 0
-			for _, cs := range temp {
+			lags := make([]float64, 0, len(temp))
+			// [2026-11-23 v3] 用"逐币到位时刻"算滞后, 而不是轮末统一取 now:
+			//   队首币在轮次开头就拿到新 bar, 队尾币要等整轮跑完(本轮 84-98s)。
+			//   用 now 会把所有人都算成队尾, 分布退化成单点(上一版就是这样)。
+			arrMu.Lock()
+			for sym, cs := range temp {
 				n := len(cs)
 				if n == 0 {
 					continue
 				}
-				ts := cs[n-1].Ts
-				lags = append(lags, float64(nowMs-(ts+5*60*1000))/1000)
-				if ts < maxTs { // 手上不是最新那根 => 本轮对它而言是陈旧的
+				if ts := cs[n-1].Ts; ts < maxTs { // 手上不是最新那根 => 陈旧币, 单独计数不进分布
 					stale++
+					continue
 				}
+				at := arrival[sym]
+				if at == 0 { // 兜底: 理论上不会发生(成功分支必写)
+					at = nowMs
+				}
+				lags = append(lags, float64(at-barClose)/1000)
 			}
-			if atomic.SwapInt64(&_last5mBarTs, maxTs) != maxTs {
+			arrMu.Unlock()
+			if len(lags) > 0 && atomic.SwapInt64(&_last5mBarTs, maxTs) != maxTs {
 				atomic.StoreInt64(&_last5mBarSeenAt, nowMs)
 				sort.Float64s(lags)
 				med := lags[len(lags)/2]
@@ -337,8 +355,8 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 				if p90i >= len(lags) {
 					p90i = len(lags) - 1
 				}
-				logInfo("engine-api", "[5m缓存分布] 最新bar=%s 滞后 中位=%.0fs P90=%.0fs 最坏=%.0fs 陈旧=%d/%d 失败=%d 本轮=%.0fs",
-					time.UnixMilli(maxTs).Format("15:04"), med, lags[p90i], lags[len(lags)-1],
+				logInfo("engine-api", "[5m缓存到位] 最新bar=%s 到位滞后 最早=%.0fs 中位=%.0fs P90=%.0fs 最坏=%.0fs 陈旧=%d/%d 失败=%d 本轮=%.0fs",
+					time.UnixMilli(maxTs).Format("15:04"), lags[0], med, lags[p90i], lags[len(lags)-1],
 					stale, len(temp), failCnt, time.Since(t0).Seconds())
 			}
 		}
