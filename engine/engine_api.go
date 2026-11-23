@@ -846,6 +846,7 @@ func (e *Engine) posView(sym string, p *trade.Position, cur float64) map[string]
 		"sl": p.StopLoss, "tp": p.TakeProfit, "slPct": slPct, "tpPct": tpPct,
 		"holdMin": heldMin, "holdMaxMin": p.HoldMaxMin,
 		"trailBest": p.TrailBest, "trailArmed": p.TrailArmed,
+		"trailMode": trailModeTag(), // [2026-11-24] 面板显示当前出场模式(rel30/abs0.1)
 		"entryTime": p.FilledAt.Format("01-02 15:04"),
 	}
 }
