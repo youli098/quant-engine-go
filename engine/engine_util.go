@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"quant-engine/internal/risk"
 	"quant-engine/okx"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -497,4 +498,84 @@ func (e *Engine) openLagFields(sym string, sigPrice, refPx float64) string {
 		devBp = (sigPrice/refPx - 1) * 1e4
 	}
 	return fmt.Sprintf(" 滞后=%.0fs 缓存龄=%.0fs 偏离=%+.1fbp", barAge, cacheAge, devBp)
+}
+
+// markSigRecent [2026-11-24 A+] 记录本币最近一次出信号的时刻(unix 秒)。
+// 供 refreshCacheGeneric 排序: 持仓 > 近 24h 出过信号 > 其余 —— 让"大概率会被交易的币"
+// 排在并发队列前面(12 并发时前 36 名在 2-10 秒内到位, 队尾仍 40-50 秒)。
+// 实测依据: 实盘 79 笔里 100% 的币开仓前 24h 内出过信号(6h 内 97%), 随机基线仅 7%。
+// 注意: 这是纯观测/排队优先级, 不参与任何交易决策, 排序错只影响该币晚几十秒到位。
+func (e *Engine) markSigRecent(sym string) {
+	if sym == "" {
+		return
+	}
+	e.sigRecentMu.Lock()
+	if e.sigRecent == nil {
+		e.sigRecent = make(map[string]int64, 128)
+	}
+	e.sigRecent[sym] = time.Now().Unix()
+	e.sigRecentMu.Unlock()
+}
+
+// prioritizeCacheSyms 按「持仓 > 近 24h 出过信号(越近越前) > 其余」重排本轮刷新顺序。
+// 只改顺序, 不增不减任何币 —— 猜错无成本, 只是该币回到原来的队尾位置。
+func (e *Engine) prioritizeCacheSyms(syms []string) []string {
+	if len(syms) < 2 {
+		return syms
+	}
+	const fresh = int64(24 * 3600)
+	now := time.Now().Unix()
+	held := map[string]bool{}
+	if e.executor != nil {
+		for _, p := range e.executor.GetPositions() {
+			held[p.Symbol] = true
+		}
+	}
+	e.sigRecentMu.Lock()
+	recent := make(map[string]int64, len(e.sigRecent))
+	for k, v := range e.sigRecent {
+		if now-v <= fresh {
+			recent[k] = v
+		}
+	}
+	e.sigRecentMu.Unlock()
+
+	out := make([]string, 0, len(syms))
+	seen := make(map[string]bool, len(syms))
+	add := func(s string) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range syms { // ① 持仓
+		if held[s] {
+			add(s)
+		}
+	}
+	// ② 近期出过信号: 按时间倒序
+	type kv struct {
+		s string
+		t int64
+	}
+	// [修正] 只允许已在本轮池子里的币参与排序 —— 否则会把池外币塞进刷新列表(测试 Z 用例抓到)
+	inSet := make(map[string]bool, len(syms))
+	for _, s := range syms {
+		inSet[s] = true
+	}
+	rs := make([]kv, 0, len(recent))
+	for s, t := range recent {
+		if seen[s] || !inSet[s] {
+			continue
+		}
+		rs = append(rs, kv{s, t})
+	}
+	sort.Slice(rs, func(i, j int) bool { return rs[i].t > rs[j].t })
+	for _, x := range rs {
+		add(x.s)
+	}
+	for _, s := range syms { // ③ 其余保持原序
+		add(s)
+	}
+	return out
 }

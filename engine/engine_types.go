@@ -163,7 +163,11 @@ type Engine struct {
 	sigHourCount int                  // 当前小时过线信号数
 	sigHourHist  []float64            // 滑动窗口: 最近24个整小时的信号数(自适应均值基准, 不硬编码)
 	sigSeen      map[string]time.Time // [2026-09-30] 信号去重: (币|方向)→上次放行时刻(同信号30秒重发曾灌水频率告警54/h)
-	sigZeroRun   int                  // 连续0信号的完整小时数
+	// [2026-11-24 A+] 近期出过信号的币(币→unix秒), 供 5m 刷新排序用(纯排队优先级, 不参与交易决策)。
+	//   实测: 实盘 79 笔里 100% 的币在开仓前 24h 内出过信号, 6h 内 97%(随机基线 7%)。
+	sigRecentMu sync.Mutex
+	sigRecent   map[string]int64
+	sigZeroRun  int // 连续0信号的完整小时数
 	// [日亏熔断 2026-10-12] 当日(CST)已实现盈亏快照(60s 缓存): [告警]与[熔断]共用一次 DB 查询。
 	//   原 alertLossChk 节流字段并入本缓存(查询节流即缓存 TTL), 死字段删除。
 	dayPnlMu  sync.Mutex

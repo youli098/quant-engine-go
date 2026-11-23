@@ -211,6 +211,9 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	copy(syms, e.symbols)
 	e.mu.RUnlock()
 
+	// [2026-11-24 A+] 排队优先级: 持仓 > 近24h出过信号 > 其余(只改顺序, 不增不减)。
+	//   12 并发时排前 36 名可在数秒内到位; 队尾仍是原来的 40-50 秒, 猜错无成本。
+	syms = e.prioritizeCacheSyms(syms)
 	for _, sym := range syms {
 		wg.Add(1)
 		go func(s string) {

@@ -632,6 +632,8 @@ func (e *Engine) scanCycle() {
 
 		e.addLog(fmt.Sprintf("[信号] %s %s score=%.2f dev=%.2f%% %s",
 			c.sig.Symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, c.sig.Reason))
+		// [2026-11-24 A+] 记录"近期出过信号的币", 供 5m 缓存刷新排序(纯排队优先级)。
+		e.markSigRecent(c.sig.Symbol)
 
 		// [2026-10-29] 杠杆余额因子走 gateBalance(): 观察模式=影子权益, 实盘=paperBal(不变)。
 		//   改动前直连 getPaperBal(): 真账户 $0.01 → balFactor 0.6(钱少降杠杆), 影子仓位被腰斩。
