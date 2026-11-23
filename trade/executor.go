@@ -108,7 +108,7 @@ type Executor struct {
 	recentClosesMu sync.Mutex           // 保护recentCloses
 	recordedKeys   map[string]int64     // [2026-09-04] 已记账指纹(symbol|side|入场分钟|pnl)→首记时间, 防双路径重复写DB
 	recordedKeysMu sync.Mutex           // 保护recordedKeys
-	discardCdOnce  map[string]bool     // [2026-11-22 残单弃单] 一次性标记: 下一次 setCooldownByPnl 走中性档(冷却30min, 连亏计数不动), 由 ClosePositionDiscard 设置/清除
+	discardCdOnce  map[string]bool      // [2026-11-22 残单弃单] 一次性标记: 下一次 setCooldownByPnl 走中性档(冷却30min, 连亏计数不动), 由 ClosePositionDiscard 设置/清除
 	makerFailUntil map[string]time.Time // [2026-09-25 maker冷却] 同币maker超时撤单后的冷却到期时间
 	makerFailMu    sync.Mutex           // 保护makerFailUntil
 
@@ -1150,6 +1150,11 @@ func (e *Executor) recordPendingEx(muHeld bool, pos *Position, reason string, rc
 	if when.IsZero() && rc.fillsOK {
 		when = exitTimeFromFillsPure(rc.fills, pos, 0) // 价格未知: 取最近一笔反向成交的时刻(尽力而为)
 	}
+	// [2026-11-23 P0] fills 可能只含「同币上一笔」的成交 → when 会早于本次开仓(时间倒流),
+	//   实测 UVXY id=1259: 开仓 19:26 / 占位行 exit_time 写成 18:48, 补价按 30 分钟窗匹配
+	//   交易所 22:02 的真账永远对不上 → 那笔 +2.12U 永久挂在 PENDING。
+	//   合法性: 非零、不晚于当前+1min、不早于开仓时刻(留 1s 容差); 否则用当前时刻。
+	when = sanitizePendingExitTime(when, entryTs, time.Now())
 	acct := "live"
 	if e.client != nil && e.client.IsDemo() {
 		acct = "demo"
@@ -6307,3 +6312,22 @@ func formatPriceTickSz(p, tickSz float64) string {
 // 注: 开仓限价单超时逻辑已改为"撤单放弃信号, 不再市价追单"(用户2026-08-11要求)。
 // 原 marketChaseOpen 函数(限价超时转市价补单)已删除: 它是市价追单滑点 + 接飞刀 + OCO race 的根源。
 // 超时未成交的限价单由 maker超时 goroutine 直接撤单清理本地记录, 不补市价单。
+
+// sanitizePendingExitTime [2026-11-23 P0] 占位行(PENDING_RECONCILE)的平仓时刻合法性。
+//
+// 病根: recordPendingEx 的 when 来自 exitTimeFromFillsPure(fills, pos, 0)，
+// 而 fills 查询可能只返回「同币上一笔」的成交（本次平仓的成交还没落库，OKX 有 1-3s 延迟）。
+// 于是占位行的 exit_time 被写成上一笔的平仓时刻 —— 早于本次开仓 = 时间倒流，
+// 补价程序随后用「距记录平仓时刻 ≤30 分钟」匹配交易所真账，永远匹配不上。
+// 实测 2026-11-23 UVXY id=1259: 开仓 19:26 / 占位 exit_time 18:48 / 真账 22:02 → +2.12U 丢失。
+//
+// 合法条件: 非零 且 不晚于 now+1min 且 严格晚于开仓时刻。任一不满足 → 用 now。
+func sanitizePendingExitTime(when, entry, now time.Time) time.Time {
+	if when.IsZero() || when.After(now.Add(time.Minute)) {
+		return now
+	}
+	if !entry.IsZero() && !when.After(entry) {
+		return now
+	}
+	return when
+}

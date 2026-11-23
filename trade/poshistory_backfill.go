@@ -171,8 +171,13 @@ func BackfillPendingTrades(t *TradeDB, hist []OKXPosition, since time.Time) (fix
 			if !r.EntryTime.IsZero() && h.UTime.Before(r.EntryTime) {
 				continue
 			}
+			// [2026-11-23 P0] exit_time 非法(占位行误写成同币「上一笔」的平仓时刻, 早于本次开仓)
+			//   时不能再用时间窗匹配 —— 否则交易所真账永远差几小时、每次判"未匹配"。
+			//   实测 UVXY id=1259: exit_time 18:48 / 真账 22:02。此时退化为
+			//   「开仓之后最近的一笔平仓」(dx = 距开仓时长, 越小越优先)。
+			timeValid := !r.ExitTime.IsZero() && (r.EntryTime.IsZero() || r.ExitTime.After(r.EntryTime))
 			var dx time.Duration
-			if !r.ExitTime.IsZero() {
+			if timeValid {
 				dx = h.UTime.Sub(r.ExitTime)
 				if dx < 0 {
 					dx = -dx
@@ -180,8 +185,10 @@ func BackfillPendingTrades(t *TradeDB, hist []OKXPosition, since time.Time) (fix
 				if dx > pendingMatchWindow {
 					continue
 				}
+			} else {
+				dx = h.UTime.Sub(r.EntryTime)
 			}
-			if bestI < 0 || (!r.ExitTime.IsZero() && dx < bestDx) {
+			if bestI < 0 || dx < bestDx {
 				bestI, bestDx = i, dx
 			}
 		}
