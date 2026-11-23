@@ -134,8 +134,16 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 					pos.Symbol, sp, lvl))
 			}
 			if hit {
-				e.addLog(fmt.Sprintf("[TRAIL·影子] %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%%",
-					pos.Symbol, trailPx, lvl, sp))
+				devPct := 0.0
+				if lvl > 0 {
+					if pos.Side == "sell" {
+						devPct = (trailPx/lvl - 1) * 100
+					} else {
+						devPct = (lvl/trailPx - 1) * 100
+					}
+				}
+				e.addLog(fmt.Sprintf("[TRAIL·影子] %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%% dev=%+.3f%%",
+					pos.Symbol, trailPx, lvl, sp, devPct))
 				e.executor.ShadowExit(pos.Symbol, "影子TRAIL", trailPx)
 			}
 		}
@@ -213,13 +221,27 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 	// [2026-11-19 价源分离] TRAIL 判定与日志一律用 trailPx(last), 不用 px(markPx)。
 	if lvl, hit, justArmed, ok := e.trailStep(pos, trailPx); ok {
 		if justArmed {
-			e.addLog(fmt.Sprintf("[TRAIL] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f px_src=last",
-				pos.Symbol, trailPnl*100, lvl))
+			e.addLog(fmt.Sprintf("[TRAIL] %s 追踪止损启动 pnl=%.2f%% 回落即平 lvl=%.6f px_src=last mode=%s entry=%.6f best=%.6f",
+				pos.Symbol, trailPnl*100, lvl, trailModeTag(), pos.EntryPrice, pos.TrailBest))
 		}
 		if hit {
 			e.executor.UpdateLastPPLog(pos.Symbol)
-			e.addLog(fmt.Sprintf("[TRAIL] %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%%",
-				pos.Symbol, trailPx, lvl, trailPnl*100))
+			// [2026-11-24 A档] 记录"触发价偏离平仓线"多少 —— 用于量化"WS 断流/脏 tick 穿越 TRAIL"
+			// 造成的额外损失(偏离越大 = 越可能在错误价位出场)。纯观测, 不改行为。
+			devPct := 0.0
+			if lvl > 0 {
+				if pos.Side == "sell" {
+					devPct = (trailPx/lvl - 1) * 100
+				} else {
+					devPct = (lvl/trailPx - 1) * 100
+				}
+			}
+			tag := ""
+			if devPct > 0.30 {
+				tag = " [TRAIL跳空]"
+			}
+			e.addLog(fmt.Sprintf("[TRAIL]%s %s 触发平仓 price=%.6f lvl=%.6f pnl=%.2f%% mode=%s entry=%.6f best=%.6f dev=%+.3f%%",
+				tag, pos.Symbol, trailPx, lvl, trailPnl*100, trailModeTag(), pos.EntryPrice, pos.TrailBest, devPct))
 			go e.executor.ClosePosition(pos.Symbol, "TRAIL")
 			return
 		}
