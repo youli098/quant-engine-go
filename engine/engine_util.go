@@ -579,3 +579,51 @@ func (e *Engine) prioritizeCacheSyms(syms []string) []string {
 	}
 	return out
 }
+
+// scanPriorityCap 扫描优先币上限: 持仓 + 近24h出过信号 的币每轮必扫。
+// 上限 25 是留余量(追加式, 不占轮转槽位) —— 实测近 24h 出信号的币只有 29 个(5 天累计 68), 加上 4 个持仓仍远低于 40;
+// 超上限时按"持仓优先、信号越新越前"截断, 保证轮转池不被吃光。
+const scanPriorityCap = 25
+
+// scanPrioritySyms 返回"每轮必扫"的币: ① 当前持仓 ② 近 24h 出过信号(越近越前)。
+// 与 prioritizeCacheSyms 同一优先级口径, 区别是这里返回子集(而那边是重排全池)。
+// 依据: 实盘 79 笔里 100% 的币在开仓前 24h 内出过信号(6h 内 97%), 随机基线 7%。
+func (e *Engine) scanPrioritySyms(limit int) []string {
+	if limit <= 0 {
+		return nil
+	}
+	out := make([]string, 0, limit)
+	seen := make(map[string]bool, limit)
+	add := func(s string) bool {
+		if seen[s] || len(out) >= limit {
+			return false
+		}
+		seen[s] = true
+		out = append(out, s)
+		return true
+	}
+	if e.executor != nil {
+		for _, p := range e.executor.GetPositions() {
+			add(p.Symbol)
+		}
+	}
+	const fresh = int64(24 * 3600)
+	now := time.Now().Unix()
+	type kv struct {
+		s string
+		t int64
+	}
+	e.sigRecentMu.Lock()
+	rs := make([]kv, 0, len(e.sigRecent))
+	for s, t := range e.sigRecent {
+		if now-t <= fresh && !seen[s] {
+			rs = append(rs, kv{s, t})
+		}
+	}
+	e.sigRecentMu.Unlock()
+	sort.Slice(rs, func(i, j int) bool { return rs[i].t > rs[j].t })
+	for _, x := range rs {
+		add(x.s)
+	}
+	return out
+}

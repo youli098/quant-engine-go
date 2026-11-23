@@ -244,6 +244,28 @@ func (e *Engine) scanCycle() {
 	}
 	batch := syms[start:end]
 	e._scanOffset = end % total // 下一轮从这里开始
+	// [2026-11-24 ①] 优先币每轮必扫: 415 币 ÷ 每轮 100 = 4.15 轮才覆盖一遍(一轮 30-50s
+	//   => 单个币平均 2-3.5 分钟才被评估一次, 实测开仓滞后 100s 就来自这里)。
+	//   把「持仓 + 近24h出过信号」的币(实测 79 笔实盘 100% 落在此集合)拼到本轮最前面,
+	//   其余仍按 offset 轮转 —— 只改"什么时候扫", 不改任何评估/闸门逻辑。
+	if pl := e.scanPrioritySyms(scanPriorityCap); len(pl) > 0 {
+		// 追加式(不是替换): 轮转批次保持 batchSize 不变 → 冷币的覆盖速度一点不减;
+		// 优先币额外加在末尾(上限 25), 整轮 +25% 工作量换交易币每轮都扫。
+		inBatch := make(map[string]bool, len(batch))
+		for _, s := range batch {
+			inBatch[s] = true
+		}
+		extra := make([]string, 0, len(pl))
+		for _, s := range pl {
+			if !inBatch[s] {
+				inBatch[s] = true
+				extra = append(extra, s)
+			}
+		}
+		if len(extra) > 0 {
+			batch = append(batch, extra...)
+		}
+	}
 
 	// [2026-09-18 B1] 满仓时不再整轮 return。
 	// 旧逻辑: CAP 满 → 扫描周期直接结束 → 连 ML 推理都不做，且 _scanOffset 仍前进
