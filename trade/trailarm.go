@@ -28,16 +28,26 @@ import (
 //    split 是 p 空间阈值(回测 pv<=P_SPLIT 同口径), 强空 ⟺ p<=split ⟺ score>=1-split。
 //    [11-07 修复] 首版误按 score<=split 判(p 空间), 而 conf∈[1-thr,1]≈[0.64,1] 永不低于 0.32
 //    → 分层自 17:42 上线起静默失效, 18:31 BLEND(score=0.6842 即 p=0.3158)被错记全局档。
-func TrailArmForScore(strategy string, score float64) float64 {
-	if strategy != signal.LRStrategyName {
-		return 0
+// StrongLRShort "强空信号"判定的唯一出处 —— 一切按信号强度分流的代码(分层/豁免)
+// 必须走这里, 禁止再内联第二套 score/p 转换(11-07 score=conf 口径事故: 首版误按
+// score<=split 判, 而 conf 恒>=0.64, 强单档永不触发静默失效)。
+//   score 是 conf = 1-p(strategy.go conf:=1.0-p 后 NewSignal), 越高=空信号越强;
+//   split 是 p 空间阈值(回测 pv<=P_SPLIT 同口径, 含边界);
+//   强空 ⟺ p<=split ⟺ score>=1-split。仅 LR 路径信号, 其余策略/手动/恢复仓恒 false。
+func StrongLRShort(strategy string, score, split float64) bool {
+	if strategy != signal.LRStrategyName || split <= 0 {
+		return false
 	}
+	return 1.0-score <= split
+}
+
+func TrailArmForScore(strategy string, score float64) float64 {
 	split := envFloat("TRAIL_P_SPLIT", 0)
 	strong := envFloat("TRAIL_ARM_PCT_STRONG", 0)
-	if split <= 0 || strong <= 0 {
+	if strong <= 0 {
 		return 0 // 未配置 = 分层关闭
 	}
-	if 1.0-score <= split { // p = 1-conf; 与回测 pv<=P_SPLIT 同形(含边界)
+	if StrongLRShort(strategy, score, split) { // p = 1-conf; 与回测 pv<=P_SPLIT 同形(含边界)
 		return strong
 	}
 	return 0

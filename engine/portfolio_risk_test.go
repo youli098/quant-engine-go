@@ -2,6 +2,9 @@ package engine
 
 import (
 	"math"
+	"quant-engine/okx"
+	"quant-engine/signal"
+	"quant-engine/trade"
 	"testing"
 )
 
@@ -106,7 +109,7 @@ func TestPortfolioRiskManager_CheckPortfolioRisk(t *testing.T) {
 
 	// No positions → should allow
 	allowed, reason, scale := prm.CheckPortfolioRisk(
-		"BTC-USDT-SWAP", "sell", nil, nil, 100, 100)
+		"BTC-USDT-SWAP", "sell", nil, nil, 100, 100, "", 0)
 	if !allowed {
 		t.Errorf("expected allowed with no positions, got: %s", reason)
 	}
@@ -117,4 +120,51 @@ func TestPortfolioRiskManager_CheckPortfolioRisk(t *testing.T) {
 	// 回撤刹车已于 v1.34.71 彻底移除(用户2026-08-15'回撤刹车直接去掉不要')。
 	// CheckPortfolioRisk 不再因回撤拒绝/缩仓, 故此处不再断言回撤语义。
 	// 保留相关性/VaR检查(由 TestCalcCorrelation/TestCalcVaR 覆盖)。
+}
+
+// TestCheckPortfolioRisk_CorrStrongExemption [2026-11-23 相关闸强信号豁免] 钉口径:
+// LR 强空(conf>=0.68 即 p<=0.32)遇 |corr|>MaxCorrelation 不拒; 弱单照拒; 非LR不豁免;
+// 边界含等号; 豁免只针对相关闸 —— VaR 缩放照常。场景=实盘 SAMSUNG-vs-SKHYNIX(0.92)拒单。
+func TestCheckPortfolioRisk_CorrStrongExemption(t *testing.T) {
+	// 两币完全同涨跌 -> corr=1.0 > 0.85
+	mk := func() []okx.Candle {
+		cs := make([]okx.Candle, 30)
+		for i := range cs {
+			px := 100.0
+			if i%2 == 1 {
+				px = 102.0
+			}
+			cs[i] = okx.Candle{Close: px}
+		}
+		return cs
+	}
+	prm := NewPortfolioRiskManager()
+	prm.UpdateReturnCache("AAA-USDT-SWAP", mk())
+	prm.UpdateReturnCache("BBB-USDT-SWAP", mk())
+	pos := map[string]*trade.Position{"BBB-USDT-SWAP": {Side: "sell"}}
+
+	if allowed, reason, _ := prm.CheckPortfolioRisk("AAA-USDT-SWAP", "sell", pos, nil, 100, 100, signal.LRStrategyName, 0.64); allowed {
+		t.Fatalf("弱单 conf0.64(p0.36) corr=1.0 应拒绝, got allowed (%s)", reason)
+	}
+	if allowed, reason, _ := prm.CheckPortfolioRisk("AAA-USDT-SWAP", "sell", pos, nil, 100, 100, signal.LRStrategyName, 0.68); !allowed {
+		t.Fatalf("边界 conf0.68(p=0.32) 应豁免(含等号), got %s", reason)
+	}
+	if allowed, _, _ := prm.CheckPortfolioRisk("AAA-USDT-SWAP", "sell", pos, nil, 100, 100, signal.LRStrategyName, 0.6799); allowed {
+		t.Fatal("conf0.6799(p=0.3201) 不应豁免")
+	}
+	if allowed, _, _ := prm.CheckPortfolioRisk("AAA-USDT-SWAP", "sell", pos, nil, 100, 100, "extreme_dip_long", 0.90); allowed {
+		t.Fatal("非LR策略 conf再高也不得豁免")
+	}
+	if allowed, _, _ := prm.CheckPortfolioRisk("AAA-USDT-SWAP", "buy", pos, nil, 100, 100, "", 0); !allowed {
+		t.Fatal("反向持仓本就不触发相关闸(原有语义不变)")
+	}
+	// 豁免只针对相关闸: VaR 缩放照常(权益>=varExemptEquity 且名义放大 -> 缩仓)
+	posBig := map[string]*trade.Position{"BBB-USDT-SWAP": {Side: "sell", EntryPrice: 100, Size: 50, CtVal: 1}}
+	allowed, reason, scale := prm.CheckPortfolioRisk("AAA-USDT-SWAP", "sell", posBig, nil, 300, 300, signal.LRStrategyName, 0.90)
+	if !allowed {
+		t.Fatalf("强单应通过相关闸, got %s", reason)
+	}
+	if scale >= 1.0 {
+		t.Fatalf("VaR 缩放不应被豁免, got scale=%v", scale)
+	}
 }

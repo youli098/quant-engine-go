@@ -16,6 +16,13 @@ import (
 // 小账户每仓本身很小，VaR 缩仓无风控意义反而破坏均衡，故扩大豁免范围。
 const varExemptEquity = 200.0
 
+// corrStrongPDefault [2026-11-23 相关闸强信号豁免] LR 强空信号(p<=此值)不因相关性拒单。
+// 回测 exp_corrsplit_1123.py(3年生产口径, CORR 0.85): 被拦 42 笔均 r+1.54%/胜率 95% =
+// 好单被冤杀, 但"按关联仓盈利放行"不赚(床位置换), 只有"强信号放行"(m4)救回单质量最高
+// (+2.58%/100% 胜)且总账不劣(7926 vs 硬拒 7904, 差在回撤刹车路径噪音带内)。
+// env CORR_STRONG_P 可覆盖默认值(不改 config.json)。判定唯一出处 trade.StrongLRShort。
+const corrStrongPDefault = 0.32
+
 // PortfolioRiskManager 组合级风险管理器
 type PortfolioRiskManager struct {
 	mu                   sync.RWMutex
@@ -67,6 +74,8 @@ func (prm *PortfolioRiskManager) CheckPortfolioRisk(
 	warmupCache map[string][]okx.Candle,
 	peakEquity float64,
 	currentEquity float64,
+	sigStrategy string,
+	sigScore float64,
 ) (allowed bool, reason string, suggestedSize float64) {
 	// 1. 组合回撤检查：用户2026-08-15明确要求彻底移除（"回撤刹车直接去掉不要"）。
 	// 原逻辑在权益>=varExemptEquity(200)时硬禁开仓+接近上限缩仓，小账户运行时是no-op，
@@ -103,6 +112,14 @@ func (prm *PortfolioRiskManager) CheckPortfolioRisk(
 			if len(existingReturns) >= 20 {
 				corr := CalcCorrelation(newReturns, existingReturns)
 				if math.Abs(corr) > prm.MaxCorrelation {
+					// [2026-11-23 强信号豁免] LR 强空(p<=CORR_STRONG_P)不因相关性拒单 ——
+					// 3年回测被拦单均+1.54%/胜率95%(好单被冤杀), 强信号放行救回单+2.58%/100%胜、总账不劣。
+					// 只豁免相关闸, VaR 缩放照常。判定唯一出处 trade.StrongLRShort(score=conf=1-p)。
+					if trade.StrongLRShort(sigStrategy, sigScore, envFloat("CORR_STRONG_P", corrStrongPDefault)) {
+						log.Printf("[组合风控] %s 强信号豁免相关闸: 与%s |corr|=%.2f > %.2f (p=%.3f)",
+							newSymbol, sym, corr, prm.MaxCorrelation, 1.0-sigScore)
+						continue
+					}
 					return false, fmt.Sprintf("与%s相关系数%.2f > %.2f上限，拒绝开仓",
 						sym, corr, prm.MaxCorrelation), 0
 				}

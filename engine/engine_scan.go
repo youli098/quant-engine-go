@@ -884,7 +884,7 @@ func (e *Engine) scanCycle() {
 				continue
 			}
 			allowed, riskReason, riskScale := e.portfolioRisk.CheckPortfolioRisk(
-				c.symbol, c.sig.Direction, currentPos, cacheCopy, peak, totalEq)
+				c.symbol, c.sig.Direction, currentPos, cacheCopy, peak, totalEq, c.sig.Strategy, c.sig.Score)
 			if !allowed {
 				e.addLog(fmt.Sprintf("[组合风控] %s 拒绝: %s", c.symbol, riskReason))
 				continue
