@@ -436,7 +436,8 @@ function renderPositions() {
     if (p.tpPct) meta.push(`TP <b>${p.tpPct.toFixed(1)}%</b>`);
     if (p.trailArmed !== undefined) {
       const tm = p.trailMode ? ` ${p.trailMode}` : '';
-      meta.push(p.trailArmed ? `<span class="trail armed">TRAIL 上膛${tm}</span>` : `<span class="trail">TRAIL 待机${tm}</span>`);
+      const ta = p.trailArmPct ? ` ${p.trailArmPct}%` : '';
+      meta.push(p.trailArmed ? `<span class="trail armed">TRAIL 上膛${ta}${tm}</span>` : `<span class="trail">TRAIL 待机${ta}${tm}</span>`);
     }
     if (holdMax) meta.push(`持仓 <b>${hold}m</b> / ${holdMax}m`);
 

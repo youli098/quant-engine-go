@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"sync"
 
@@ -228,4 +229,23 @@ func trailDecideRel(side string, entry, best float64, armed bool, price, armPct,
 	}
 	lvl = entry * (1.0 - keep/100.0)
 	return lvl, price >= lvl
+}
+
+// trailModeTag 仅用于日志: 输出当前出场模式(rel30 / abs0.1), 便于从日志直接判断走的是哪条公式。
+func trailModeTag() string {
+	if on, rel := trailRelCfg(); on {
+		return fmt.Sprintf("rel%.0f", rel*100)
+	}
+	_, gap := trailCfg()
+	return fmt.Sprintf("abs%g", gap)
+}
+
+// trailArmPctOf 本仓生效的 TRAIL 启用线(仅用于面板展示): 强单档(pos.TrailArmPct>0)优先,
+// 否则回落到全局 TRAIL_ARM_PCT。与 trailStep 的取档逻辑同源, 避免面板与实盘判断不一致。
+func trailArmPctOf(p *trade.Position) float64 {
+	if p != nil && p.TrailArmPct > 0 {
+		return p.TrailArmPct
+	}
+	arm, _ := trailCfg()
+	return arm
 }
