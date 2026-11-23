@@ -80,11 +80,13 @@ func TestBackfillPendingTrades_端到端(t *testing.T) {
 		t.Fatalf("建库: %v", err)
 	}
 	defer db.Close()
-	entry := time.Date(2026, 11, 21, 12, 5, 21, 0, time.Local)
-	// 引擎实际写出的脏行: 出价 0 / 盈亏 0 / exit_time 被写成上一笔的 11:05:57
+	// [2026-11-23 修时间炸弹] 原用固定日期(2026-11-21)+time.Now()-48h 窗口, 11-23 11:05 后
+	// 脏行落出窗口 → PENDING 计数恒 0 用例恒败。改相对时刻, 语义不变(脏行 exit 仍早于 entry)。
+	entry := time.Now().Add(-55 * time.Minute).Truncate(time.Second)
+	// 引擎实际写出的脏行: 出价 0 / 盈亏 0 / exit_time 被写成上一笔(早于 entry 60 分钟)
 	if err := db.InsertTrade("SAPIEN-USDT-SWAP", "sell", 0.04224, 0, 829, 0, 0,
 		"PENDING_RECONCILE", 4, 0.0005, entry, "test", "live", "cfg",
-		time.Date(2026, 11, 21, 11, 5, 57, 0, time.Local)); err != nil {
+		entry.Add(-60*time.Minute)); err != nil {
 		t.Fatalf("插 PENDING: %v", err)
 	}
 	n, err := db.CountPendingTrades(time.Now().Add(-48 * time.Hour))
@@ -95,7 +97,7 @@ func TestBackfillPendingTrades_端到端(t *testing.T) {
 	hist := []OKXPosition{{
 		InstID: "SAPIEN-USDT-SWAP", Direction: "short", Type: "2",
 		OpenPx: 0.04224, ClosePx: 0.0418035, RealizedPnl: 3.375,
-		CTime: entry, UTime: time.Date(2026, 11, 21, 12, 8, 5, 0, time.Local),
+		CTime: entry, UTime: entry.Add(3 * time.Minute),
 	}}
 	fixed, unmatched, detail := BackfillPendingTrades(db, hist, time.Now().Add(-48*time.Hour))
 	if fixed != 1 || unmatched != 0 {
@@ -134,7 +136,7 @@ func TestBackfillPendingTrades_不重复分配(t *testing.T) {
 		t.Fatalf("建库: %v", err)
 	}
 	defer db.Close()
-	entry := time.Date(2026, 11, 21, 12, 0, 0, 0, time.Local)
+	entry := time.Now().Add(-2 * time.Hour).Truncate(time.Second) // [2026-11-23] 同上, 固定日期会随 48h 窗口失效
 	for i := 0; i < 2; i++ {
 		// 唯一指纹含 entry_time → 两行必须错开, 否则第二条会被 INSERT OR IGNORE 吞掉
 		_ = db.InsertTrade("DATA-USDT-SWAP", "sell", 0.0795781, 0, 444, 0, 0,
