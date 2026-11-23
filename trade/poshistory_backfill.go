@@ -239,3 +239,32 @@ func coerceSQLTime(v interface{}) time.Time {
 	}
 	return time.Time{}
 }
+
+// ResolveSupersededPending [2026-11-23 P0] 真账补录时把同笔 PENDING 占位行"就地升级", 不再新插一行。
+//
+// 病根: ledger_sync 的漏单补录用 UNIQUE(symbol,entry_time,exit_time,account) 指纹去重,
+// 而占位行的 exit_time 是错的(上一笔时刻) → 指纹不同 → 新插一行真账,
+// 于是同一笔留下「占位 0% + 真账」两行(实测 2026-11-23 UVXY id=1259 + id=1261):
+// 笔数虚高 1 行、统计里永久挂一个 0%。
+//
+// 匹配口径: 同合约 + 开仓价 ±1.5%(与补价同一容差) + 仍是 PENDING。命中则用真账字段覆盖它。
+func (t *TradeDB) ResolveSupersededPending(symbol string, entryPx float64, exitPx, pnl, pnlPct float64,
+	exitTime time.Time, reason string) (bool, error) {
+	if t == nil || entryPx <= 0 {
+		return false, nil
+	}
+	lo, hi := entryPx*0.985, entryPx*1.015
+	t.mu.Lock()
+	var id int64
+	err := t.db.QueryRow(`SELECT id FROM trades
+		WHERE close_reason='PENDING_RECONCILE' AND symbol=? AND entry_price BETWEEN ? AND ?
+		ORDER BY id LIMIT 1`, symbol, lo, hi).Scan(&id)
+	t.mu.Unlock()
+	if err != nil {
+		return false, nil // sql.ErrNoRows = 没有占位行, 走正常补录
+	}
+	if e := t.ResolvePending(id, exitPx, pnl, pnlPct, exitTime, reason); e != nil {
+		return false, e
+	}
+	return true, nil
+}

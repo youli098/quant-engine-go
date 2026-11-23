@@ -65,3 +65,34 @@ func TestBackfill_脏exit_time仍能补价(t *testing.T) {
 		t.Fatalf("回填结果异常: exit=%.6f reason=%q", rows[0].ExitPrice, rows[0].CloseReason)
 	}
 }
+// TestResolveSupersededPending 真账补录要把同笔占位行"就地升级", 不能新插一行(UVXY id=1259/1261)。
+func TestResolveSupersededPending(t *testing.T) {
+	db, err := NewTradeDB(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatalf("建库: %v", err)
+	}
+	defer db.Close()
+	entry := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := db.InsertTrade("UVXY-USDT-SWAP", "sell", 26.24, 0, 7.6, 0, 0,
+		"PENDING_RECONCILE", 4, 0.0005, entry, "test", "live", "cfg",
+		entry.Add(-38*time.Minute)); err != nil {
+		t.Fatalf("插 PENDING: %v", err)
+	}
+	ok, err := db.ResolveSupersededPending("UVXY-USDT-SWAP", 26.24, 25.9349, 2.1207, 1.1628,
+		entry.Add(150*time.Minute), "okx_sync")
+	if err != nil || !ok {
+		t.Fatalf("就地升级失败 ok=%v err=%v", ok, err)
+	}
+	rows, _ := db.LoadTradesForReconcile(time.Now().Add(-24*time.Hour), "live")
+	if len(rows) != 1 {
+		t.Fatalf("应只有 1 行(不许新插), 实得 %d", len(rows))
+	}
+	if rows[0].CloseReason != "okx_sync" || rows[0].ExitPrice <= 0 {
+		t.Fatalf("升级后字段异常: reason=%q exit=%.6f", rows[0].CloseReason, rows[0].ExitPrice)
+	}
+	// 无占位行时必须返回 false(走正常补录)
+	ok2, _ := db.ResolveSupersededPending("BTC-USDT-SWAP", 50000, 49000, 1, 2, time.Now(), "okx_sync")
+	if ok2 {
+		t.Fatal("无占位行却返回 true")
+	}
+}

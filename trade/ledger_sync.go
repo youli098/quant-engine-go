@@ -70,6 +70,14 @@ func SyncTradesFromOKX(t *TradeDB, okxTrades []OKXPosition, since time.Time,
 			// [P2 补录行 provenance 补全] 出身字段全部写死, 不留"像引擎写的"假象:
 			//   version/cfg_hash='okx_sync'(不占空串"未知"桶), is_system=0(导入, 非引擎自动成交),
 			//   fee=USDT 金额([P1-6] 不是费率), pnl_pct 与 pnl/价格同源同步。
+			// [2026-11-23 P0] 先看有没有同笔的 PENDING 占位行: 有就"就地升级"成真账,
+			//   否则同币同开仓价会留下「占位 0% + 真账」两行(UVXY id=1259/1261 实测)。
+			if fixed, e := t.ResolveSupersededPending(okx.InstID, okx.OpenPx,
+				okx.ClosePx, okx.RealizedPnl, pct, okx.UTime, reason); e == nil && fixed {
+				log.Printf("[真账同步] 占位行已被真账取代 %s 入%.8g (不新插, 防重复行)", okx.InstID, okx.OpenPx)
+				res.Inserted++
+				continue
+			}
 			n, ierr := t.insertRecord(tradeRecord{
 				Symbol: okx.InstID, Side: side,
 				EntryPrice: okx.OpenPx, ExitPrice: okx.ClosePx,

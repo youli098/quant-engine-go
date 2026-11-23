@@ -177,12 +177,29 @@ func runPendingBackfillOnce(tradeDB *trade.TradeDB, cfgPath string) {
 	if n == 0 {
 		return // 无待办 → 零网络开销
 	}
+	logDebug("reconcile", "[补价] 扫描开始: PENDING %d 笔", n)
 	api, err := trade.LoadOKXAPIFromConfig(cfgPath, "okx_real")
 	if err != nil {
 		logWarn("reconcile", "[补价] 加载 OKX 密钥失败: %v", err)
 		return
 	}
-	hist, err := api.FetchPositionsHistory()
+	// [2026-11-23 P0] FetchPositionsHistory 内部最多翻 500 页 × 3 次重试(30s 超时+退避),
+	//   一轮最长可达十几小时 —— 实测 22:41 首轮就陷在翻页里, 之后每 10 分钟的 tick 全被堵死,
+	//   日志一行都没有(PENDING 行永远补不上)。这里套 2 分钟硬超时, 超时放弃本轮等下轮。
+	type fetchRes struct {
+		hist []trade.OKXPosition
+		err  error
+	}
+	fch := make(chan fetchRes, 1)
+	go func() { h, e := api.FetchPositionsHistory(); fch <- fetchRes{h, e} }()
+	var hist []trade.OKXPosition
+	select {
+	case r := <-fch:
+		hist, err = r.hist, r.err
+	case <-time.After(2 * time.Minute):
+		logWarn("reconcile", "[补价] 拉 positions-history 超时(2min), 放弃本轮(下轮重试)")
+		return
+	}
 	if err != nil {
 		logWarn("reconcile", "[补价] 拉 positions-history 失败: %v", err)
 		return
