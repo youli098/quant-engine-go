@@ -1046,7 +1046,14 @@ func (e *Engine) mainLoop() {
 		// }
 		// 5m缓存每1分钟刷新（入场信号，5m K线每5分钟收一根，不能太旧）
 		// [2026-09-13 P1-1] cycle%12 -> 时间驱动(1分钟)，理由同上。
-		if time.Since(last5mRefresh) >= 1*time.Minute {
+		// [2026-11-24 A档] 收盘对齐: 原来只看"满 1 分钟", 与 :00/:05 收盘无关 →
+		//   实测到位滞后中位 44s、最坏 274s(相位决定). 现在额外在 5m 边界后 6 秒内强制触发一次
+		//   (仅当上次刷新发生在该边界之前, 保证每根 bar 收盘后立刻有人去拉)。
+		//   [修正] 主循环一轮 30-50s, "边界后 6 秒内"几乎撞不上; 改判"跨过了一个 5m 边界":
+		//   现在所在的 5m 桶 > 上次刷新所在的桶 → 立刻触发(收盘后最晚一个循环周期内必刷)。
+		nowTm := time.Now()
+		alignedDue := nowTm.Unix()/300 > last5mRefresh.Unix()/300
+		if time.Since(last5mRefresh) >= 1*time.Minute || alignedDue {
 			last5mRefresh = time.Now()
 			if atomic.CompareAndSwapInt32(&e._refreshing5m, 0, 1) {
 				go func() {

@@ -487,8 +487,10 @@ func (e *Engine) openLagFields(sym string, sigPrice, refPx float64) string {
 		barAge = float64(time.Now().UnixMilli()-(cs[len(cs)-1].Ts+5*60*1000)) / 1000
 	}
 	e._cache5mMu.RUnlock()
+	// [2026-11-24 修] _cache5mTs 存的是 Unix【秒】(refreshCacheGeneric 里 *ts = time.Now().Unix()),
+	// 原来按毫秒相减 → 日志打出 1793647626s(57年) 的垃圾值。
 	if ts := e._cache5mTs; ts > 0 {
-		cacheAge = float64(time.Now().UnixMilli()-ts) / 1000
+		cacheAge = float64(time.Now().Unix() - ts)
 	}
 	devBp := 0.0
 	if refPx > 0 {
