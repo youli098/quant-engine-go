@@ -757,8 +757,9 @@ func applyRiskConfig(cfg *config.Config) {
 	}
 	// [2026-11-24] TRAIL 出场模式: abs(绝对回撤) / rel(盈利回撤 峰值百分比)
 	if mode := os.Getenv("TRAIL_GAP_MODE"); mode == "rel" || mode == "REL" || mode == "relative" {
-		logWarn("main", "[配置] TRAIL 出场=盈利回撤: 回撤峰值浮盈的 %s%%(保留 %s%%) —— 绝对 gap %s%% 已停用; 回滚=config risk.TRAIL_GAP_MODE 改 abs",
-			os.Getenv("TRAIL_REL_GAP"), os.Getenv("TRAIL_REL_GAP"), trailGapEnv)
+		rg, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_GAP"), 64)
+		logWarn("main", "[配置] TRAIL 出场=盈利回撤: 回撤峰值浮盈的 %.0f%%(保留 %.0f%%), 绝对 gap %s%% 已停用; 回滚=config risk.TRAIL_GAP_MODE 改 abs",
+			rg*100, (1-rg)*100, trailGapEnv)
 	} else {
 		logInfo("main", "[配置] TRAIL 出场=绝对回撤 %s%% (TRAIL_GAP_MODE=%q; 盈利回撤未启用)", trailGapEnv, mode)
 	}
