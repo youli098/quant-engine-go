@@ -1167,10 +1167,11 @@ func (e *Engine) scanCycle() {
 			notional := outcome.Size * c.price * e.ctValOf(c.symbol)
 			// [2026-09-04 措辞修正] 此处是「限价单已提交」而非「已成交」——SPK 当日因此误导排查。
 			// 成交确认看后续 [OCO] 成交价= 行。
-			e.addLog(fmt.Sprintf("[下单成功] %s %s 信号价=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f (限价单, 成交与否见OCO确认)",
+			e.addLog(fmt.Sprintf("[下单成功] %s %s 信号价=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f%s (限价单, 成交与否见OCO确认)",
 				c.sig.Symbol, c.sig.Direction, c.sig.Price, outcome.Size,
 				outcome.Leverage, outcome.SLPct, notional,
-				notional/math.Max(float64(outcome.Leverage), 1)))
+				notional/math.Max(float64(outcome.Leverage), 1),
+				e.openLagFields(c.sig.Symbol, c.sig.Price, c.sig.RefPx)))
 			openedThisCycle++
 			quota.opened(c.sig.Direction) // [P1-D] 方向配额本地计数(与 openedThisCycle 同点维护)
 			e.lastOpenTime = time.Now()

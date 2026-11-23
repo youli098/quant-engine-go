@@ -471,3 +471,28 @@ func (e *Engine) checkDailyLossHalt() {
 	logWarn("engine-alert", "%s", msg)
 	e.addLog(msg) // 前端可见通道(醒目)
 }
+
+// openLagFields [2026-11-23 埋点] 开仓滞后三件套（纯日志, 不参与任何决策）。
+//
+//	滞后   = 手上这根 5m K 线【收盘】到现在多少秒 —— 直接度量"信号已经过期多久"
+//	缓存龄 = 5m 缓存上次刷新完成到现在多少秒 —— 暴露刷新节拍与收盘时刻的错位
+//	偏离   = 信号价 vs 最后已收盘 Close(RefPx), bp（空单为正=成交在更差价位）
+//
+// 与 refreshCacheGeneric 的 [5m收盘延迟] 探针配合, 可把"滞后 N 秒 → 滑点多少 bp"量化出来。
+// 缓存缺失时打 -1 便于识别（而不是假装 0 秒）。
+func (e *Engine) openLagFields(sym string, sigPrice, refPx float64) string {
+	barAge, cacheAge := -1.0, -1.0
+	e._cache5mMu.RLock()
+	if cs := e.cache5m[sym]; len(cs) > 0 {
+		barAge = float64(time.Now().UnixMilli()-(cs[len(cs)-1].Ts+5*60*1000)) / 1000
+	}
+	e._cache5mMu.RUnlock()
+	if ts := e._cache5mTs; ts > 0 {
+		cacheAge = float64(time.Now().UnixMilli()-ts) / 1000
+	}
+	devBp := 0.0
+	if refPx > 0 {
+		devBp = (sigPrice/refPx - 1) * 1e4
+	}
+	return fmt.Sprintf(" 滞后=%.0fs 缓存龄=%.0fs 偏离=%+.1fbp", barAge, cacheAge, devBp)
+}

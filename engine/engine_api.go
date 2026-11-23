@@ -16,6 +16,11 @@ import (
 	"time"
 )
 
+// [2026-11-23 观测埋点] 最近一次已回报的 5m bar 起始 ts(ms)。
+// 用途: refreshCacheGeneric 每轮都能看到同一根 bar, 只在"出现新 bar"时打一行延迟探针,
+// 把「K线收盘 → 真正进缓存」的滞后量化出来(约 1 行/5 分钟, 不刷屏)。
+var _last5mBarTs int64
+
 func (e *Engine) addLog(msg string) {
 	log.Printf("[引擎] %s", msg) // 直接调 log.Printf, 不走 logf 的 _logMu (避免死锁)
 	e.mu.Lock()
@@ -156,6 +161,7 @@ const minBars5mForLong = 1200
 
 // refreshCacheGeneric 通用K线缓存刷新（5m/1H/4H共用，避免3份重复代码）
 func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle, mu *sync.RWMutex, ts *int64) {
+	t0 := time.Now() // [2026-11-23 观测] 本轮耗时, 供 5m 收盘延迟探针使用
 	defer func() {
 		if r := recover(); r != nil {
 			logError("engine-api", "[%s缓存刷新PANIC] %v", bar, r)
@@ -292,6 +298,24 @@ func (e *Engine) refreshCacheGeneric(bar string, target map[string][]okx.Candle,
 	}
 	mu.Unlock()
 	*ts = time.Now().Unix()
+	// [2026-11-23 观测埋点] 「5m K线收盘 → 真正进缓存」的滞后探针(纯日志, 不参与决策)。
+	//   取本轮拉到的最大 bar 起始 ts, 其应收盘时刻 = ts+5min; 与当前时刻相减就是真实滞后。
+	//   只在出现新 bar 时报一行(约 1 行/5 分钟), 配合 [下单成功] 的 滞后=/缓存龄= 字段,
+	//   可把「滞后 N 秒 → 滑点多少 bp」量化出来。根因: 刷新触发是"满 1 分钟", 与 :00/:05 收盘时刻无关,
+	//   且一轮全量 1.5-3 分钟、CAS 失败即丢轮, 导致收盘后 1.5-3 分钟数据才可用。
+	if bar == "5m" && len(temp) > 0 {
+		var maxTs int64
+		for _, cs := range temp {
+			if n := len(cs); n > 0 && cs[n-1].Ts > maxTs {
+				maxTs = cs[n-1].Ts
+			}
+		}
+		if maxTs > 0 && atomic.SwapInt64(&_last5mBarTs, maxTs) != maxTs {
+			lagS := float64(time.Now().UnixMilli()-(maxTs+5*60*1000)) / 1000
+			logInfo("engine-api", "[5m收盘延迟] 新bar=%s 入缓存滞后=%.0fs 本轮=%d币 耗时=%.0fs",
+				time.UnixMilli(maxTs).Format("15:04"), lagS, count, time.Since(t0).Seconds())
+		}
+	}
 	if failCnt > 0 {
 		// [P2-13] 一条/轮汇总, 不刷屏
 		logWarn("engine-api", "[%s缓存刷新] %d/%d 个币拉取失败或为空(首例: %s)", bar, failCnt, len(syms), firstFail)
