@@ -340,7 +340,9 @@ func NewClient(apiKey, secretKey, passphrase, proxyURL string) *Client {
 	//   代码曾写成 100ms（=20/s 满速），而注释的根治推导是 120ms（2秒窗口 2+16=18<20）。
 	//   100ms + 突发容量2 = 每个完整2秒窗口最多 2+20=22 > 20，满载扫描时 50011 会回来。
 	//   代价是公开类吞吐降 17%（419币×5页 5m 回填约 210s→175s 的 1.2 倍），换限流稳定。
-	startBucket(publicCh, 120*time.Millisecond)
+	// [2026-11-24] 120ms(8.3/s) → 80ms(12.5/s): OKX candles 官方限速 40次/2秒=20/s,
+	//   原值只用了 40%, 415 币单轮 84-90s 的瓶颈之一。12.5/s 仍只有官方 62%, 留出 books/tickers 余量。
+	startBucket(publicCh, 80*time.Millisecond)
 	return &Client{
 		apiKey:      apiKey,
 		secretKey:   secretKey,
