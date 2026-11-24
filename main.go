@@ -766,7 +766,7 @@ func applyRiskConfig(cfg *config.Config) {
 	// [2026-11-24] 并行影子: 实盘每开一仓, 同时按同一笔真实下单参数建一个影子仓,
 	//   用于同期对照「引擎 WS 判定 vs OKX OCO(mark)」。默认关。
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv("SHADOW_PARALLEL"))); v == "1" || v == "true" || v == "yes" {
-		logWarn("main", "[配置] 并行影子=启用: 实盘开仓后额外建独立影子仓(不占床位/不碰资金), 仅供 WS-vs-OCO 出场对照; 关闭=config risk.SHADOW_PARALLEL 置 0")
+		logWarn("main", "[配置] 并行影子=启用: 影子用【自己的 4 床独立扫描】(同一信号流/同一配置/同一时段), 只写本地表不碰资金不下单 —— 用于把「影子止损率 vs 实盘止损率」拆成选单差异+出场差异(OKX OCO mark vs 引擎 WS last); 关闭=config risk.SHADOW_PARALLEL 置 0")
 	} else {
 		logInfo("main", "[配置] 并行影子=关闭 (SHADOW_PARALLEL=%q)", v)
 	}
