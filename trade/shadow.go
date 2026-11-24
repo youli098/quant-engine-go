@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,13 @@ const shadowSlipPct = 0.003 // 止损穿仓 0.3pp(与回测/实盘同口径)
 
 // OpenShadowPosition 影子开仓(不入交易所, 只写本地表占床)。
 // 入参全部来自引擎扫描时点: 与真开仓同一批值(price=当时参考价, slPct/tpPct=已过地板/帽钳的终值)。
+// shadowParallelOn 并行影子开关(trade 侧读同一个 env, 与 engine.shadowParallel 同源)。
+// 用于决定"实盘模式下是否也恢复/驱动影子仓"。
+func shadowParallelOn() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("SHADOW_PARALLEL")))
+	return v == "1" || v == "true" || v == "yes"
+}
+
 func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, tpPct float64, lever, holdMin int, lossExtend bool, trailArmPct float64) error {
 	if symbol == "" || size <= 0 || price <= 0 || slPct <= 0 {
 		return fmt.Errorf("影子开仓参数非法: %s size=%g px=%g sl=%g", symbol, size, price, slPct)
@@ -459,7 +467,11 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 	//   ②监控/超时平仓/保护单会拿这些仓位去对交易所发真单(OKX 上根本没有)
 	//   ③止损/止盈触发时按影子规则平一个不存在的仓
 	//   影子仓只应在观察模式存在 → 加观察模式前置条件。
-	if !e.shadowPosRestored && observeOnly.Load() {
+	// [2026-11-24 并行影子] 恢复条件从"仅观察模式"放宽到"观察模式 或 并行影子开启":
+	//   11-19 那条 P0(实盘不得装回影子仓)是因为当时影子仓会塞进 e.positions(实盘表), 会占床/发真单;
+	//   分表后影子仓只写 e.shadowPos, 恢复安全。不恢复的后果实测: 每次重启影子持仓清零,
+	//   该笔盈亏永远不入账 —— 对照实验直接废掉。
+	if !e.shadowPosRestored && (observeOnly.Load() || shadowParallelOn()) {
 		e.shadowPosRestored = true
 		if b, err := os.ReadFile(e.shadowStatePath()); err == nil {
 			var st shadowStateJSON

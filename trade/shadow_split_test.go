@@ -1,6 +1,8 @@
 package trade
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -70,5 +72,49 @@ func TestShadowNotCountedInLiveExposure(t *testing.T) {
 	// 实盘仓: 10×100×1/10 = 100U。影子若被计入会多出 ~100U 或 999U。
 	if used > 150 {
 		t.Fatalf("实盘敞口被影子污染: used=%.1f, 期望≈100(只算实盘仓)", used)
+	}
+}
+
+// TestShadowRestoreInParallelMode [2026-11-24] 并行影子模式下影子仓必须跨重启恢复。
+//
+// 实测事故: 15:13 重启后影子持仓从 1 变 0 —— 恢复条件原本是 `observeOnly.Load()`,
+// 实盘模式永远不恢复。后果是每次部署都把影子样本清零, 对照实验永远攒不到 30 笔。
+// 分表后恢复只写 e.shadowPos(不会塞进实盘表), 所以放宽条件是安全的。
+func TestShadowRestoreInParallelMode(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SHADOW_STATE_DIR", dir)
+	t.Setenv("SHADOW_PARALLEL", "1")
+	SetObserveOnly(false) // 实盘模式
+	defer SetObserveOnly(false)
+
+	// 造一个带 1 个影子仓的状态文件
+	st := `{"startEquity":1000,"equity":1000,"peak":1000,"marginUsed":50,"closed":0,"pnlSum":0,"wins":0,"winGross":0,"lossGross":0,
+	"positions":[{"symbol":"P-USDT-SWAP","side":"sell","entry":100,"size":1,"ctVal":1,"sl":112,"tp":76,"margin":50,"lev":4,"holdMin":360,"filledAt":1700000000}]}`
+	if err := os.WriteFile(filepath.Join(dir, "shadow_state.live.json"), []byte(st), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := NewExecutor(nil, 4, 0.0005, 12, 72, 360, 360, 1.5)
+	e.mu.Lock()
+	e.shadowAcctLocked() // 触发懒加载恢复
+	n := len(e.shadowPos)
+	_, liveN := len(e.positions), len(e.positions)
+	e.mu.Unlock()
+
+	if n != 1 {
+		t.Fatalf("并行影子模式下应恢复 1 个影子仓, 实际 %d —— 重启会把样本清零", n)
+	}
+	if liveN != 0 {
+		t.Fatalf("影子仓不得出现在实盘表, 实际 %d", liveN)
+	}
+
+	// 关掉开关时必须仍然不恢复(保留 11-19 的原语义)
+	t.Setenv("SHADOW_PARALLEL", "0")
+	e2 := NewExecutor(nil, 4, 0.0005, 12, 72, 360, 360, 1.5)
+	e2.mu.Lock()
+	e2.shadowAcctLocked()
+	n2 := len(e2.shadowPos)
+	e2.mu.Unlock()
+	if n2 != 0 {
+		t.Fatalf("未开并行影子时不应恢复(实盘模式原语义), 实际 %d", n2)
 	}
 }
