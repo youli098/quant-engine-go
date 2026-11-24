@@ -34,14 +34,20 @@ func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
 	posx := envFloat("POSX", 0.698)
 	riskPct := envFloat("RISK_PCT", 0.144)
 	capX := envFloat("NOTIONAL_CAP", 0.70)
+	// [2026-11-24] 入口一行诊断: 没有它, "影子满仓不开仓"只能靠猜(实测首版上产后 4/4 满仓、
+	//   有候选、零 [并行影子] 行, 完全看不出卡在哪一步)。
+	e.addLog(fmt.Sprintf("[并行影子·满仓] 候选%d个 影子权益$%.0f 公式 POSX=%.3f RISK=%.3f CAP=%.2f",
+		len(cands), eq, posx, riskPct, capX))
 	for _, c := range cands {
 		sl := c.sig.SLPct
 		if sl <= 0 || c.price <= 0 {
+			e.addLog(fmt.Sprintf("[并行影子跳过] %s SL=%.2f%% price=%.8g (几何非法)", c.symbol, sl, c.price))
 			continue
 		}
 		frac := math.Min(posx, math.Min(riskPct/((sl/100)*1.5), capX))
 		ctv := e.ctValOf(c.symbol)
 		if ctv <= 0 {
+			e.addLog(fmt.Sprintf("[并行影子跳过] %s ctVal=%.6g (合约规格缺失)", c.symbol, ctv))
 			continue
 		}
 		notional := eq * frac
@@ -49,6 +55,7 @@ func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
 		lot := e.lotSzOf(c.symbol)
 		size = alignOrderSize(size, lot)
 		if size <= 0 {
+			e.addLog(fmt.Sprintf("[并行影子跳过] %s 算不出张数 raw=%.6g lot=%.6g notional=%.2f", c.symbol, notional/(c.price*ctv), lot, notional))
 			continue
 		}
 		holdMin := c.sig.HoldMin
