@@ -43,7 +43,12 @@ const (
 	sqRatioOn       = 0.65    // 主动买量占比阈值(仅用于日志标记/持续计时)
 	sqTickMs        = 5_000   // 持仓评估间隔
 	sqResubMs       = 30_000  // 订阅集刷新间隔
-	sqSnapMs        = 300_000 // 快照行间隔(无门槛, 提供对照组)
+	sqSnapMs        = 60_000  // 快照行间隔(无门槛, 提供对照组)
+	// [2026-11-24] 5min -> 1min: 实测瀑布/挤空事件只有 1-2 分钟
+	//   (01:39 $62k、01:40 $198k 两分钟砸 3.6%), 5 分钟快照漏掉 60-80% 的事件。
+	sqBurstMult = 10.0     // 爆量判定: 60s 成交额 >= 基准的 N 倍
+	sqBurstMin  = 20_000.0 // 爆量判定: 且绝对值 >= 该金额(滤掉死盘)
+	sqBurstCdMs = 60_000   // 同币爆量行最小间隔(防每次 tick 刷屏)
 )
 
 type sqTrade struct {
@@ -66,9 +71,10 @@ type squeezeMon struct {
 	books map[string]*sqBook
 	subs  map[string]bool
 
-	logged   map[string]map[int]bool // symbol -> 已记录的浮亏档位(绝对值, 如 3 表示 -3%)
-	lastSnap map[string]int64        // symbol -> 上次快照时刻(ms), 每仓独立计时
-	since    map[string]int64        // symbol -> 买量占比首次超阈值的毫秒时刻
+	logged    map[string]map[int]bool // symbol -> 已记录的浮亏档位(绝对值, 如 3 表示 -3%)
+	lastSnap  map[string]int64        // symbol -> 上次快照时刻(ms), 每仓独立计时
+	lastBurst map[string]int64        // symbol -> 上次爆量行时刻(ms), 冷却用
+	since     map[string]int64        // symbol -> 买量占比首次超阈值的毫秒时刻
 
 	csvMu sync.Mutex
 	csv   *os.File
@@ -89,13 +95,14 @@ func sqCSVPath() string {
 
 func newSqueezeMon(e *Engine, proxyURL string) *squeezeMon {
 	s := &squeezeMon{
-		e:        e,
-		proxy:    proxyURL,
-		books:    make(map[string]*sqBook),
-		subs:     make(map[string]bool),
-		logged:   make(map[string]map[int]bool),
-		lastSnap: make(map[string]int64),
-		since:    make(map[string]int64),
+		e:         e,
+		proxy:     proxyURL,
+		books:     make(map[string]*sqBook),
+		subs:      make(map[string]bool),
+		logged:    make(map[string]map[int]bool),
+		lastSnap:  make(map[string]int64),
+		lastBurst: make(map[string]int64),
+		since:     make(map[string]int64),
 	}
 	if f, err := os.OpenFile(sqCSVPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.csv = f
@@ -307,9 +314,10 @@ func (s *squeezeMon) onMessage(raw []byte) {
 // stats 计算 60s 窗口买量占比与笔速, 以及 60~120s 基线笔速。调用方需持锁。
 // 同时返回成交笔数 n 与成交额 turnover —— 薄盘币(每分钟几笔)的"买量占比 1.00"毫无意义,
 // 实测 PROS 20:52:53 就是 9 笔/60s 却显示占比 1.0000。
-func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, n int, turnover float64, ok bool) {
+func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, n int, turnover, baseTurnover float64, ok bool) {
 	var buy, sell float64
 	var bn int
+	var baseTurn float64
 	for i := len(b.trades) - 1; i >= 0; i-- {
 		age := now - b.trades[i].tsMs
 		if age > sqBaseMs {
@@ -326,11 +334,12 @@ func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, n int, turn
 			n++
 		} else {
 			bn++
+			baseTurn += b.trades[i].usd
 		}
 	}
 	tot := buy + sell
 	if tot <= 0 {
-		return 0, 0, 0, n, tot, false
+		return 0, 0, 0, n, tot, baseTurn, false
 	}
 	// [2026-11-24] 占比/笔速**始终**按真实值返回, ok 只表示"是否达到事件行门槛"。
 	//   旧实现未达门槛时返回 0 占比 —— 快照行要的正是"没达门槛时的真实占比",
@@ -339,7 +348,7 @@ func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, n int, turn
 	rate = float64(n) / 60.0
 	baseRate = float64(bn) / 60.0
 	ok = tot >= 500 && n >= 10 // 最小活跃度: 薄盘噪音不写事件行
-	return buyRatio, rate, baseRate, n, tot, ok
+	return buyRatio, rate, baseRate, n, tot, baseTurn, ok
 }
 
 func (s *squeezeMon) tickLoop() {
@@ -404,7 +413,7 @@ func (s *squeezeMon) tick() {
 		//   同时能回答"死盘持仓是否必然超时": 实测 EWT 每分 4 笔 $35, 120 分钟只走 0.79%。
 		if now-s.lastSnap[p.sym] >= sqSnapMs {
 			s.lastSnap[p.sym] = now
-			r2, rt2, b2, n2, t2, _ := bk.stats(now)
+			r2, rt2, b2, n2, t2, _, _ := bk.stats(now)
 			m2 := 0.0
 			if b2 > 0 {
 				m2 = rt2 / b2
@@ -416,6 +425,27 @@ func (s *squeezeMon) tick() {
 			s.e.addLog(fmt.Sprintf("[挤空快照] %s %s 浮亏%.1f%% 买量占比%.2f 笔数%d 成交额$%.0f 笔速%.1f/s 现价%.6g",
 				p.sym, tag, pnl, ratioOut, n2, t2, rt2, px))
 			s.writeCSV(now, p.sym, tag, "snap", pnl, ratioOut, rt2, b2, m2, 0, px, n2, t2)
+		}
+
+		// [2026-11-24 爆量事件] 与"浮亏跨档"事件对称: 捕捉"成交额突然放大"这一类。
+		//   实测 01:40 那根 1m K 线成交额 $198k = 平时 20-60 倍, 价格 2 分钟砸 3.6%;
+		//   挤空(21:49)则是 $114k + 买盘主导。两者都是"爆量", 方向由 buy_ratio 区分。
+		//   这类事件平均只持续 1-2 分钟, 5 分钟快照会漏, 所以单独记一行。
+		{
+			r3, rt3, b3, n3, t3, bt3, _ := bk.stats(now)
+			if bt3 > 0 && t3 >= sqBurstMin && t3 >= bt3*sqBurstMult &&
+				now-s.lastBurst[p.sym] >= sqBurstCdMs {
+				s.lastBurst[p.sym] = now
+				dir := "均衡"
+				if r3 >= 0.65 {
+					dir = "买盘主导(挤空型)"
+				} else if r3 <= 0.35 {
+					dir = "卖盘主导(瀑布型)"
+				}
+				s.e.addLog(fmt.Sprintf("[挤空爆量] %s %s 浮亏%.1f%% 占比%.2f %s 成交额$%.0f(基准$%.0f x%.1f) 笔数%d 现价%.6g",
+					p.sym, tag, pnl, r3, dir, t3, bt3, safeDiv(t3, bt3), n3, px))
+				s.writeCSV(now, p.sym, tag, "burst", pnl, r3, rt3, b3, safeDiv(rt3, b3), 0, px, n3, t3)
+			}
 		}
 
 		if pnl > -3.0 {
@@ -434,7 +464,7 @@ func (s *squeezeMon) tick() {
 			continue
 		}
 
-		ratio, rate, base, ntrades, turnover, ok := bk.stats(now)
+		ratio, rate, base, ntrades, turnover, _, ok := bk.stats(now)
 		if !ok {
 			continue // 薄盘/样本不足: 不记, 也不占档位(下一个 tick 还能补记)
 		}
@@ -470,4 +500,12 @@ func (s *squeezeMon) writeCSV(ts int64, sym, tag, kind string, pnl, ratio, rate,
 	fmt.Fprintf(s.csv, "%d,%s,%s,%s,%.3f,%.4f,%.3f,%.3f,%.2f,%.0f,%.8g,%d,%.0f\n",
 		ts, sym, tag, kind, pnl, ratio, rate, base, mult, sustained, price, ntrades, turnover)
 	s.csv.Sync()
+}
+
+// safeDiv 除法保护: 分母 <=0 时返回 0(爆量行的倍数用)。
+func safeDiv(a, b float64) float64 {
+	if b <= 0 {
+		return 0
+	}
+	return a / b
 }

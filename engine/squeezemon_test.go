@@ -38,7 +38,7 @@ func mkTrades(now int64) []sqTrade {
 func TestSqBookStatsWindow(t *testing.T) {
 	now := int64(1_700_000_000_000)
 	b := &sqBook{trades: mkTrades(now)}
-	ratio, rate, base, n, turnover, ok := b.stats(now)
+	ratio, rate, base, n, turnover, _, ok := b.stats(now)
 	if !ok {
 		t.Fatalf("应有足够样本(10 笔 / 1000U)")
 	}
@@ -71,7 +71,7 @@ func TestSqBookStatsThinMarket(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		few = append(few, sqTrade{tsMs: now - int64(i+1)*3000, buy: true, usd: 100, px: 1})
 	}
-	if r, _, _, _, _, ok := (&sqBook{trades: few}).stats(now); ok {
+	if r, _, _, _, _, _, ok := (&sqBook{trades: few}).stats(now); ok {
 		t.Errorf("9 笔(<10) 应被拒绝")
 	} else if r <= 0 {
 		t.Errorf("薄盘也必须返回真实占比(全买应为 1.0), 不能抹成 %.2f —— 快照行要的就是这个值", r)
@@ -81,11 +81,11 @@ func TestSqBookStatsThinMarket(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		tiny = append(tiny, sqTrade{tsMs: now - int64(i+1)*3000, buy: true, usd: 10, px: 1})
 	}
-	if _, _, _, _, _, ok := (&sqBook{trades: tiny}).stats(now); ok {
+	if _, _, _, _, _, _, ok := (&sqBook{trades: tiny}).stats(now); ok {
 		t.Errorf("12 笔但只 120U(<500) 应被拒绝")
 	}
 	// 空簿
-	if _, _, _, _, _, ok := (&sqBook{}).stats(now); ok {
+	if _, _, _, _, _, _, ok := (&sqBook{}).stats(now); ok {
 		t.Errorf("空簿应被拒绝")
 	}
 }
@@ -97,7 +97,7 @@ func TestSqBookStatsOutOfOrder(t *testing.T) {
 	now := int64(1_700_000_000_000)
 	tr := mkTrades(now)
 	tr = append(tr, sqTrade{tsMs: now - 400_000, buy: true, usd: 999, px: 1}) // 乱序极旧单压队尾
-	ratio, _, _, n, _, ok := (&sqBook{trades: tr}).stats(now)
+	ratio, _, _, n, _, _, ok := (&sqBook{trades: tr}).stats(now)
 	if !ok {
 		t.Fatalf("乱序旧成交不应让整窗失效")
 	}
@@ -265,5 +265,44 @@ func TestCSVHeaderMatchesWriter(t *testing.T) {
 `)]
 	if got := len(strings.Split(hdr, ",")); got != 13 {
 		t.Errorf("表头列数 = %d, 期望 13: %s", got, hdr)
+	}
+}
+
+// TestSqueezeBurstBeforeThreshold 爆量事件必须也记录在 −3% 门槛之前。
+//
+//	理由同快照: 01:40 那根 $198k 的瀑布发生在浮亏 −8% 附近, 但挤空(价格涨)时浮亏可能
+//	还没到 3%, 若爆量行被门槛挡住就漏掉了"上涨方向的爆量"。
+func TestSqueezeBurstBeforeThreshold(t *testing.T) {
+	b, err := os.ReadFile("squeezemon.go")
+	if err != nil {
+		t.Fatalf("读 squeezemon.go: %v", err)
+	}
+	src := string(b)
+	iBurst := strings.Index(src, `"burst"`)
+	iThresh := strings.Index(src, "if pnl > -3.0 {")
+	if iBurst < 0 {
+		t.Fatalf("找不到爆量写入点(\"burst\")")
+	}
+	if iBurst > iThresh {
+		t.Errorf("爆量行在 −3%% 门槛之后 —— 上涨方向的爆量会被漏掉")
+	}
+	if !strings.Contains(src, "sqBurstMult") || !strings.Contains(src, "sqBurstMin") {
+		t.Errorf("缺少爆量判定参数(倍数/绝对额)")
+	}
+	if !strings.Contains(src, "sqBurstCdMs") {
+		t.Errorf("缺少爆量冷却 —— 爆发期间每 5 秒一行会刷屏")
+	}
+}
+
+// TestSafeDiv 除法保护: 基准为零时不能产生 Inf/NaN(会污染 CSV)。
+func TestSafeDiv(t *testing.T) {
+	if v := safeDiv(100, 0); v != 0 {
+		t.Errorf("safeDiv(100,0) = %v, 期望 0", v)
+	}
+	if v := safeDiv(100, -1); v != 0 {
+		t.Errorf("safeDiv(100,-1) = %v, 期望 0", v)
+	}
+	if v := safeDiv(100, 50); v != 2 {
+		t.Errorf("safeDiv(100,50) = %v, 期望 2", v)
 	}
 }
