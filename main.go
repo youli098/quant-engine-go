@@ -457,6 +457,9 @@ func main() {
 	})
 	engine.StartReconcileHook(eng, tradeDB, exeRelative("config.json"))  // [P0-1] 每24h自动对账(只读+只告警, 绝不自动动作)
 	engine.StartPendingBackfillHook(tradeDB, exeRelative("config.json")) // [2026-11-21 P0] 每10min补价 PENDING_RECONCILE(fills 落库延迟导致)
+	// [2026-11-24] 挤空监测器: 纯观测(独立 WS + 只读持仓), env SQUEEZE_MON=1 才启动。
+	//   不改任何交易逻辑; WS 断开只打 WARN, 与 ws_manager 完全隔离。
+	engine.StartSqueezeMonitor(eng, cfg.Proxy)
 
 	// 启动价格广播到前端WS（独立于引擎）
 	go func() {
