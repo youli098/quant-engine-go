@@ -9,6 +9,7 @@ const $ = (id) => document.getElementById(id);
 const state = {
   running: null,
   observe: null,
+  shadowParallel: false,   // [2026-11-24] 并行影子开关(来自 /api/positions)
   mode: '—',
   shadow: null,       // /api/shadow 或日志回退
   status: null,
@@ -235,6 +236,7 @@ function renderHeader() {
   const o = $('badgeObserve');
   if (state.observe === null) { o.className = 'badge ghost'; o.textContent = '—'; }
   else if (state.observe) { o.className = 'badge obs'; o.textContent = '观察模式 · 不下单'; }
+  else if (state.shadowParallel) { o.className = 'badge live'; o.textContent = '实盘 · 真单 + 影子并行'; o.title = '每开一仓同时建一个独立影子仓(不占床位/不碰钱), 用于 WS 判定 vs OKX OCO 的出场对照'; }
   else { o.className = 'badge live'; o.textContent = '实盘 · 真单'; }
 
   const a = $('badgeAcct');
@@ -776,6 +778,7 @@ async function refreshFast() {
       state.reportFailN = 0;
       state.shadow = rep.shadow || state.shadow;
       state.observe = !!rep.observeOnly;
+      state.shadowParallel = !!rep.shadowParallel;   // [2026-11-24] 实盘+影子并行
       // [2026-11-20] 首帧时序: report 没到之前 curView() 默认 shadow, 「最近成交」表头会先写
       //   "影子 0 笔" 再等 10s 的 refreshSlow 才纠正。拿到真实 observeOnly 后立刻同步视图与表头。
       if (!state.viewSynced) {

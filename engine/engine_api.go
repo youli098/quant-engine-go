@@ -909,6 +909,9 @@ func (e *Engine) PositionsReportJSON() map[string]interface{} {
 
 	out["positions"] = views
 	out["realUnrealized"] = realFloat
+	// [2026-11-24] 并行影子开关: 面板据此显示「实盘 + 影子并行」徽标。
+	//   语义 = 实盘每开一仓同时建一个独立影子仓(不占床位/不碰钱)做 WS-vs-OCO 对照。
+	out["shadowParallel"] = shadowParallel()
 
 	// 影子账户汇总(与 [影子账户] 日志行、/api/shadow 同源)
 	sr := e.executor.ShadowSnapshot(px)
