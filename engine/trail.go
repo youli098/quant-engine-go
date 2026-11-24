@@ -131,7 +131,20 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	justArmed = newArmed && !pos.TrailArmed
 	best := newBest
 	armed := newArmed
-	e.executor.UpdatePositionField(pos.Symbol, func(p *trade.Position) {
+	// [2026-11-24 必修] 必须按 pos.Shadow 分派写回的表。
+	//
+	//	分表后 e.positions 只装实盘仓、影子在 e.shadowPos; UpdatePositionField 只查 e.positions,
+	//	于是影子的 TrailBest/TrailArmed **从来没写进去过** —— 每次调用都从 TrailBest=0 重算,
+	//	面板/API 上四个影子仓全是 trailBest=0 / trailArmed=false, TRAIL 全程待机, 只能靠 SL/超时出场。
+	//	实测(2026-11-24 18:54) FLNC 峰值 +4.63%(启动线 2.5%)、ROK +3.70%、BOT +2.85%、POET +1.33%,
+	//	四个仓全部未武装。历史 270 笔"影子TRAIL"能工作, 是因为分表(11-24)前影子仓还在 e.positions。
+	//	注意本函数第 151 行落盘分支早已判过 pos.Shadow(SaveShadowPosState) —— 内存写入漏了, 落盘分支却写了,
+	//	属于同一处改动只做了一半。
+	upd := e.executor.UpdatePositionField
+	if pos.Shadow {
+		upd = e.executor.UpdateShadowPositionField
+	}
+	upd(pos.Symbol, func(p *trade.Position) {
 		// [2026-11-20 P1-7 单调守卫] trailStep 的读-算-写非原子: 并发路径(WS 多 worker +
 		// 30s 轮询)用陈旧副本算出的 best 无条件写回会把累计最优价回退 → lvl 倒退
 		// → 追踪止损该平不平, 错误值还会落盘。只允许向更优方向推进(空=更低, 多=更高)。
