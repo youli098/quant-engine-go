@@ -187,7 +187,13 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 	// 创新高且比上次落盘值高 >=0.1pp 才写盘 —— WS 每秒多次, 不节流会打爆磁盘。
 	highUpdated := false
 	highNew := 0.0
-	e.executor.UpdatePositionField(pos.Symbol, func(p *trade.Position) {
+	// [2026-11-24] 影子仓走 shadowPos 表 —— UpdatePositionField 只查 e.positions,
+	//   不分表前影子仓和实盘同表所以能用; 分表后不分派 = 影子 HighestPnl 恒 0(实测三笔全 0.00%)。
+	upd := e.executor.UpdatePositionField
+	if pos.Shadow {
+		upd = e.executor.UpdateShadowPositionField
+	}
+	upd(pos.Symbol, func(p *trade.Position) {
 		pnlPct := trailPnl * 100
 		if pnlPct > p.HighestPnl {
 			p.HighestPnl = pnlPct
@@ -195,7 +201,8 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 			highNew = pnlPct
 		}
 	})
-	if highUpdated && e.executor != nil && highNew-pos.HighestPnl >= 0.1 {
+	// SaveHighestPnl 写的是实盘 pos_stops 文件, 影子不写(影子状态随 shadow_state 落盘)。
+	if highUpdated && e.executor != nil && !pos.Shadow && highNew-pos.HighestPnl >= 0.1 {
 		e.executor.SaveHighestPnl(pos.Symbol, highNew)
 	}
 

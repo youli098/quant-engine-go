@@ -72,9 +72,9 @@ type Executor struct {
 	//   e.cooldowns(30min 冷却) / e.lossStreak(连亏2笔→24h) / e.coinDayLoss(日内亏损闸) / e.recentPnl(动态空闸),
 	//   等于影子亏两笔就能把一枚币给实盘封 24 小时。并行影子必须完全隔离。
 	shadowCooldowns map[string]time.Time
-	cooldowns      map[string]time.Time // 冷却计时
-	lossStreak     map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
-	recentPnl      []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
+	cooldowns       map[string]time.Time // 冷却计时
+	lossStreak      map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
+	recentPnl       []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
 	// [10-22 招二形态闸] 各币当日(CST自然日)累计已实现亏损(U, 只累负, 盈利不清零)。
 	//   longRegimeGate 用 SymDayLossU[sym]/Equity 判"该币今天已经亏掉多少个点权益"。
 	//   日期按 CST 切换时整表重置; nil = 当日无平仓。
@@ -5030,6 +5030,19 @@ func (e *Executor) UpdatePositionField(symbol string, fn func(*Position)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if pos, ok := e.positions[symbol]; ok {
+		fn(pos)
+	}
+}
+
+// UpdateShadowPositionField [2026-11-24] 影子仓版的 UpdatePositionField。
+//
+//	分表后 e.positions 只装实盘仓, 影子在 e.shadowPos —— 原 UpdatePositionField 只查实盘表,
+//	影子循环(engine_price.go 调 checkPositionPriceEx)写 HighestPnl 时全部落空,
+//	于是影子的「最高浮盈」在面板/监控行恒为 0.00%(用户 2026-11-24 看到: 三笔全 0.00% 但现价是正的)。
+func (e *Executor) UpdateShadowPositionField(symbol string, fn func(*Position)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if pos, ok := e.shadowPos[symbol]; ok {
 		fn(pos)
 	}
 }
