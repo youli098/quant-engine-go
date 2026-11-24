@@ -1033,6 +1033,32 @@ func (e *Engine) scanCycle() {
 			}
 		}
 
+		// [2026-11-24 并行影子·独立扫描] 实盘照跑的同时, 让影子用【自己的 4 床】独立开仓:
+		//   同一份信号流、同一份配置(rel30 + 止损帽)、同一段时间, 但床位占用与出场判定各自独立。
+		//   目的: 把「影子止损率 4.6% vs 实盘 8.9%」的差异拆成两部分 ——
+		//     (a) 选单差异: 实盘满仓漏掉的信号影子会做(回测里 OKTA/AI#2 就是这么分叉的);
+		//     (b) 出场差异: 实盘 OKX OCO(mark)+真实成交 vs 影子引擎 WS(last)+理论价。
+		//   位置铁律: 必须在 observe 分支【之前】、在实盘下单【之前】。
+		//     放在实盘下单成功之后 = 复制实盘 = 两者只差出场源, 等同没有对照价值(用户 2026-11-24 指出)。
+		if shadowParallel() && !trade.IsObserveOnly() {
+			sHold := c.sig.HoldMin
+			if sHold <= 0 {
+				sHold = 360
+				if c.sig.Direction == "buy" {
+					sHold = 180
+				}
+			}
+			if err := e.executor.OpenShadowPosition(c.symbol, c.sig.Direction, size, c.price,
+				c.sig.SLPct, c.sig.TPPct, lever, sHold, c.sig.LossExtend,
+				trade.TrailArmForScore(c.sig.Strategy, c.sig.Score)); err != nil {
+				e.addLog(fmt.Sprintf("[并行影子跳过] %s %v", c.symbol, err))
+			} else {
+				sn, sp, spf, swr := e.executor.ShadowStats()
+				e.addLog(fmt.Sprintf("[并行影子] %s %s 张数=%g 入=%.8g SL=%.2f%% (独立床位, 累计%d笔 %+.1f%% PF%.2f 胜率%.0f%%)",
+					c.symbol, c.sig.Direction, size, c.price, c.sig.SLPct, sn, sp, spf, swr*100))
+			}
+		}
+
 		// [2026-10-24 观察模式] 所有闸(含槽位复检)已通过 → 只打绿圆圈日志, 不真开仓。
 		//   语义: 能走到这里 = 该币满足全部开仓条件(信号/分侧/时段/踩踏/灾难/贴顶/ATS/组合风控/槽位)。
 		if trade.IsObserveOnly() {
@@ -1196,32 +1222,6 @@ func (e *Engine) scanCycle() {
 				outcome.Leverage, outcome.SLPct, notional,
 				notional/math.Max(float64(outcome.Leverage), 1),
 				e.openLagFields(c.sig.Symbol, c.sig.Price, c.sig.RefPx)))
-			// [2026-11-24 并行影子] 实盘照常下单; 同时按【真实下单参数】建一个独立影子仓。
-			//   目的: 同期对照「引擎 WS 判定 vs OKX OCO(mark)」的出场差异。
-			//   背景: 11-19 切实盘后 observe_only 与影子互斥 → 实盘模式下 OpenShadowPosition 走不到,
-			//   于是「影子止损率 4.6% vs 实盘 8.9%」跨了两段不同行情 + 两种 TRAIL 模式(abs vs rel30),
-			//   无法归因。本分支只写本地影子表: 不占实盘床位、不碰资金、不参与任何交易决策;
-			//   出场由 CheckShadowPositions(每 ~2s, 见 CheckNakedPositions 首行)按 SL/TP/TRAIL 结算。
-			//   开关 config risk.SHADOW_PARALLEL=1, 默认关 = 零行为变化。
-			//   [为什么用 outcome 而不是 c.sig 的意图值] 实盘会被降档/lotSz 对齐/强平线夹取,
-			//   影子必须复制"实际生效"的张数与止损, 否则两边几何不同, 对照失去意义。
-			if shadowParallel() {
-				sHold := c.sig.HoldMin
-				if sHold <= 0 {
-					sHold = 360
-					if c.sig.Direction == "buy" {
-						sHold = 180
-					}
-				}
-				if err := e.executor.OpenShadowPosition(c.sig.Symbol, c.sig.Direction, outcome.Size, c.price,
-					outcome.SLPct, c.sig.TPPct, outcome.Leverage, sHold, c.sig.LossExtend,
-					trade.TrailArmForScore(c.sig.Strategy, c.sig.Score)); err != nil {
-					e.addLog(fmt.Sprintf("[并行影子跳过] %s %v", c.symbol, err))
-				} else {
-					e.addLog(fmt.Sprintf("[并行影子] %s %s 张数=%g 入=%.8g SL=%.2f%% (独立床位/不碰资金, 仅供对照)",
-						c.symbol, c.sig.Direction, outcome.Size, c.price, outcome.SLPct))
-				}
-			}
 			openedThisCycle++
 			quota.opened(c.sig.Direction) // [P1-D] 方向配额本地计数(与 openedThisCycle 同点维护)
 			e.lastOpenTime = time.Now()

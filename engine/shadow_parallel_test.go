@@ -31,40 +31,48 @@ func TestShadowParallelSwitch(t *testing.T) {
 	}
 }
 
-// TestShadowParallelCallSite 契约测试: 并行影子分支必须
+// TestShadowParallelIsIndependentScan 契约测试: 并行影子必须是【独立扫描】而不是【复制实盘】。
 //
-//  1. 位于 [下单成功] 之后(outcome 才有效, 复制的是"实际生效"张数/杠杆/止损, 不是意图值)
-//  2. 参数取自 outcome.Size / outcome.SLPct / outcome.Leverage(两边几何必须一致)
-//  3. 用 c.price 而不是 c.sig.Price(与观察模式的影子口径保持同一真源)
+// 用户 2026-11-24 指出: "影子跟着实盘去开单, 那不跟实盘一模一样吗" —— 正确。
+// 复制实盘时两者只差"止损由谁触发", 而选单差异(实盘满仓漏掉的信号影子会做)才是
+// 影子止损率 4.6% vs 实盘 8.9% 的主要来源。所以分支必须满足:
 //
-// 这三点任何一条被改掉, 实盘与影子的对照就失去意义, 而症状是静默的(照常记账)。
-func TestShadowParallelCallSite(t *testing.T) {
+//  1. 位于 observe 分支【之前】且位于实盘下单【之前】—— 影子要能开实盘因满仓而漏掉的单;
+//  2. 带 !trade.IsObserveOnly() 守卫(观察模式下由原 observe 分支负责, 不能重复开);
+//  3. 用信号几何 c.sig.SLPct / c.sig.TPPct(独立账户口径), 不用 outcome(那是实盘成交后才有);
+//  4. 不得含 continue(会跳过实盘下单)。
+func TestShadowParallelIsIndependentScan(t *testing.T) {
 	b, err := os.ReadFile("engine_scan.go")
 	if err != nil {
 		t.Fatalf("读 engine_scan.go: %v", err)
 	}
 	src := string(b)
 
-	iLog := strings.Index(src, "[下单成功]")
-	iPar := strings.Index(src, "if shadowParallel() {")
-	if iLog < 0 || iPar < 0 {
-		t.Fatalf("找不到锚点: 下单成功=%d 并行影子=%d", iLog, iPar)
+	iPar := strings.Index(src, "if shadowParallel() && !trade.IsObserveOnly() {")
+	if iPar < 0 {
+		t.Fatalf("找不到独立扫描的并行影子分支(必须带 !trade.IsObserveOnly() 守卫)")
 	}
-	if iPar < iLog {
-		t.Fatalf("并行影子分支出现在 [下单成功] 之前 —— outcome 此时还未赋值")
+	// observe 分支要取【并行影子之后】的那一个 —— 文件前面别处也可能有 IsObserveOnly 判断。
+	iObs := strings.Index(src[iPar:], "if trade.IsObserveOnly() {")
+	iLive := strings.Index(src, "[下单成功]")
+	if iObs < 0 || iLive < 0 {
+		t.Fatalf("找不到锚点: observe(+%d) 下单成功=%d", iObs, iLive)
 	}
-	seg := src[iPar:]
-	end := strings.Index(seg, "openedThisCycle++")
-	if end < 0 {
-		t.Fatalf("并行影子分支后找不到 openedThisCycle++")
+	if iObs < 0 {
+		t.Errorf("并行影子分支之后没有 observe 分支")
 	}
-	seg = seg[:end]
+	if iPar > iLive {
+		t.Errorf("并行影子分支在实盘下单之后 —— 那就变成复制实盘, 选单差异测不出来了")
+	}
 
+	seg := src[iPar:]
+	if end := strings.Index(seg, "\n\t\tif trade.IsObserveOnly() {"); end > 0 {
+		seg = seg[:end]
+	}
 	for _, must := range []string{
 		"OpenShadowPosition(",
-		"outcome.Size",
-		"outcome.SLPct",
-		"outcome.Leverage",
+		"c.sig.SLPct",
+		"c.sig.TPPct",
 		"c.price",
 		"trade.TrailArmForScore(",
 	} {
@@ -74,5 +82,8 @@ func TestShadowParallelCallSite(t *testing.T) {
 	}
 	if strings.Contains(seg, "continue") {
 		t.Errorf("并行影子分支里不能有 continue —— 那会跳过实盘下单")
+	}
+	if strings.Contains(seg, "outcome.") {
+		t.Errorf("并行影子分支不能引用 outcome —— 它在实盘下单之后才有值(影子是独立账户, 用信号几何)")
 	}
 }
