@@ -28,6 +28,26 @@ const shadowSlipPct = 0.003 // 止损穿仓 0.3pp(与回测/实盘同口径)
 
 // OpenShadowPosition 影子开仓(不入交易所, 只写本地表占床)。
 // 入参全部来自引擎扫描时点: 与真开仓同一批值(price=当时参考价, slPct/tpPct=已过地板/帽钳的终值)。
+// cooldownsSetShadow 影子平仓后写自己的冷却。自行加锁——调用点(shadowClose)此时未持锁。
+func (e *Executor) cooldownsSetShadow(symbol string, d time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.shadowCooldowns == nil {
+		e.shadowCooldowns = make(map[string]time.Time)
+	}
+	e.shadowCooldowns[symbol] = time.Now().Add(d)
+}
+
+// ShadowInCooldown 影子是否在该币的重入冷却期内(与实盘 IsInCooldown 互不影响)。
+func (e *Executor) ShadowInCooldown(symbol string) bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if t, ok := e.shadowCooldowns[symbol]; ok && time.Now().Before(t) {
+		return true
+	}
+	return false
+}
+
 // shadowParallelOn 并行影子开关(trade 侧读同一个 env, 与 engine.shadowParallel 同源)。
 // 用于决定"实盘模式下是否也恢复/驱动影子仓"。
 func shadowParallelOn() bool {
@@ -202,8 +222,11 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	} else {
 		pnl = (1 - price/p.EntryPrice) - e.fee*2
 	}
-	// 与实盘同一条状态机: 平仓冷却 + 逐币连亏 2 笔 -> 24h 冷却 + 风险状态落盘
-	e.setCooldownByPnl(p.Symbol, pnl, p.Side)
+	// [2026-11-24 隔离] 只写影子自己的冷却表, 绝不碰实盘风控状态机。
+	//   冷却时长仍用同一套 reentryCooldownMin(盈利/亏损各 30min, 多单 4h), 口径与实盘一致,
+	//   但连亏计数/日内亏损/动态空闸这些实盘闸一律不受影子影响。
+	cd := reentryCooldownMin(pnl, p.Side)
+	e.cooldownsSetShadow(p.Symbol, cd)
 
 	e.mu.Lock()
 	// [2026-11-24 分表] 只从 shadowPos 删。绝不能走 retirePos —— 它删的是 e.positions(实盘表),

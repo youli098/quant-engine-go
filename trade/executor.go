@@ -67,6 +67,11 @@ type Executor struct {
 	//   裸奔看门狗(nakedSuspects: 影子 AlgoID="" 会被判裸奔→发真单) / OCO 覆盖校验(会给影子挂真单)
 	//   / 插针保护 全部会误伤影子或误伤实盘。分表后实盘代码一行不用改 —— 它天然看不见影子。
 	shadowPos map[string]*Position
+	// shadowCooldowns [2026-11-24] 影子自己的重入冷却表。
+	//   原来 shadowClose 直接调 setCooldownByPnl —— 那是**实盘共用**的风控状态机, 一次平仓会同时改
+	//   e.cooldowns(30min 冷却) / e.lossStreak(连亏2笔→24h) / e.coinDayLoss(日内亏损闸) / e.recentPnl(动态空闸),
+	//   等于影子亏两笔就能把一枚币给实盘封 24 小时。并行影子必须完全隔离。
+	shadowCooldowns map[string]time.Time
 	cooldowns      map[string]time.Time // 冷却计时
 	lossStreak     map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
 	recentPnl      []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
@@ -235,6 +240,7 @@ func NewExecutor(client *okx.Client, maxPos int, fee float64, defaultSLPct, defa
 		client:          client,
 		positions:       make(map[string]*Position),
 		shadowPos:       make(map[string]*Position),
+		shadowCooldowns: make(map[string]time.Time),
 		noPosRounds:     make(map[string]int),
 		cooldowns:       make(map[string]time.Time),
 		lossStreak:      make(map[string]int),

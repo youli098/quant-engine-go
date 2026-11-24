@@ -90,8 +90,13 @@ func TestShadowTakeProfitSettlement(t *testing.T) {
 	}
 }
 
-// 4) 平仓后必须写生产冷却(亏 15min), 且连亏 2 笔 -> 该币 24h 冷却(与实盘同一状态机)
-func TestShadowCloseFeedsProductionCooldown(t *testing.T) {
+// 4) [2026-11-24 语义反转] 影子平仓必须写【影子自己的】冷却, 绝不动实盘风控状态。
+//
+//	旧语义(<=11-23): shadowClose 直接调 setCooldownByPnl —— 那是实盘共用的状态机,
+//	一次影子平仓会同时改 e.cooldowns / e.lossStreak / e.coinDayLoss / e.recentPnl,
+//	等于"影子在一个币上连亏两笔 → 把那个币给实盘封 24 小时"。并行影子必须完全隔离。
+//	冷却时长仍用同一套 reentryCooldownMin(与实盘同规则), 只是状态表分开。
+func TestShadowCloseIsolatesCooldownState(t *testing.T) {
 	e := newShadowExec(4)
 	defer SetObserveOnly(false)
 	for i := 0; i < 2; i++ {
@@ -102,23 +107,25 @@ func TestShadowCloseFeedsProductionCooldown(t *testing.T) {
 		e.shadowClose(p, "影子OCO止损", 112.5)
 	}
 	e.mu.RLock()
-	until := e.cooldowns["Z-USDT-SWAP"]
+	sdUntil, hasShadowCD := e.shadowCooldowns["Z-USDT-SWAP"]
+	_, hasLiveCD := e.cooldowns["Z-USDT-SWAP"]
 	streak := e.lossStreak["Z-USDT-SWAP"]
 	e.mu.RUnlock()
-	if streak != 0 {
-		t.Fatalf("连亏 2 笔后计数应清零(已进冷却), 实际 %d", streak)
+
+	if !hasShadowCD {
+		t.Fatalf("影子平仓后必须写自己的冷却表(shadowCooldowns) —— 否则同币会立刻重开")
 	}
-	if d := time.Until(until); d < 23*time.Hour {
-		t.Fatalf("连亏 2 笔应触发 24h 冷却, 实际剩余 %v", d)
+	if d := time.Until(sdUntil); d <= 0 {
+		t.Fatalf("影子冷却应在未来, 实际 %v", d)
+	}
+	if hasLiveCD {
+		t.Fatalf("影子平仓写了实盘冷却表 —— 会把实盘的币封掉")
+	}
+	if streak != 0 {
+		t.Fatalf("影子平仓污染了实盘连亏计数(实际 %d)", streak)
 	}
 }
 
-// 5) [2026-11-24 分表后语义反转] 实盘模式下 CheckShadowPositions 必须照常驱动影子仓。
-//
-//	旧语义(<=11-23): 实盘模式直接 return —— 因为影子仓当时和实盘同表, 怕给真仓乱结算。
-//	分表后影子仓在独立的 shadowPos, 实盘遍历天然看不见它, 所以"不结算"反而成了 bug:
-//	并行影子(实盘+影子同时跑)时影子仓会永远挂着不平。
-//	这里用源码契约钉住: CheckShadowPositions 函数体里不得再出现 observeOnly 早退。
 func TestCheckShadowPositionsDrivesInLiveMode(t *testing.T) {
 	b, err := os.ReadFile("shadow.go")
 	if err != nil {
@@ -264,7 +271,7 @@ func TestShadowPositionsSurviveRestart(t *testing.T) {
 	eq1, _ := e1.ShadowAccount()
 	e2 := newShadowExec(4) // 模拟重启(同一状态目录)
 	e2.RestoreShadowPositions()
-	pos := e2.GetShadowPositions()   // [2026-11-24 分表] 影子仓在 shadowPos
+	pos := e2.GetShadowPositions() // [2026-11-24 分表] 影子仓在 shadowPos
 	p := pos["R-USDT-SWAP"]
 	if p == nil || !p.Shadow {
 		t.Fatalf("重启后影子仓应被装回, 实际 %v", pos)

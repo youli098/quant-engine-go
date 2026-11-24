@@ -50,6 +50,13 @@ func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
 				c.symbol, c.sig.AtrPct, am))
 			continue
 		}
+		// [2026-11-24 必修] 冷却检查: 主循环那条路候选已过实盘全部闸(含 IsInCooldown),
+		//   满仓分支没走那条路 —— 不补的话影子平掉一个币后下一轮立刻重开,
+		//   同一币反复开仓会污染样本(用户直接问过"一个币开好几次?")。
+		if e.executor.ShadowInCooldown(c.symbol) {
+			e.addLog(fmt.Sprintf("[并行影子跳过] %s 冷却中(平仓后不重开)", c.symbol))
+			continue
+		}
 		sl := c.sig.SLPct
 		if sl <= 0 || c.price <= 0 {
 			e.addLog(fmt.Sprintf("[并行影子跳过] %s SL=%.2f%% price=%.8g (几何非法)", c.symbol, sl, c.price))

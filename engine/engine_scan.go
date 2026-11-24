@@ -1041,7 +1041,7 @@ func (e *Engine) scanCycle() {
 		//     (b) 出场差异: 实盘 OKX OCO(mark)+真实成交 vs 影子引擎 WS(last)+理论价。
 		//   位置铁律: 必须在 observe 分支【之前】、在实盘下单【之前】。
 		//     放在实盘下单成功之后 = 复制实盘 = 两者只差出场源, 等同没有对照价值(用户 2026-11-24 指出)。
-		if shadowParallel() && !trade.IsObserveOnly() {
+		if shadowParallel() && !trade.IsObserveOnly() && !e.executor.ShadowInCooldown(c.symbol) {
 			sHold := c.sig.HoldMin
 			if sHold <= 0 {
 				sHold = 360
