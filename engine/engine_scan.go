@@ -1196,6 +1196,32 @@ func (e *Engine) scanCycle() {
 				outcome.Leverage, outcome.SLPct, notional,
 				notional/math.Max(float64(outcome.Leverage), 1),
 				e.openLagFields(c.sig.Symbol, c.sig.Price, c.sig.RefPx)))
+			// [2026-11-24 并行影子] 实盘照常下单; 同时按【真实下单参数】建一个独立影子仓。
+			//   目的: 同期对照「引擎 WS 判定 vs OKX OCO(mark)」的出场差异。
+			//   背景: 11-19 切实盘后 observe_only 与影子互斥 → 实盘模式下 OpenShadowPosition 走不到,
+			//   于是「影子止损率 4.6% vs 实盘 8.9%」跨了两段不同行情 + 两种 TRAIL 模式(abs vs rel30),
+			//   无法归因。本分支只写本地影子表: 不占实盘床位、不碰资金、不参与任何交易决策;
+			//   出场由 CheckShadowPositions(每 ~2s, 见 CheckNakedPositions 首行)按 SL/TP/TRAIL 结算。
+			//   开关 config risk.SHADOW_PARALLEL=1, 默认关 = 零行为变化。
+			//   [为什么用 outcome 而不是 c.sig 的意图值] 实盘会被降档/lotSz 对齐/强平线夹取,
+			//   影子必须复制"实际生效"的张数与止损, 否则两边几何不同, 对照失去意义。
+			if shadowParallel() {
+				sHold := c.sig.HoldMin
+				if sHold <= 0 {
+					sHold = 360
+					if c.sig.Direction == "buy" {
+						sHold = 180
+					}
+				}
+				if err := e.executor.OpenShadowPosition(c.sig.Symbol, c.sig.Direction, outcome.Size, c.price,
+					outcome.SLPct, c.sig.TPPct, outcome.Leverage, sHold, c.sig.LossExtend,
+					trade.TrailArmForScore(c.sig.Strategy, c.sig.Score)); err != nil {
+					e.addLog(fmt.Sprintf("[并行影子跳过] %s %v", c.symbol, err))
+				} else {
+					e.addLog(fmt.Sprintf("[并行影子] %s %s 张数=%g 入=%.8g SL=%.2f%% (独立床位/不碰资金, 仅供对照)",
+						c.symbol, c.sig.Direction, outcome.Size, c.price, outcome.SLPct))
+				}
+			}
 			openedThisCycle++
 			quota.opened(c.sig.Direction) // [P1-D] 方向配额本地计数(与 openedThisCycle 同点维护)
 			e.lastOpenTime = time.Now()

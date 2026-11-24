@@ -763,6 +763,13 @@ func applyRiskConfig(cfg *config.Config) {
 	} else {
 		logInfo("main", "[配置] TRAIL 出场=绝对回撤 %s%% (TRAIL_GAP_MODE=%q; 盈利回撤未启用)", trailGapEnv, mode)
 	}
+	// [2026-11-24] 并行影子: 实盘每开一仓, 同时按同一笔真实下单参数建一个影子仓,
+	//   用于同期对照「引擎 WS 判定 vs OKX OCO(mark)」。默认关。
+	if v := strings.ToLower(strings.TrimSpace(os.Getenv("SHADOW_PARALLEL"))); v == "1" || v == "true" || v == "yes" {
+		logWarn("main", "[配置] 并行影子=启用: 实盘开仓后额外建独立影子仓(不占床位/不碰资金), 仅供 WS-vs-OCO 出场对照; 关闭=config risk.SHADOW_PARALLEL 置 0")
+	} else {
+		logInfo("main", "[配置] 并行影子=关闭 (SHADOW_PARALLEL=%q)", v)
+	}
 	if len(skipped) > 0 {
 		logInfo("main", "[配置] 被 env 覆盖(优先级更高): %s", strings.Join(skipped, " "))
 	}

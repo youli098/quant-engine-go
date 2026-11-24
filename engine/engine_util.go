@@ -627,3 +627,20 @@ func (e *Engine) scanPrioritySyms(limit int) []string {
 	}
 	return out
 }
+
+// shadowParallel [2026-11-24] 并行影子开关(config risk.SHADOW_PARALLEL=1 注入为 env)。
+//
+// 实盘开仓成功后, 再按【同一笔真实下单参数】建一个独立影子仓, 用于同期对照:
+//
+//	实盘出场: OKX OCO 服务端触发(slTriggerPxType=mark) + 真实市价成交
+//	影子出场: 引擎 CheckShadowPositions 按 WS last 判定 + 理论价成交(SL 再吃 0.3pp 穿仓)
+//
+// 只有这样才能把「影子止损率 4.6% vs 实盘 8.9%」的差异归因到执行机制上 —— 之前的
+// 影子样本(10-28~11-19)与实盘样本(11-19~24)跨了两段行情, 且分别跑 abs 与 rel30 两套
+// TRAIL, 任何差异都混着三个变量。
+//
+// 默认 false(零行为变化); 影子仓不占实盘床位、不碰资金、不参与任何交易决策。
+func shadowParallel() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("SHADOW_PARALLEL")))
+	return v == "1" || v == "true" || v == "yes"
+}
