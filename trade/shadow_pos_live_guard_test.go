@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// [2026-11-19 P0 实盘幻影仓] 实盘启动时绝不能把 shadow_state 里的影子仓装进 e.positions。
+// [2026-11-19 P0 实盘幻影仓] 实盘启动时绝不能把 shadow_state 里的影子仓装进 e.shadowPos。
 //
 // 现场: config observe_only 由 true 改 false 后重启, 日志立刻出现
 //   [满仓评估] 仓位满 4/4, 本轮只评估不开仓(B1对齐回放)
@@ -44,7 +44,7 @@ func TestShadowPosRestoreOnlyInObserveMode(t *testing.T) {
 	e := NewExecutor(nil, 4, 0.0005, 12, 72, 360, 360, 1.5)
 	e.mu.Lock()
 	e.shadowAcctLocked()
-	nLive := len(e.positions)
+	nLive := len(e.shadowPos)
 	e.mu.Unlock()
 	if nLive != 0 {
 		t.Fatalf("实盘模式装回了 %d 个影子仓(应为 0) — 床位会被幻影占满且对交易所发真单", nLive)
@@ -56,12 +56,12 @@ func TestShadowPosRestoreOnlyInObserveMode(t *testing.T) {
 	e2 := NewExecutor(nil, 4, 0.0005, 12, 72, 360, 360, 1.5)
 	e2.mu.Lock()
 	e2.shadowAcctLocked()
-	nObs := len(e2.positions)
+	nObs := len(e2.shadowPos)
 	e2.mu.Unlock()
 	if nObs != 1 {
 		t.Fatalf("观察模式应装回 1 个影子仓, 实际 %d — 影子腿跨重启续跑被破坏了", nObs)
 	}
-	if p := e2.positions["SOXS-USDT-SWAP"]; p == nil || !p.Shadow || p.EntryPrice != 55.11 {
+	if p := e2.shadowPos["SOXS-USDT-SWAP"]; p == nil || !p.Shadow || p.EntryPrice != 55.11 {
 		t.Fatalf("装回的影子仓字段不对: %+v", p)
 	}
 }

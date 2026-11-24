@@ -61,7 +61,12 @@ type Executor struct {
 	entryWarned    map[string]bool // EntryTimeApprox反推失败logWarn一次(每symbol)
 	noPosRounds    map[string]int  // [2026-08-15 对症修复] 某symbol连续2轮OKX返回0持仓才删本地记录, 防SyncFromOKX查询抖动误删成孤儿单
 	mu             sync.RWMutex
-	positions      map[string]*Position // 当前持仓
+	positions      map[string]*Position // 当前持仓(只装实盘仓; 影子仓在 shadowPos, 见下)
+	// shadowPos [2026-11-24 影子分表] 影子持仓表, 与 e.positions 彻底分离。
+	//   动机: 并行影子(实盘+影子同时跑)时, 若两者共用 e.positions, 实盘一侧 26 处遍历 +
+	//   裸奔看门狗(nakedSuspects: 影子 AlgoID="" 会被判裸奔→发真单) / OCO 覆盖校验(会给影子挂真单)
+	//   / 插针保护 全部会误伤影子或误伤实盘。分表后实盘代码一行不用改 —— 它天然看不见影子。
+	shadowPos map[string]*Position
 	cooldowns      map[string]time.Time // 冷却计时
 	lossStreak     map[string]int       // [2026-09-22 连亏冷却] 同币连续亏损笔数
 	recentPnl      []float64            // [动态空闸 2026-10-15] 最近已实现盈亏(U)旧→新(≤16), shortDynCapGate 均值源
@@ -229,6 +234,7 @@ func NewExecutor(client *okx.Client, maxPos int, fee float64, defaultSLPct, defa
 	e := &Executor{
 		client:          client,
 		positions:       make(map[string]*Position),
+		shadowPos:       make(map[string]*Position),
 		noPosRounds:     make(map[string]int),
 		cooldowns:       make(map[string]time.Time),
 		lossStreak:      make(map[string]int),
@@ -4948,6 +4954,22 @@ func (e *Executor) GetPositions() map[string]*Position {
 	result := make(map[string]*Position, len(e.positions))
 	for k, v := range e.positions {
 		// 深拷贝：复制值而非指针，防止外部修改影响内部状态
+		cp := *v
+		result[k] = &cp
+	}
+	return result
+}
+
+// GetShadowPositions 影子持仓快照(深拷贝)。[2026-11-24 分表] 影子仓不再在 e.positions 里,
+// 面板/统计要单独取; 调用方拿到的是指向副本的指针, 改动不影响内部状态。
+func (e *Executor) GetShadowPositions() map[string]*Position {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	result := make(map[string]*Position, len(e.shadowPos))
+	for k, v := range e.shadowPos {
+		if v == nil {
+			continue
+		}
 		cp := *v
 		result[k] = &cp
 	}

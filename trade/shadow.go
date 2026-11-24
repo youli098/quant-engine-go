@@ -17,7 +17,8 @@ import (
 //	② 没有持仓 -> 没有出场、没有连亏、没有冷却 -> 后面所有行为都不可能等价。
 //
 // 本文件的语义: 影子仓位是**真仓位的本地镜像**
-//   - 建仓即写入 e.positions(与真开仓同一张表) -> 占床/slot 复检/一币一仓/配额全部自动生效
+//   - [2026-11-24] 建仓写入独立的 e.shadowPos(不再与实盘共表) -> 影子有自己的一币一仓/4 床,
+//     实盘侧全部遍历天然看不见影子(nakedSuspects/OCO覆盖/插针保护都不会误伤)
 //   - SL/TP 由 CheckShadowPositions 按交易所 OCO 语义判定(2s 一轮, 触发价成交, 止损再吃穿仓 0.3pp)
 //   - 超时走既有 ClosePositionLimit 分支 -> 落到 shadowClose(市价=当前ticker)
 //   - 平仓复用生产 setCooldownByPnl: 15min/多单4h 冷却 + 逐币连亏 2 笔->24h, 与实盘同一套状态机
@@ -35,11 +36,11 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, dup := e.positions[symbol]; dup {
+	if _, dup := e.shadowPos[symbol]; dup {
 		return fmt.Errorf("影子: %s 已有持仓", symbol)
 	}
-	if len(e.positions) >= e.maxPos {
-		return fmt.Errorf("影子: 满仓 %d/%d", len(e.positions), e.maxPos)
+	if len(e.shadowPos) >= e.maxPos {
+		return fmt.Errorf("影子: 满仓 %d/%d", len(e.shadowPos), e.maxPos)
 	}
 	var sl, tp float64
 	if side == "sell" {
@@ -112,7 +113,7 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 		TrailArmPct: trailArmPct,
 	}
 	e.shadowMarginUsed += marginNeed
-	e.positions[symbol] = p
+	e.shadowPos[symbol] = p
 	e.noPosRounds[symbol] = 0
 	e.saveShadowLocked()
 	notional := size * price * p.CtVal
@@ -121,19 +122,19 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 		trailDesc = fmt.Sprintf("强单档%.2f", trailArmPct)
 	}
 	logWarn("executor", "[影子开仓·占床] %s %s 入=%s 张数=%g %dx SL=%.2f%%(%.6g) TP=%.2f%%(%.6g) 名义≈$%.0f TRAIL=%s 持仓=%d/%d",
-		symbol, side, formatPrice(price), size, lever, slPct, sl, tpPct, tp, notional, trailDesc, len(e.positions), e.maxPos)
+		symbol, side, formatPrice(price), size, lever, slPct, sl, tpPct, tp, notional, trailDesc, len(e.shadowPos), e.maxPos)
 	return nil
 }
 
 // CheckShadowPositions 影子 OCO: 逐影子仓比对最新价与 SL/TP, 命中即按触发价平(止损再吃 0.3pp 穿仓)。
 // 由 CheckNakedPositions 每轮(主循环 ~2s)调用; 只读 ticker, 不写交易所。
 func (e *Executor) CheckShadowPositions() {
-	if !observeOnly.Load() {
-		return
-	}
+	// [2026-11-24 并行影子] 原来这里 `if !observeOnly { return }` —— 实盘模式下影子的 SL/TP/超时
+	//   判定整段不跑, 影子仓会永远挂着。分表后影子仓已不在 e.positions(实盘遍历看不见它),
+	//   由本函数(经 CheckNakedPositions 每 ~2s 调一次)独立驱动, 与实盘模式无关。
 	e.mu.RLock()
-	syms := make([]string, 0, len(e.positions))
-	for s, p := range e.positions {
+	syms := make([]string, 0, len(e.shadowPos))
+	for s, p := range e.shadowPos {
 		if p != nil && p.Shadow && !p.Closing {
 			syms = append(syms, s)
 		}
@@ -152,7 +153,7 @@ func (e *Executor) CheckShadowPositions() {
 			continue
 		}
 		e.mu.RLock()
-		p := e.positions[s]
+		p := e.shadowPos[s]
 		e.mu.RUnlock()
 		if p == nil || !p.Shadow || p.Closing {
 			continue
@@ -172,7 +173,7 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 		return
 	}
 	e.mu.Lock()
-	cur, ok := e.positions[p.Symbol]
+	cur, ok := e.shadowPos[p.Symbol]
 	if !ok || !cur.Shadow || cur.Closing {
 		e.mu.Unlock()
 		return
@@ -197,7 +198,9 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	e.setCooldownByPnl(p.Symbol, pnl, p.Side)
 
 	e.mu.Lock()
-	e.retirePos(p.Symbol)
+	// [2026-11-24 分表] 只从 shadowPos 删。绝不能走 retirePos —— 它删的是 e.positions(实盘表),
+	//   分表后会把"同 symbol 的实盘仓"误删(影子与实盘可以同时持有不同币, 但同币共用 retirePos 的 key 语义)。
+	delete(e.shadowPos, p.Symbol)
 	// [2026-11-07] 启动资金兜底: 未初始化时 shadowStartEq=0 会让账户收益率恒为 0%。
 	//   只填默认值, 不能调 shadowAcctLocked() —— 那个会顺带从磁盘恢复持仓/流水,
 	//   在"刚 delete 掉本仓"的时点调用会把本仓装回来(实测 Z-USDT-SWAP 开第二仓直接报"已有持仓")。
@@ -220,7 +223,7 @@ func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 		}
 	}
 	// [2026-10-27] 落盘移到计数之后: 原来先 save 再 ++, 落盘的账本永远少一笔
-	n := len(e.positions)
+	n := len(e.shadowPos)
 	e.shadowClosed++
 	e.shadowPnlSum += pnl
 	if pnl > 0 {
@@ -319,7 +322,7 @@ func safeInstVal(fn func() float64) (v float64) {
 // 用**触发价**结算(而不是下一轮 ticker), 与交易所 OCO 服务端触发同语义。返回 true = 已结算。
 func (e *Executor) ShadowExit(symbol, reason string, price float64) bool {
 	e.mu.RLock()
-	p := e.positions[symbol]
+	p := e.shadowPos[symbol]
 	e.mu.RUnlock()
 	if p == nil || !p.Shadow || p.Closing || price <= 0 {
 		return false
@@ -451,7 +454,7 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 	}
 	// [2026-10-26] 影子持仓跨重启恢复(重启不清床, 与实盘"重启后仓位还在"一致)
 	// [2026-11-19 P0 实盘幻影仓] 本块原只判 shadowPosRestored, 不看 observeOnly →
-	//   实盘启动时照样把 shadow_state 里的影子仓塞进 e.positions:
+	//   实盘启动时照样把 shadow_state 里的影子仓塞进 e.shadowPos(分表后只写影子表):
 	//   ①床位被幻影占满(实测 4/4 → 永不开新仓, 扫描全部记「满仓」)
 	//   ②监控/超时平仓/保护单会拿这些仓位去对交易所发真单(OKX 上根本没有)
 	//   ③止损/止盈触发时按影子规则平一个不存在的仓
@@ -466,7 +469,7 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 					if sp.Symbol == "" || sp.Size == 0 {
 						continue
 					}
-					if _, dup := e.positions[sp.Symbol]; dup {
+					if _, dup := e.shadowPos[sp.Symbol]; dup {
 						continue
 					}
 					fa := time.Unix(sp.FilledAt, 0)
@@ -481,7 +484,7 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 					if hm <= 0 {
 						hm = 360
 					}
-					e.positions[sp.Symbol] = &Position{Symbol: sp.Symbol, Side: sp.Side,
+					e.shadowPos[sp.Symbol] = &Position{Symbol: sp.Symbol, Side: sp.Side,
 						EntryPrice: sp.Entry, Size: sp.Size, CtVal: sp.CtVal, StopLoss: sp.SL, TakeProfit: sp.TP,
 						AlgoID: "SHADOW", EntryTime: fa, FilledAt: fa, Filled: true, HoldMaxMin: hm,
 						HoldFixed: true, Leverage: lev, Shadow: true, ShadowMargin: sp.Margin,
@@ -497,7 +500,7 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 				// [2026-10-27 保证金校正] 不信文件里的 marginUsed 累计值(旧版本重启会重复累加,
 				//   实测 2 个仓真实占用 $208 却显示 $748)。一律按当前持仓重算。
 				sum := 0.0
-				for _, q := range e.positions {
+				for _, q := range e.shadowPos {
 					if q != nil && q.Shadow && q.ShadowMargin > 0 {
 						sum += q.ShadowMargin
 					}
@@ -514,7 +517,7 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 	//   不再信任累加器: 实测存在第二个执行器实例/重复恢复路径各自 += 同一笔,
 	//   两分钟就能从 $207.93 涨到 $415.96, 再重启一次 $748.57。持仓数 ≤4, 现算成本可忽略。
 	sumUsed := 0.0
-	for _, q := range e.positions {
+	for _, q := range e.shadowPos {
 		if q != nil && q.Shadow && q.ShadowMargin > 0 {
 			sumUsed += q.ShadowMargin
 		}
@@ -531,8 +534,8 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 
 // shadowPosListLocked 影子仓符号列表(日志用)。调用方须持 e.mu。
 func (e *Executor) shadowPosListLocked() []string {
-	out := make([]string, 0, len(e.positions))
-	for s, p := range e.positions {
+	out := make([]string, 0, len(e.shadowPos))
+	for s, p := range e.shadowPos {
 		if p != nil && p.Shadow {
 			out = append(out, s)
 		}
@@ -568,7 +571,7 @@ func (e *Executor) saveShadowLocked() {
 		// [2026-10-27] 账本累计一并落盘(跨重启续跑)
 		Closed: e.shadowClosed, PnlSum: e.shadowPnlSum, Wins: e.shadowWins,
 		WinGross: e.shadowWinGross, LossGross: e.shadowLossGross}
-	for _, p := range e.positions { // [2026-10-26] 影子持仓一并落盘
+	for _, p := range e.shadowPos { // [2026-10-26] 影子持仓一并落盘
 		if p == nil || !p.Shadow {
 			continue
 		}
@@ -599,7 +602,7 @@ func (e *Executor) saveShadowLocked() {
 	}
 }
 
-// SaveShadowPosState 触发一次影子状态全量落盘(快照 e.positions 影子仓的 Trail*/HighestPnl 等)。
+// SaveShadowPosState 触发一次影子状态全量落盘(快照 e.shadowPos 影子仓的 Trail*/HighestPnl 等)。
 // [2026-11-20 P1-5] 影子仓状态此前只在开/平仓时整体保存, TRAIL armed/best/最高浮盈的
 // 中途更新只活在内存 → 无新成交窗口内重启即归零(实测 11-19 一天重启 10 次),
 // 影子 TRAIL 静默退回未武装, 影子账与实盘出场口径漂移。调用方(trailStep/影子监控)自带节流。
@@ -683,7 +686,7 @@ func (e *Executor) ShadowSnapshot(px map[string]float64) ShadowReport {
 	eq, used := e.shadowAcctLocked()
 	r := ShadowReport{StartEquity: e.shadowStartEq, AcctPct: e.shadowAcctPctLocked(), Equity: eq, Used: used, MaxPos: e.maxPos,
 		Closed: e.shadowClosed, SumPct: e.shadowPnlSum * 100, PF: e.shadowPF(), WR: e.shadowWR()}
-	for s, p := range e.positions {
+	for s, p := range e.shadowPos {
 		if p == nil || !p.Shadow {
 			continue
 		}
@@ -718,7 +721,7 @@ func (e *Executor) ShadowTryExit(p *Position, price float64) bool {
 		return false
 	}
 	e.mu.Lock()
-	cur, ok := e.positions[p.Symbol]
+	cur, ok := e.shadowPos[p.Symbol]
 	if !ok || !p.Shadow || p.Closing {
 		e.mu.Unlock()
 		return false

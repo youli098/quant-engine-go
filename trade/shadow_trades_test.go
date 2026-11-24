@@ -81,7 +81,7 @@ func TestShadowCloseRecordsLedgerEntry(t *testing.T) {
 	if err := e.OpenShadowPosition("X-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
-	p := e.positions["X-USDT-SWAP"]
+	p := e.shadowPos["X-USDT-SWAP"]
 	if p == nil {
 		t.Fatal("影子仓未建立")
 	}

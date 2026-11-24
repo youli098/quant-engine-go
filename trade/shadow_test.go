@@ -27,8 +27,8 @@ func TestShadowOccupiesBeds(t *testing.T) {
 			t.Fatalf("开影子仓 %s 失败: %v", s, err)
 		}
 	}
-	if n := len(e.GetPositions()); n != 4 {
-		t.Fatalf("影子仓应占满 4 床, 实际 %d", n)
+	if n := len(e.GetShadowPositions()); n != 4 {
+		t.Fatalf("影子仓应占满 4 床(shadowPos), 实际 %d", n)
 	}
 	if err := e.OpenShadowPosition("E-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err == nil {
 		t.Fatal("满仓后第 5 个影子仓必须被拒(否则影子单量会多于实盘)")
@@ -46,7 +46,7 @@ func TestShadowStopLossSettlement(t *testing.T) {
 	if err := e.OpenShadowPosition("X-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
-	p := e.positions["X-USDT-SWAP"]
+	p := e.shadowPos["X-USDT-SWAP"]
 	if p == nil || !p.Shadow {
 		t.Fatal("影子仓未写入 positions 表")
 	}
@@ -76,7 +76,7 @@ func TestShadowTakeProfitSettlement(t *testing.T) {
 	if err := e.OpenShadowPosition("Y-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
-	p := e.positions["Y-USDT-SWAP"]
+	p := e.shadowPos["Y-USDT-SWAP"]
 	if tp := p.TakeProfit; tp > 100*0.77 || tp < 100*0.75 {
 		t.Fatalf("空单止盈价应≈76, 实际 %v", tp)
 	}
@@ -98,7 +98,7 @@ func TestShadowCloseFeedsProductionCooldown(t *testing.T) {
 		if err := e.OpenShadowPosition("Z-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 			t.Fatal(err)
 		}
-		p := e.positions["Z-USDT-SWAP"]
+		p := e.shadowPos["Z-USDT-SWAP"]
 		e.shadowClose(p, "影子OCO止损", 112.5)
 	}
 	e.mu.RLock()
@@ -113,17 +113,28 @@ func TestShadowCloseFeedsProductionCooldown(t *testing.T) {
 	}
 }
 
-// 5) 非观察模式时 CheckShadowPositions 必须完全不动作(不能给真仓乱结算)
-func TestCheckShadowPositionsNoopWhenLive(t *testing.T) {
-	e := newShadowExec(4)
-	SetObserveOnly(false)
-	defer SetObserveOnly(false)
-	if err := e.OpenShadowPosition("W-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
-		t.Fatal(err)
+// 5) [2026-11-24 分表后语义反转] 实盘模式下 CheckShadowPositions 必须照常驱动影子仓。
+//
+//	旧语义(<=11-23): 实盘模式直接 return —— 因为影子仓当时和实盘同表, 怕给真仓乱结算。
+//	分表后影子仓在独立的 shadowPos, 实盘遍历天然看不见它, 所以"不结算"反而成了 bug:
+//	并行影子(实盘+影子同时跑)时影子仓会永远挂着不平。
+//	这里用源码契约钉住: CheckShadowPositions 函数体里不得再出现 observeOnly 早退。
+func TestCheckShadowPositionsDrivesInLiveMode(t *testing.T) {
+	b, err := os.ReadFile("shadow.go")
+	if err != nil {
+		t.Fatalf("读 shadow.go: %v", err)
 	}
-	e.CheckShadowPositions() // 非影子模式: 直接返回, 不会调 ticker/null client
-	if n := len(e.GetPositions()); n != 1 {
-		t.Fatalf("非观察模式下不应结算影子仓, 实际持仓 %d", n)
+	body := string(b)
+	i := strings.Index(body, "func (e *Executor) CheckShadowPositions() {")
+	if i < 0 {
+		t.Fatal("找不到 CheckShadowPositions")
+	}
+	seg := body[i:]
+	if len(seg) > 1500 {
+		seg = seg[:1500]
+	}
+	if strings.Contains(seg, "observeOnly.Load()") {
+		t.Errorf("CheckShadowPositions 函数体里又出现 observeOnly.Load() —— 实盘模式下影子仓会永远不平")
 	}
 }
 
@@ -142,14 +153,14 @@ func TestShadowVirtualAccount(t *testing.T) {
 	// 手工塞一个影子仓: 名义 100U(10张 × 价10 × ctVal1), 已占保证金 25U
 	e.mu.Lock()
 	e.shadowMarginUsed = 25
-	e.positions["V-USDT-SWAP"] = &Position{
+	e.shadowPos["V-USDT-SWAP"] = &Position{
 		Symbol: "V-USDT-SWAP", Side: "sell", EntryPrice: 10, Size: 10, CtVal: 1,
 		StopLoss: 11.2, TakeProfit: 7.6, Filled: true, FilledAt: time.Now(),
 		HoldMaxMin: 360, Shadow: true, ShadowMargin: 25, AlgoID: "SHADOW",
 	}
 	e.mu.Unlock()
 
-	e.shadowClose(e.positions["V-USDT-SWAP"], "影子OCO止盈", 9.5) // 空单 +4.9% 净
+	e.shadowClose(e.shadowPos["V-USDT-SWAP"], "影子OCO止盈", 9.5) // 空单 +4.9% 净
 	eq2, used2 := e.ShadowAccount()
 	if eq2 < 104.8 || eq2 > 105.0 {
 		t.Fatalf("影子权益应滚到≈104.9, 实际 %.3f", eq2)
@@ -171,13 +182,13 @@ func TestShadowPeakIsolatedFromReal(t *testing.T) {
 	}
 	// 一笔 +4.9% 盈利 → 影子权益/峰值 104.9
 	e.mu.Lock()
-	e.positions["P-USDT-SWAP"] = &Position{
+	e.shadowPos["P-USDT-SWAP"] = &Position{
 		Symbol: "P-USDT-SWAP", Side: "sell", EntryPrice: 10, Size: 10, CtVal: 1,
 		StopLoss: 11.2, TakeProfit: 7.6, Filled: true, FilledAt: time.Now(),
 		HoldMaxMin: 360, Shadow: true, ShadowMargin: 20, AlgoID: "SHADOW",
 	}
 	e.mu.Unlock()
-	e.shadowClose(e.positions["P-USDT-SWAP"], "影子OCO止盈", 9.5)
+	e.shadowClose(e.shadowPos["P-USDT-SWAP"], "影子OCO止盈", 9.5)
 	if p := e.ShadowPeakOr(300); p < 104.8 || p > 105.0 {
 		t.Fatalf("影子峰值应≈104.9, 实际 %v", p)
 	}
@@ -196,7 +207,7 @@ func TestShadowGapSettlement(t *testing.T) {
 	if err := e.OpenShadowPosition("G-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
-	p := e.positions["G-USDT-SWAP"]
+	p := e.shadowPos["G-USDT-SWAP"]
 	// 价格 120 已远越过 SL112+穿仓112.3 → 应按 120 结算 ≈ -20.1%
 	if !e.ShadowTryExit(p, 120) {
 		t.Fatal("越过止损应结算")
@@ -215,7 +226,7 @@ func TestShadowNormalTriggerUsesSlip(t *testing.T) {
 	if err := e.OpenShadowPosition("H-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
-	e.ShadowTryExit(e.positions["H-USDT-SWAP"], 112.1) // 触发但未越过 112.3
+	e.ShadowTryExit(e.shadowPos["H-USDT-SWAP"], 112.1) // 触发但未越过 112.3
 	_, sum, _, _ := e.ShadowStats()
 	if sum > -12.2 || sum < -12.6 {
 		t.Fatalf("正常触发应≈-12.40%%, 实际 %.3f%%", sum)
@@ -233,9 +244,9 @@ func TestShadowStaleTag(t *testing.T) {
 	var got string
 	e.onCloseLog = func(msg string) { got = msg }
 	e.mu.Lock()
-	e.positions["S-USDT-SWAP"].ShadowLastPx = time.Now().Add(-11 * time.Minute)
+	e.shadowPos["S-USDT-SWAP"].ShadowLastPx = time.Now().Add(-11 * time.Minute)
 	e.mu.Unlock()
-	e.ShadowTryExit(e.positions["S-USDT-SWAP"], 113)
+	e.ShadowTryExit(e.shadowPos["S-USDT-SWAP"], 113)
 	if got == "" || !strings.Contains(got, "数据缺口") {
 		t.Fatalf("应带数据缺口标记, 实际 %q", got)
 	}
@@ -253,7 +264,7 @@ func TestShadowPositionsSurviveRestart(t *testing.T) {
 	eq1, _ := e1.ShadowAccount()
 	e2 := newShadowExec(4) // 模拟重启(同一状态目录)
 	e2.RestoreShadowPositions()
-	pos := e2.GetPositions()
+	pos := e2.GetShadowPositions()   // [2026-11-24 分表] 影子仓在 shadowPos
 	p := pos["R-USDT-SWAP"]
 	if p == nil || !p.Shadow {
 		t.Fatalf("重启后影子仓应被装回, 实际 %v", pos)
@@ -279,7 +290,7 @@ func TestShadowSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.mu.Lock()
-	e.positions["N-USDT-SWAP"].CtVal = 1 // 单测无合约规格缓存, 手工补面值(否则名义=0)
+	e.shadowPos["N-USDT-SWAP"].CtVal = 1 // 单测无合约规格缓存, 手工补面值(否则名义=0)
 	e.mu.Unlock()
 	r := e.ShadowSnapshot(map[string]float64{"N-USDT-SWAP": 95})
 	// 名义 = 10张 × 100 × ctVal1 = 1000U → 空单跌 5% = +50U
@@ -299,13 +310,13 @@ func TestShadowOpenCarriesLossExtend(t *testing.T) {
 	if err := e.OpenShadowPosition("Q-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, true, 0); err != nil {
 		t.Fatal(err)
 	}
-	if p := e.positions["Q-USDT-SWAP"]; p == nil || !p.LossExtend {
+	if p := e.shadowPos["Q-USDT-SWAP"]; p == nil || !p.LossExtend {
 		t.Fatal("lr_short 影子仓必须带 LossExtend=true, 否则超时续期不生效")
 	}
 	if err := e.OpenShadowPosition("P-USDT-SWAP", "sell", 10, 100, 12, 24, 10, 360, false, 0); err != nil {
 		t.Fatal(err)
 	}
-	if p := e.positions["P-USDT-SWAP"]; p == nil || p.LossExtend {
+	if p := e.shadowPos["P-USDT-SWAP"]; p == nil || p.LossExtend {
 		t.Fatal("funding_short/extreme_dip_long 等无资格腿不得带续期标记")
 	}
 }
@@ -327,13 +338,13 @@ func TestShadowAcctPctVsSumPct(t *testing.T) {
 	}
 	// 名义 100U = 权益的 10%: 空单 10→9.5, 价格收益 +5%, 账户只该涨 ≈+0.49%
 	e.mu.Lock()
-	e.positions["AP-USDT-SWAP"] = &Position{
+	e.shadowPos["AP-USDT-SWAP"] = &Position{
 		Symbol: "AP-USDT-SWAP", Side: "sell", EntryPrice: 10, Size: 10, CtVal: 1,
 		StopLoss: 11.2, TakeProfit: 7.6, Filled: true, FilledAt: time.Now(),
 		HoldMaxMin: 360, Shadow: true, ShadowMargin: 25, AlgoID: "SHADOW",
 	}
 	e.mu.Unlock()
-	e.shadowClose(e.positions["AP-USDT-SWAP"], "影子OCO止盈", 9.5)
+	e.shadowClose(e.shadowPos["AP-USDT-SWAP"], "影子OCO止盈", 9.5)
 
 	r := e.ShadowSnapshot(nil)
 	if r.StartEquity != 1000 {

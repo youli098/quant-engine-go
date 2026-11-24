@@ -100,6 +100,30 @@ func (e *Engine) checkL1Stops() {
 	if monitorDue {
 		e._lastMonitorLog = time.Now()
 	}
+	// [2026-11-24 影子分表] 影子仓已从 e.positions 移出, 必须单独驱动 ——
+	//   否则并行影子只有 CheckShadowPositions(2s REST 轮询) 管 SL/TP, TRAIL 完全没人管
+	//   (原来靠下面这个实盘循环的 pos.Shadow 分支)。这里走 checkPositionPriceEx 同一入口,
+	//   内部 pos.Shadow 分支会串起 ShadowTryExit(SL/TP) + trailStep(TRAIL), 与实盘共用一套实现。
+	for sym, sp := range e.executor.GetShadowPositions() {
+		if sp == nil || !sp.Filled {
+			continue
+		}
+		var smd *MarketData
+		if px, ok := markPxMap[sym]; ok && px > 0 {
+			smd = &MarketData{Symbol: sym, Price: px, Timestamp: time.Now()}
+		} else {
+			smd = allPrices[sym]
+		}
+		if smd == nil || smd.Price <= 0 {
+			continue
+		}
+		strailPx := smd.Price
+		if ws := e.freshPrice(sym); ws != nil && ws.Price > 0 {
+			strailPx = ws.Price
+		}
+		spCopy := *sp
+		e.checkPositionPriceEx(&spCopy, smd.Price, strailPx, strailPx)
+	}
 	for sym, pos := range e.executor.GetPositions() {
 		if pos == nil {
 			continue

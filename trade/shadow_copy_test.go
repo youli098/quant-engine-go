@@ -12,6 +12,7 @@ func newShadowTestExecutor() *Executor {
 	SetObserveOnly(true) // 影子模式: 冷却/连亏只活在内存, 不落盘
 	return &Executor{
 		positions:    map[string]*Position{},
+		shadowPos:    map[string]*Position{},   // [2026-11-24 分表] 影子仓独立表
 		cooldowns:    map[string]time.Time{},
 		lossStreak:   map[string]int{},
 		coinDayLoss:  map[string]float64{},
@@ -36,13 +37,13 @@ func TestShadowTryExitAcceptsCopy(t *testing.T) {
 		StopLoss: 0.002212, TakeProfit: 0,
 		Filled: true, FilledAt: now, ShadowMargin: 124.92,
 	}
-	e.positions[real.Symbol] = real
+	e.shadowPos[real.Symbol] = real
 
 	cp := *real // 模拟调用点: 传副本
 	if !e.ShadowTryExit(&cp, 0.002311) {
 		t.Fatal("传副本时止损未触发 —— 指针身份校验又退化成了致命限制")
 	}
-	if _, ok := e.positions[real.Symbol]; ok {
+	if _, ok := e.shadowPos[real.Symbol]; ok {
 		t.Fatal("止损触发后仓位应已从表里移除")
 	}
 	if e.shadowClosed != 1 {
@@ -60,7 +61,7 @@ func TestShadowTryExitRejectsStaleCopy(t *testing.T) {
 		EntryPrice: 2.0, Size: 10, CtVal: 1,
 		StopLoss: 2.2, Filled: true, FilledAt: now, ShadowMargin: 10,
 	}
-	e.positions[fresh.Symbol] = fresh
+	e.shadowPos[fresh.Symbol] = fresh
 
 	stale := &Position{ // 旧副本: 入场价与开仓时刻都不同
 		Symbol: "X-USDT-SWAP", Side: "sell", Shadow: true,
@@ -70,7 +71,7 @@ func TestShadowTryExitRejectsStaleCopy(t *testing.T) {
 	if e.ShadowTryExit(stale, 2.5) {
 		t.Fatal("陈旧副本不应结算当前仓位")
 	}
-	if _, ok := e.positions[fresh.Symbol]; !ok {
+	if _, ok := e.shadowPos[fresh.Symbol]; !ok {
 		t.Fatal("新仓被旧副本误平")
 	}
 }
@@ -84,7 +85,7 @@ func TestShadowTryExitRealPointer(t *testing.T) {
 		StopLoss: 9.0, TakeProfit: 12,
 		Filled: true, FilledAt: time.Now(), ShadowMargin: 1,
 	}
-	e.positions[p.Symbol] = p
+	e.shadowPos[p.Symbol] = p
 	if !e.ShadowTryExit(p, 8.9) {
 		t.Fatal("真指针止损应触发")
 	}

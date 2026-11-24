@@ -887,7 +887,6 @@ func (e *Engine) PositionsReportJSON() map[string]interface{} {
 	}
 
 	views := make([]map[string]interface{}, 0, len(all))
-	shadowViews := make([]map[string]interface{}, 0, len(all))
 	var realFloat float64
 	for sym, p := range all {
 		if p == nil {
@@ -895,11 +894,23 @@ func (e *Engine) PositionsReportJSON() map[string]interface{} {
 		}
 		v := e.posView(sym, p, px[sym])
 		views = append(views, v)
-		if p.Shadow {
-			shadowViews = append(shadowViews, v)
-		} else {
-			realFloat += v["pnlUSD"].(float64)
+		realFloat += v["pnlUSD"].(float64)
+	}
+	// [2026-11-24 分表] 影子仓已从 e.positions 移到 executor.shadowPos, 单独取;
+	//   shadow 视图的价也要补上(上面 px 只按实盘 symbol 建)。
+	shadowAll := e.executor.GetShadowPositions()
+	shadowViews := make([]map[string]interface{}, 0, len(shadowAll))
+	for sym, p := range shadowAll {
+		if p == nil {
+			continue
 		}
+		sp := px[sym]
+		if sp <= 0 {
+			if md := e.freshPrice(sym); md != nil {
+				sp = md.Price
+			}
+		}
+		shadowViews = append(shadowViews, e.posView(sym, p, sp))
 	}
 	bySym := func(list []map[string]interface{}) {
 		sort.Slice(list, func(i, j int) bool { return list[i]["symbol"].(string) < list[j]["symbol"].(string) })
