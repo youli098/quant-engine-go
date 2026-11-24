@@ -48,7 +48,8 @@ func TestShadowParallelIsIndependentScan(t *testing.T) {
 	}
 	src := string(b)
 
-	iPar := strings.Index(src, "if shadowParallel() && !trade.IsObserveOnly() {")
+	// [2026-11-24] 守卫后面还跟了冷却判定(!ShadowInCooldown), 用前缀匹配。
+	iPar := strings.Index(src, "if shadowParallel() && !trade.IsObserveOnly()")
 	if iPar < 0 {
 		t.Fatalf("找不到独立扫描的并行影子分支(必须带 !trade.IsObserveOnly() 守卫)")
 	}
