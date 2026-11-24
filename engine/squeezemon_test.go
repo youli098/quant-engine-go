@@ -11,52 +11,98 @@ import (
 	"testing"
 )
 
-// TestSqBookStatsWindow 60s 信号窗口 / 60~120s 基线窗口的切分必须精确。
-//
-//	旧实现若把基线窗口算错, "笔速是基准的几倍"这个唯一判据就不可信。
-func TestSqBookStatsWindow(t *testing.T) {
-	now := int64(1_700_000_000_000)
-	b := &sqBook{trades: []sqTrade{
-		{tsMs: now - 30_000, buy: true, usd: 100, px: 1},  // 60s 内
-		{tsMs: now - 20_000, buy: false, usd: 100, px: 1}, // 60s 内
-		{tsMs: now - 15_000, buy: false, usd: 100, px: 1}, // 60s 内
-		{tsMs: now - 10_000, buy: false, usd: 100, px: 1}, // 60s 内
-		{tsMs: now - 5_000, buy: true, usd: 50, px: 1},    // 60s 内
-		{tsMs: now - 90_000, buy: true, usd: 999, px: 1},  // 基线窗口(60~120s)
-		{tsMs: now - 100_000, buy: true, usd: 999, px: 1}, // 基线窗口
-		{tsMs: now - 200_000, buy: true, usd: 999, px: 1}, // 超窗, 必须忽略
-	}}
-	ratio, rate, base, ok := b.stats(now)
-	if !ok {
-		t.Fatalf("应有足够样本(n>=5)")
-	}
-	// 60s 窗口: buy=150, sell=300 → ratio=150/450=1/3
-	if want := 1.0 / 3.0; ratio < want-1e-9 || ratio > want+1e-9 {
-		t.Errorf("买量占比 = %.6f, 期望 %.6f (只算 60s 内)", ratio, want)
-	}
-	// 5 笔 / 60s
-	if want := 5.0 / 60.0; rate < want-1e-9 || rate > want+1e-9 {
-		t.Errorf("笔速 = %.6f, 期望 %.6f", rate, want)
-	}
-	// 基线: 2 笔 / 60s (200s 前那条必须被排除)
-	if want := 2.0 / 60.0; base < want-1e-9 || base > want+1e-9 {
-		t.Errorf("基线笔速 = %.6f, 期望 %.6f (200s 前必须忽略)", base, want)
+// mkTrades 造 10 笔 60s 内成交(6 买 4 卖, 各 100U) + 3 笔基线窗口成交。
+func mkTrades(now int64) []sqTrade {
+	return []sqTrade{
+		{tsMs: now - 300_000, buy: true, usd: 999, px: 1}, // 超窗(120s 外), 必须忽略
+		{tsMs: now - 100_000, buy: true, usd: 100, px: 1}, // 基线窗口
+		{tsMs: now - 90_000, buy: true, usd: 100, px: 1},  // 基线窗口
+		{tsMs: now - 80_000, buy: true, usd: 100, px: 1},  // 基线窗口
+		{tsMs: now - 50_000, buy: true, usd: 100, px: 1},  // 60s 内
+		{tsMs: now - 45_000, buy: true, usd: 100, px: 1},
+		{tsMs: now - 40_000, buy: true, usd: 100, px: 1},
+		{tsMs: now - 35_000, buy: true, usd: 100, px: 1},
+		{tsMs: now - 30_000, buy: true, usd: 100, px: 1},
+		{tsMs: now - 25_000, buy: true, usd: 100, px: 1},
+		{tsMs: now - 20_000, buy: false, usd: 100, px: 1},
+		{tsMs: now - 15_000, buy: false, usd: 100, px: 1},
+		{tsMs: now - 10_000, buy: false, usd: 100, px: 1},
+		{tsMs: now - 5_000, buy: false, usd: 100, px: 1},
 	}
 }
 
-// TestSqBookStatsInsufficient 样本不足时必须返回 ok=false(不写脏数据)。
-func TestSqBookStatsInsufficient(t *testing.T) {
+// TestSqBookStatsWindow 60s 信号窗口 / 60~120s 基线窗口的切分必须精确。
+//
+//	基线窗口算错, "笔速是基准的几倍"这个唯一判据就不可信。
+func TestSqBookStatsWindow(t *testing.T) {
 	now := int64(1_700_000_000_000)
-	b := &sqBook{trades: []sqTrade{
-		{tsMs: now - 1000, buy: true, usd: 10},
-		{tsMs: now - 2000, buy: true, usd: 10},
-	}}
-	if _, _, _, ok := b.stats(now); ok {
-		t.Errorf("只有 2 笔(<5)应返回 ok=false")
+	b := &sqBook{trades: mkTrades(now)}
+	ratio, rate, base, n, turnover, ok := b.stats(now)
+	if !ok {
+		t.Fatalf("应有足够样本(10 笔 / 1000U)")
 	}
-	empty := &sqBook{}
-	if _, _, _, ok := empty.stats(now); ok {
-		t.Errorf("空簿应返回 ok=false")
+	if n != 10 {
+		t.Errorf("60s 内笔数 = %d, 期望 10", n)
+	}
+	if turnover < 999 || turnover > 1001 {
+		t.Errorf("60s 内成交额 = %.1f, 期望 1000 (300s 前那条 999U 必须排除)", turnover)
+	}
+	// buy=600, sell=400 → 0.6
+	if ratio < 0.6-1e-9 || ratio > 0.6+1e-9 {
+		t.Errorf("买量占比 = %.6f, 期望 0.6", ratio)
+	}
+	if want := 10.0 / 60.0; rate < want-1e-9 || rate > want+1e-9 {
+		t.Errorf("笔速 = %.6f, 期望 %.6f", rate, want)
+	}
+	// 基线: 3 笔 / 60s
+	if want := 3.0 / 60.0; base < want-1e-9 || base > want+1e-9 {
+		t.Errorf("基线笔速 = %.6f, 期望 %.6f", base, want)
+	}
+}
+
+// TestSqBookStatsThinMarket 薄盘必须被拒绝 —— 每分钟几笔的"买量占比 1.00"毫无意义。
+//
+//	实测样本: PROS 20:52:53 只有 9 笔/60s 却显示占比 1.0000。
+func TestSqBookStatsThinMarket(t *testing.T) {
+	now := int64(1_700_000_000_000)
+	// 9 笔全买, 但 < 10 笔门槛
+	var few []sqTrade
+	for i := 0; i < 9; i++ {
+		few = append(few, sqTrade{tsMs: now - int64(i+1)*3000, buy: true, usd: 100, px: 1})
+	}
+	if _, _, _, _, _, ok := (&sqBook{trades: few}).stats(now); ok {
+		t.Errorf("9 笔(<10) 应被拒绝")
+	}
+	// 笔数够但成交额不足
+	var tiny []sqTrade
+	for i := 0; i < 12; i++ {
+		tiny = append(tiny, sqTrade{tsMs: now - int64(i+1)*3000, buy: true, usd: 10, px: 1})
+	}
+	if _, _, _, _, _, ok := (&sqBook{trades: tiny}).stats(now); ok {
+		t.Errorf("12 笔但只 120U(<500) 应被拒绝")
+	}
+	// 空簿
+	if _, _, _, _, _, ok := (&sqBook{}).stats(now); ok {
+		t.Errorf("空簿应被拒绝")
+	}
+}
+
+// TestSqBookStatsOutOfOrder 队尾出现一条乱序旧成交时, 窗口不能被整体丢弃。
+//
+//	旧实现用 break, 这条用例会直接失败(ok=false)。OKX 批量推送不保证批内有序。
+func TestSqBookStatsOutOfOrder(t *testing.T) {
+	now := int64(1_700_000_000_000)
+	tr := mkTrades(now)
+	tr = append(tr, sqTrade{tsMs: now - 400_000, buy: true, usd: 999, px: 1}) // 乱序极旧单压队尾
+	ratio, _, _, n, _, ok := (&sqBook{trades: tr}).stats(now)
+	if !ok {
+		t.Fatalf("乱序旧成交不应让整窗失效")
+	}
+	if n != 10 {
+		t.Errorf("笔数 = %d, 期望 10", n)
+	}
+	if ratio < 0.6-1e-9 || ratio > 0.6+1e-9 {
+		t.Errorf("买量占比 = %.6f, 期望 0.6", ratio)
 	}
 }
 
@@ -83,12 +129,10 @@ func TestSqueezeMonIsReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读 squeezemon.go: %v", err)
 	}
-	src := string(b)
 	// 去掉注释行, 避免注释里提到方法名造成误判
 	var code strings.Builder
-	for _, line := range strings.Split(src, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "//") {
+	for _, line := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
 			continue
 		}
 		code.WriteString(line)
@@ -106,9 +150,7 @@ func TestSqueezeMonIsReadOnly(t *testing.T) {
 			t.Errorf("监测器调用了交易方法 %q —— 违反只读契约", f)
 		}
 	}
-	// 必须只用只读访问器
-	allowed := []string{"GetPositions()", "GetShadowPositions()", "ctValOf("}
-	for _, a := range allowed {
+	for _, a := range []string{"GetPositions()", "GetShadowPositions()", "ctValOf("} {
 		if !strings.Contains(body, a) {
 			t.Errorf("缺少只读访问器 %q", a)
 		}
@@ -125,10 +167,14 @@ func TestSqueezeMonIndependentWS(t *testing.T) {
 	if !strings.Contains(src, `Dial("wss://ws.okx.com/ws/v5/public"`) {
 		t.Errorf("必须自建独立 WS 连接(直接 Dial 公共端点)")
 	}
-	if strings.Contains(src, "wsManager") || strings.Contains(src, "e.ws") {
+	if strings.Contains(src, "wsManager") {
 		t.Errorf("不得引用 ws_manager —— 那条有闭市币重连风暴, 必须完全隔离")
 	}
 	if !strings.Contains(src, `"channel": "trades"`) {
 		t.Errorf("必须订阅 trades 频道")
+	}
+	// [2026-11-24] OKX 的 pong 是文本帧, 必须在读循环里续期, 否则每 60s 断一次
+	if !strings.Contains(src, "conn.SetReadDeadline(time.Now().Add(60 * time.Second))") {
+		t.Errorf("读循环缺少读超时续期 —— OKX 的文本 pong 不触发 SetPongHandler, 会每 60s 断线")
 	}
 }

@@ -187,6 +187,11 @@ func (s *squeezeMon) connectAndServe() error {
 		if err != nil {
 			return err
 		}
+		// [2026-11-24 必修] 每条消息都续期读超时。
+		//   坑: OKX 公共 WS 要求客户端发**文本** "ping", 服务端回**文本** "pong";
+		//   SetPongHandler 只对 WebSocket 控制帧生效 → 收不到 → 60 秒后必然 i/o timeout。
+		//   实测 20:53:18 断线一次, 每 60 秒丢一次数据。
+		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		s.onMessage(msg)
 	}
 }
@@ -297,9 +302,11 @@ func (s *squeezeMon) onMessage(raw []byte) {
 }
 
 // stats 计算 60s 窗口买量占比与笔速, 以及 60~120s 基线笔速。调用方需持锁。
-func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, ok bool) {
+// 同时返回成交笔数 n 与成交额 turnover —— 薄盘币(每分钟几笔)的"买量占比 1.00"毫无意义,
+// 实测 PROS 20:52:53 就是 9 笔/60s 却显示占比 1.0000。
+func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, n int, turnover float64, ok bool) {
 	var buy, sell float64
-	var n, bn int
+	var bn int
 	for i := len(b.trades) - 1; i >= 0; i-- {
 		age := now - b.trades[i].tsMs
 		if age > sqBaseMs {
@@ -319,10 +326,11 @@ func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, ok bool) {
 		}
 	}
 	tot := buy + sell
-	if tot <= 0 || n < 5 {
-		return 0, 0, 0, false
+	// 最小活跃度: 60 秒内至少 10 笔且成交额 >= $500, 否则视为薄盘噪音不记录
+	if tot < 500 || n < 10 {
+		return 0, 0, 0, n, tot, false
 	}
-	return buy / tot, float64(n) / 60.0, float64(bn) / 60.0, true
+	return buy / tot, float64(n) / 60.0, float64(bn) / 60.0, n, tot, true
 }
 
 func (s *squeezeMon) tickLoop() {
@@ -393,9 +401,9 @@ func (s *squeezeMon) tick() {
 			continue
 		}
 
-		ratio, rate, base, ok := bk.stats(now)
+		ratio, rate, base, ntrades, turnover, ok := bk.stats(now)
 		if !ok {
-			continue // 样本不足: 不记, 也不占档位(下一个 tick 还能补记)
+			continue // 薄盘/样本不足: 不记, 也不占档位(下一个 tick 还能补记)
 		}
 		set[bucket] = true
 
@@ -418,19 +426,19 @@ func (s *squeezeMon) tick() {
 		if p.shadow {
 			tag = "shadow"
 		}
-		s.e.addLog(fmt.Sprintf("[挤空监测] %s %s 浮亏%.1f%% 买量占比%.2f 笔速%.1f/s(基准%.1f/s x%.1f) 持续%.0fs 现价%.6g",
-			p.sym, tag, pnl, ratio, rate, base, mult, sustained, px))
-		s.writeCSV(now, p.sym, tag, pnl, ratio, rate, base, mult, sustained, px)
+		s.e.addLog(fmt.Sprintf("[挤空监测] %s %s 浮亏%.1f%% 买量占比%.2f 笔数%d 成交额$%.0f 笔速%.1f/s(基准%.1f/s x%.1f) 持续%.0fs 现价%.6g",
+			p.sym, tag, pnl, ratio, ntrades, turnover, rate, base, mult, sustained, px))
+		s.writeCSV(now, p.sym, tag, pnl, ratio, rate, base, mult, sustained, px, ntrades, turnover)
 	}
 }
 
-func (s *squeezeMon) writeCSV(ts int64, sym, tag string, pnl, ratio, rate, base, mult, sustained, price float64) {
+func (s *squeezeMon) writeCSV(ts int64, sym, tag string, pnl, ratio, rate, base, mult, sustained, price float64, ntrades int, turnover float64) {
 	if s.csv == nil {
 		return
 	}
 	s.csvMu.Lock()
 	defer s.csvMu.Unlock()
-	fmt.Fprintf(s.csv, "%d,%s,%s,%.3f,%.4f,%.3f,%.3f,%.2f,%.0f,%.8g\n",
-		ts, sym, tag, pnl, ratio, rate, base, mult, sustained, price)
+	fmt.Fprintf(s.csv, "%d,%s,%s,%.3f,%.4f,%.3f,%.3f,%.2f,%.0f,%.8g,%d,%.0f\n",
+		ts, sym, tag, pnl, ratio, rate, base, mult, sustained, price, ntrades, turnover)
 	s.csv.Sync()
 }
