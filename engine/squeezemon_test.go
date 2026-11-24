@@ -7,6 +7,7 @@ package engine
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -70,8 +71,10 @@ func TestSqBookStatsThinMarket(t *testing.T) {
 	for i := 0; i < 9; i++ {
 		few = append(few, sqTrade{tsMs: now - int64(i+1)*3000, buy: true, usd: 100, px: 1})
 	}
-	if _, _, _, _, _, ok := (&sqBook{trades: few}).stats(now); ok {
+	if r, _, _, _, _, ok := (&sqBook{trades: few}).stats(now); ok {
 		t.Errorf("9 笔(<10) 应被拒绝")
+	} else if r <= 0 {
+		t.Errorf("薄盘也必须返回真实占比(全买应为 1.0), 不能抹成 %.2f —— 快照行要的就是这个值", r)
 	}
 	// 笔数够但成交额不足
 	var tiny []sqTrade
@@ -210,5 +213,57 @@ func TestSqueezeSnapshotBeforeThreshold(t *testing.T) {
 	// 无成交时占比必须给哨兵值, 不能记 0 冒充"全是卖"
 	if !strings.Contains(src, "ratioOut = -1") {
 		t.Errorf("无成交时未写哨兵 -1 —— 0 会被误读成'100%% 卖盘'")
+	}
+}
+
+// TestWriteCSVColumnCount CSV 的列数必须与表头完全一致(13 列)。
+//
+//	上产时踩过: writeCSV 加了 kind 参数但 Fprintf 格式串没同步,
+//	结果表头 13 列、数据 12 列 —— 分析脚本整列错位, 且不会报错。
+func TestWriteCSVColumnCount(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sq.csv")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("建临时 CSV: %v", err)
+	}
+	s := &squeezeMon{csv: f}
+	// 13 个字段: ts,symbol,side_tag,kind,pnl,buy_ratio,rate,base_rate,mult,sustained,price,n,turnover
+	s.writeCSV(1700000000000, "PROS-USDT-SWAP", "live", "snap", -7.555, 0.42, 1.5, 3.0, 0.5, 90, 0.6805, 9, 1257)
+	f.Close()
+
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读回 CSV: %v", err)
+	}
+	line := strings.TrimSpace(string(b))
+	fields := strings.Split(line, ",")
+	if len(fields) != 13 {
+		t.Fatalf("CSV 列数 = %d, 期望 13 (表头也是 13 列) —— 写读已错位。实际行: %s", len(fields), line)
+	}
+	if fields[3] != "snap" {
+		t.Errorf("第 4 列应为 kind=snap, 实际 %q", fields[3])
+	}
+	if fields[11] != "9" || fields[12] != "1257" {
+		t.Errorf("末两列应为 n_trades=9 / turnover=1257, 实际 %q / %q", fields[11], fields[12])
+	}
+}
+
+// TestCSVHeaderMatchesWriter 表头列数必须与 writeCSV 的字段数一致。
+func TestCSVHeaderMatchesWriter(t *testing.T) {
+	b, err := os.ReadFile("squeezemon.go")
+	if err != nil {
+		t.Fatalf("读 squeezemon.go: %v", err)
+	}
+	src := string(b)
+	i := strings.Index(src, `f.WriteString("ts,symbol,`)
+	if i < 0 {
+		t.Fatalf("找不到 CSV 表头")
+	}
+	seg := src[i+len(`f.WriteString("`) : i+len(`f.WriteString("`)+300]
+	hdr := seg[:strings.Index(seg, `
+`)]
+	if got := len(strings.Split(hdr, ",")); got != 13 {
+		t.Errorf("表头列数 = %d, 期望 13: %s", got, hdr)
 	}
 }

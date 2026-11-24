@@ -329,11 +329,17 @@ func (b *sqBook) stats(now int64) (buyRatio, rate, baseRate float64, n int, turn
 		}
 	}
 	tot := buy + sell
-	// 最小活跃度: 60 秒内至少 10 笔且成交额 >= $500, 否则视为薄盘噪音不记录
-	if tot < 500 || n < 10 {
+	if tot <= 0 {
 		return 0, 0, 0, n, tot, false
 	}
-	return buy / tot, float64(n) / 60.0, float64(bn) / 60.0, n, tot, true
+	// [2026-11-24] 占比/笔速**始终**按真实值返回, ok 只表示"是否达到事件行门槛"。
+	//   旧实现未达门槛时返回 0 占比 —— 快照行要的正是"没达门槛时的真实占比",
+	//   实测 21:29:47 那行显示"买量占比0.00 笔数9"其实是 9 笔里有买有卖, 被抹成 0 了。
+	buyRatio = buy / tot
+	rate = float64(n) / 60.0
+	baseRate = float64(bn) / 60.0
+	ok = tot >= 500 && n >= 10 // 最小活跃度: 薄盘噪音不写事件行
+	return buyRatio, rate, baseRate, n, tot, ok
 }
 
 func (s *squeezeMon) tickLoop() {
@@ -461,7 +467,7 @@ func (s *squeezeMon) writeCSV(ts int64, sym, tag, kind string, pnl, ratio, rate,
 	}
 	s.csvMu.Lock()
 	defer s.csvMu.Unlock()
-	fmt.Fprintf(s.csv, "%d,%s,%s,%.3f,%.4f,%.3f,%.3f,%.2f,%.0f,%.8g,%d,%.0f\n",
-		ts, sym, tag, pnl, ratio, rate, base, mult, sustained, price, ntrades, turnover)
+	fmt.Fprintf(s.csv, "%d,%s,%s,%s,%.3f,%.4f,%.3f,%.3f,%.2f,%.0f,%.8g,%d,%.0f\n",
+		ts, sym, tag, kind, pnl, ratio, rate, base, mult, sustained, price, ntrades, turnover)
 	s.csv.Sync()
 }
