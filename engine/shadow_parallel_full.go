@@ -1,0 +1,71 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+
+	"quant-engine/trade"
+)
+
+// openParallelShadowOnFullBeds [2026-11-24] 实盘满仓时给影子独立开仓。
+//
+// 为什么必须单独一条路径:
+//
+//	Phase2 在 `remainingSlots <= 0` 时整轮 return(engine_scan.go "[满仓] N个候选未开仓"), 而并行
+//	影子分支在主循环里 → 实盘一旦满仓就永远走不到。可"影子做实盘因满仓漏掉的单"恰恰是本次
+//	对照的核心: 回测里 OKTA/AI#2 两笔就是实盘没床而漏掉、随后各自止损的。
+//	实测 2026-11-24 14:33 上产后实盘 4/4 满仓, 全程没有任何 [并行影子] 行 —— 就是这个原因。
+//
+// 仓位口径:
+//
+//	与主循环同一条公式 min(POSX, RISK_PCT/(SL×1.5), NOTIONAL_CAP), 但基数用【影子自己的权益】。
+//	影子是独立账户(权益 ~2249, 与实盘 389 完全无关), 拿实盘权益算会把它饿死或撑爆。
+//	百分比口径的对照(止损率、出场价差)与绝对名义无关, 所以这里不追求与实盘同张数。
+//
+// 上限: 影子自己的 4 床由 OpenShadowPosition 内部检查, 满了会返回错误并打 [并行影子跳过]。
+func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
+	if !shadowParallel() || trade.IsObserveOnly() {
+		return
+	}
+	eq, _ := e.executor.ShadowAccount()
+	if eq <= 0 {
+		return
+	}
+	posx := envFloat("POSX", 0.698)
+	riskPct := envFloat("RISK_PCT", 0.144)
+	capX := envFloat("NOTIONAL_CAP", 0.70)
+	for _, c := range cands {
+		sl := c.sig.SLPct
+		if sl <= 0 || c.price <= 0 {
+			continue
+		}
+		frac := math.Min(posx, math.Min(riskPct/((sl/100)*1.5), capX))
+		ctv := e.ctValOf(c.symbol)
+		if ctv <= 0 {
+			continue
+		}
+		notional := eq * frac
+		size := notional / (c.price * ctv)
+		lot := e.lotSzOf(c.symbol)
+		size = alignOrderSize(size, lot)
+		if size <= 0 {
+			continue
+		}
+		holdMin := c.sig.HoldMin
+		if holdMin <= 0 {
+			holdMin = 360
+			if c.sig.Direction == "buy" {
+				holdMin = 180
+			}
+		}
+		if err := e.executor.OpenShadowPosition(c.symbol, c.sig.Direction, size, c.price,
+			c.sig.SLPct, c.sig.TPPct, 4, holdMin, c.sig.LossExtend,
+			trade.TrailArmForScore(c.sig.Strategy, c.sig.Score)); err != nil {
+			e.addLog(fmt.Sprintf("[并行影子跳过] %s %v (实盘满仓, 影子独立判断)", c.symbol, err))
+			continue
+		}
+		sn, sp, spf, swr := e.executor.ShadowStats()
+		e.addLog(fmt.Sprintf("[并行影子] %s %s 张数=%g 入=%.8g SL=%.2f%% 名义≈$%.0f (实盘满仓, 影子独立床位; 累计%d笔 %+.1f%% PF%.2f 胜率%.0f%%)",
+			c.symbol, c.sig.Direction, size, c.price, c.sig.SLPct, notional, sn, sp, spf, swr*100))
+	}
+}

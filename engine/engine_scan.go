@@ -505,6 +505,10 @@ func (e *Engine) scanCycle() {
 		if len(candidates) > 0 {
 			e.addLog(fmt.Sprintf("[满仓] %d个候选未开仓（无空位，B1）", len(candidates)))
 		}
+		// [2026-11-24] 实盘满仓时影子必须仍能独立开仓 —— 否则"影子做实盘漏掉的单"这条对照
+		//   永远失效(主循环里的并行影子分支在本 return 之后, 实测上产后 4/4 满仓全程零 [并行影子])。
+		//   详见 engine/shadow_parallel_full.go 头注释。
+		e.openParallelShadowOnFullBeds(candidates)
 		return
 	}
 	// [P1-4 修复] 余额<$1 强制同步(阻塞刷新余额, 不信陈旧 paperBal):
