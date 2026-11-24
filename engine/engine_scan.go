@@ -1034,32 +1034,6 @@ func (e *Engine) scanCycle() {
 			}
 		}
 
-		// [2026-11-24 并行影子·独立扫描] 实盘照跑的同时, 让影子用【自己的 4 床】独立开仓:
-		//   同一份信号流、同一份配置(rel30 + 止损帽)、同一段时间, 但床位占用与出场判定各自独立。
-		//   目的: 把「影子止损率 4.6% vs 实盘 8.9%」的差异拆成两部分 ——
-		//     (a) 选单差异: 实盘满仓漏掉的信号影子会做(回测里 OKTA/AI#2 就是这么分叉的);
-		//     (b) 出场差异: 实盘 OKX OCO(mark)+真实成交 vs 影子引擎 WS(last)+理论价。
-		//   位置铁律: 必须在 observe 分支【之前】、在实盘下单【之前】。
-		//     放在实盘下单成功之后 = 复制实盘 = 两者只差出场源, 等同没有对照价值(用户 2026-11-24 指出)。
-		if shadowParallel() && !trade.IsObserveOnly() && !e.executor.ShadowInCooldown(c.symbol) {
-			sHold := c.sig.HoldMin
-			if sHold <= 0 {
-				sHold = 360
-				if c.sig.Direction == "buy" {
-					sHold = 180
-				}
-			}
-			if err := e.executor.OpenShadowPosition(c.symbol, c.sig.Direction, size, c.price,
-				c.sig.SLPct, c.sig.TPPct, lever, sHold, c.sig.LossExtend,
-				trade.TrailArmForScore(c.sig.Strategy, c.sig.Score)); err != nil {
-				e.addLog(fmt.Sprintf("[并行影子跳过] %s %v", c.symbol, err))
-			} else {
-				sn, sp, spf, swr := e.executor.ShadowStats()
-				e.addLog(fmt.Sprintf("[并行影子] %s %s 张数=%g 入=%.8g SL=%.2f%% (独立床位, 累计%d笔 %+.1f%% PF%.2f 胜率%.0f%%)",
-					c.symbol, c.sig.Direction, size, c.price, c.sig.SLPct, sn, sp, spf, swr*100))
-			}
-		}
-
 		// [2026-10-24 观察模式] 所有闸(含槽位复检)已通过 → 只打绿圆圈日志, 不真开仓。
 		//   语义: 能走到这里 = 该币满足全部开仓条件(信号/分侧/时段/踩踏/灾难/贴顶/ATS/组合风控/槽位)。
 		if trade.IsObserveOnly() {
@@ -1223,6 +1197,43 @@ func (e *Engine) scanCycle() {
 				outcome.Leverage, outcome.SLPct, notional,
 				notional/math.Max(float64(outcome.Leverage), 1),
 				e.openLagFields(c.sig.Symbol, c.sig.Price, c.sig.RefPx)))
+
+			// [2026-11-24 并行影子·改序] 影子必须在实盘下单【成功之后】才开仓。
+			//
+			//	旧位置在实盘下单之前, 于是实盘被闸拦掉的单影子照样持有 —— 实测 POET:
+			//	  18:16:18 [影子开仓] 张数=48 入=3.834
+			//	  18:16:19 [开仓回滚] 开仓链路失败
+			//	  18:16:19 [开仓失败] 盘口已偏离信号基准 0.861% > 0.50% (放弃不追价)
+			//	产生"影子有、实盘没有"的伪样本(实盘根本不会做这单), 污染对照。
+			//
+			//	与"复制实盘"的区别: 实盘满仓时走 openParallelShadowOnFullBeds(影子独立扫自己 4 床),
+			//	影子仍会做下实盘因满仓漏掉的信号 —— 选单差异那条样本不受影响。
+			//
+			//	尺寸口径: shadowSizeFor 用【影子自己的权益】, 不复用实盘 size
+			//	(旧实现导致 FLNC/POET 影子保证金 = 实盘 $46, 而影子权益 $2168 按公式应为 $378)。
+			if shadowParallel() && !trade.IsObserveOnly() && !e.executor.ShadowInCooldown(c.symbol) {
+				sHold := c.sig.HoldMin
+				if sHold <= 0 {
+					sHold = 360
+					if c.sig.Direction == "buy" {
+						sHold = 180
+					}
+				}
+				if sSize, sFrac := e.shadowSizeFor(c.symbol, c.sig.SLPct, c.price); sSize > 0 {
+					if err := e.executor.OpenShadowPosition(c.symbol, c.sig.Direction, sSize, c.price,
+						c.sig.SLPct, c.sig.TPPct, lever, sHold, c.sig.LossExtend,
+						trade.TrailArmForScore(c.sig.Strategy, c.sig.Score)); err != nil {
+						e.addLog(fmt.Sprintf("[并行影子跳过] %s %v", c.symbol, err))
+					} else {
+						sn, sp, spf, swr := e.executor.ShadowStats()
+						e.addLog(fmt.Sprintf("[并行影子] %s %s 张数=%g 入=%.8g SL=%.2f%% 名义≈$%.0f frac=%.3f (影子权益基数, 累计%d笔 %+.1f%% PF%.2f 胜率%.0f%%)",
+							c.symbol, c.sig.Direction, sSize, c.price, c.sig.SLPct,
+							sSize*c.price*e.ctValOf(c.symbol), sFrac, sn, sp, spf, swr*100))
+					}
+				} else {
+					e.addLog(fmt.Sprintf("[并行影子跳过] %s 影子尺寸算不出(SL=%.2f%% px=%.8g)", c.symbol, c.sig.SLPct, c.price))
+				}
+			}
 			openedThisCycle++
 			quota.opened(c.sig.Direction) // [P1-D] 方向配额本地计数(与 openedThisCycle 同点维护)
 			e.lastOpenTime = time.Now()

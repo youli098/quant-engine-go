@@ -22,6 +22,33 @@ import (
 //	影子是独立账户(权益 ~2249, 与实盘 389 完全无关), 拿实盘权益算会把它饿死或撑爆。
 //	百分比口径的对照(止损率、出场价差)与绝对名义无关, 所以这里不追求与实盘同张数。
 //
+
+// shadowSizeFor [2026-11-24 尺寸口径唯一出处] 影子独立尺寸。
+//
+//	公式与满仓钩子、实盘同一条: min(POSX, RISK_PCT/(SL×1.5), NOTIONAL_CAP), 但基数用【影子自己的权益】。
+//	为什么必须用影子权益: 旧实现主循环那条路直接复用实盘 size —— 实测 FLNC/POET 影子保证金各 $46,
+//	与实盘持平, 而影子权益 $2168 按公式应为 $378。结果同一影子账户里 BOT/ROK 是 $1570(满仓钩子开的)、
+//	FLNC/POET 是 $184(主循环开的), 差 8.1 倍, 绝对盈亏混在一起无法对比。
+func (e *Engine) shadowSizeFor(symbol string, slPct, price float64) (size, frac float64) {
+	if slPct <= 0 || price <= 0 {
+		return 0, 0
+	}
+	ctv := e.ctValOf(symbol)
+	if ctv <= 0 {
+		return 0, 0
+	}
+	eq, _ := e.executor.ShadowAccount()
+	if eq <= 0 {
+		return 0, 0
+	}
+	posx := envFloat("POSX", 0.698)
+	riskPct := envFloat("RISK_PCT", 0.144)
+	capX := envFloat("NOTIONAL_CAP", 0.70)
+	frac = math.Min(posx, math.Min(riskPct/((slPct/100)*1.5), capX))
+	size = alignOrderSize(eq*frac/(price*ctv), e.lotSzOf(symbol))
+	return size, frac
+}
+
 // 上限: 影子自己的 4 床由 OpenShadowPosition 内部检查, 满了会返回错误并打 [并行影子跳过]。
 func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
 	if !shadowParallel() || trade.IsObserveOnly() {
@@ -62,18 +89,11 @@ func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
 			e.addLog(fmt.Sprintf("[并行影子跳过] %s SL=%.2f%% price=%.8g (几何非法)", c.symbol, sl, c.price))
 			continue
 		}
-		frac := math.Min(posx, math.Min(riskPct/((sl/100)*1.5), capX))
-		ctv := e.ctValOf(c.symbol)
-		if ctv <= 0 {
-			e.addLog(fmt.Sprintf("[并行影子跳过] %s ctVal=%.6g (合约规格缺失)", c.symbol, ctv))
-			continue
-		}
+		// [2026-11-24] 尺寸统一走 shadowSizeFor(唯一出处), 不再本函数内联一份。
+		size, frac := e.shadowSizeFor(c.symbol, sl, c.price)
 		notional := eq * frac
-		size := notional / (c.price * ctv)
-		lot := e.lotSzOf(c.symbol)
-		size = alignOrderSize(size, lot)
 		if size <= 0 {
-			e.addLog(fmt.Sprintf("[并行影子跳过] %s 算不出张数 raw=%.6g lot=%.6g notional=%.2f", c.symbol, notional/(c.price*ctv), lot, notional))
+			e.addLog(fmt.Sprintf("[并行影子跳过] %s 算不出张数 notional=%.2f frac=%.4f", c.symbol, notional, frac))
 			continue
 		}
 		holdMin := c.sig.HoldMin

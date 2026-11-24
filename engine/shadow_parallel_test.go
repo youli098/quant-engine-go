@@ -53,25 +53,34 @@ func TestShadowParallelIsIndependentScan(t *testing.T) {
 	if iPar < 0 {
 		t.Fatalf("找不到独立扫描的并行影子分支(必须带 !trade.IsObserveOnly() 守卫)")
 	}
-	// observe 分支要取【并行影子之后】的那一个 —— 文件前面别处也可能有 IsObserveOnly 判断。
-	iObs := strings.Index(src[iPar:], "if trade.IsObserveOnly() {")
+	iOpen := strings.Index(src, "outcome, err, ok := openWithTimeout(")
 	iLive := strings.Index(src, "[下单成功]")
-	if iObs < 0 || iLive < 0 {
-		t.Fatalf("找不到锚点: observe(+%d) 下单成功=%d", iObs, iLive)
-	}
-	if iObs < 0 {
-		t.Errorf("并行影子分支之后没有 observe 分支")
-	}
-	if iPar > iLive {
-		t.Errorf("并行影子分支在实盘下单之后 —— 那就变成复制实盘, 选单差异测不出来了")
+	if iOpen < 0 || iLive < 0 {
+		t.Fatalf("找不到锚点: openWithTimeout=%d 下单成功=%d", iOpen, iLive)
 	}
 
+	// [2026-11-24 语义反转] 影子必须在实盘下单【成功之后】才开仓。
+	//
+	//	旧语义(<=11-24 白天): 必须在实盘下单之前 —— 理由是"放在之后=复制实盘"。
+	//	实测反例 POET: 影子 18:16:18 开仓 48 张, 实盘 18:16:19 被 MAX_DEV 拦下
+	//	(盘口偏离信号基准 0.861% > 0.50%) 并回滚 → 影子持有一笔实盘永远不会做的单, 污染对照。
+	//	而"选单差异"那条样本不受影响: 实盘满仓时走 openParallelShadowOnFullBeds(影子独立扫自己 4 床)。
+	if iPar < iOpen {
+		t.Errorf("并行影子分支在 openWithTimeout 之前 —— 实盘被闸拦掉的单影子会照样持有(POET 伪样本)")
+	}
+	if iPar < iLive {
+		t.Errorf("并行影子分支在 [下单成功] 之前 —— 必须等实盘下单成功才开影子")
+	}
+
+	// 取 3000 字窗口(约 45 行)。不用内层 if 的右括号做截断锚点 —— 那会提前截断;
+	// 2026-11-24 上午踩过一次, 误报"钩子在 return 之后"。
 	seg := src[iPar:]
-	if end := strings.Index(seg, "\n\t\tif trade.IsObserveOnly() {"); end > 0 {
-		seg = seg[:end]
+	if len(seg) > 3000 {
+		seg = seg[:3000]
 	}
 	for _, must := range []string{
 		"OpenShadowPosition(",
+		"shadowSizeFor(",
 		"c.sig.SLPct",
 		"c.sig.TPPct",
 		"c.price",
@@ -81,11 +90,46 @@ func TestShadowParallelIsIndependentScan(t *testing.T) {
 			t.Errorf("并行影子分支缺少 %q", must)
 		}
 	}
-	if strings.Contains(seg, "continue") {
-		t.Errorf("并行影子分支里不能有 continue —— 那会跳过实盘下单")
+	// 尺寸必须走 shadowSizeFor(影子权益基数), 不得直接复用实盘 size。
+	if strings.Contains(seg, "OpenShadowPosition(c.symbol, c.sig.Direction, size,") {
+		t.Errorf("影子直接复用实盘 size —— 保证金会与实盘持平(实测 FLNC/POET $46 vs 应为 $378)")
 	}
-	if strings.Contains(seg, "outcome.") {
-		t.Errorf("并行影子分支不能引用 outcome —— 它在实盘下单之后才有值(影子是独立账户, 用信号几何)")
+	if strings.Contains(seg, "continue") {
+		t.Errorf("并行影子分支里出现 continue —— 会跳过实盘下单后续逻辑")
+	}
+}
+
+// TestShadowSizeUsesShadowEquity [2026-11-24] 影子尺寸必须以【影子自己的权益】为基数。
+//
+//	事故: 主循环那条路直接复用实盘 size, 实测 FLNC/POET 影子保证金各 $46 = 实盘持平,
+//	而影子权益 $2168 按 min(0.698, 0.144/(SL×1.5), 0.70) 应为 $378。同一账户里
+//	BOT/ROK($1570, 满仓钩子开的) 与 FLNC/POET($184, 主循环开的) 差 8.1 倍, 无法对比。
+func TestShadowSizeUsesShadowEquity(t *testing.T) {
+	b, err := os.ReadFile("shadow_parallel_full.go")
+	if err != nil {
+		t.Fatalf("读 shadow_parallel_full.go: %v", err)
+	}
+	src := string(b)
+	i := strings.Index(src, "func (e *Engine) shadowSizeFor(")
+	if i < 0 {
+		t.Fatalf("找不到 shadowSizeFor —— 尺寸必须有唯一出处")
+	}
+	j := strings.Index(src[i:], string([]byte{10, 125, 10})) // 函数体结束锚点
+	if j < 0 {
+		t.Fatalf("shadowSizeFor 函数体未闭合")
+	}
+	body := src[i : i+j]
+	for _, must := range []string{"ShadowAccount()", "posx", "riskPct", "capX", "alignOrderSize"} {
+		if !strings.Contains(body, must) {
+			t.Errorf("shadowSizeFor 缺少 %q", must)
+		}
+	}
+	if strings.Contains(body, "GetPositions()") || strings.Contains(body, "paperBal") {
+		t.Errorf("shadowSizeFor 用了实盘权益源 —— 必须用 ShadowAccount()")
+	}
+	// 两条开仓路径都必须走 shadowSizeFor, 不得再有内联公式副本。
+	if n := strings.Count(src, "frac = math.Min(posx"); n != 1 {
+		t.Errorf("内联尺寸公式出现 %d 次(应为 1, 唯一出处=shadowSizeFor)", n)
 	}
 }
 
