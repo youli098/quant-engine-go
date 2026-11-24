@@ -43,6 +43,7 @@ const (
 	sqRatioOn       = 0.65    // 主动买量占比阈值(仅用于日志标记/持续计时)
 	sqTickMs        = 5_000   // 持仓评估间隔
 	sqResubMs       = 30_000  // 订阅集刷新间隔
+	sqSnapMs        = 300_000 // 快照行间隔(无门槛, 提供对照组)
 )
 
 type sqTrade struct {
@@ -65,8 +66,9 @@ type squeezeMon struct {
 	books map[string]*sqBook
 	subs  map[string]bool
 
-	logged map[string]map[int]bool // symbol -> 已记录的浮亏档位(绝对值, 如 3 表示 -3%)
-	since  map[string]int64        // symbol -> 买量占比首次超阈值的毫秒时刻
+	logged   map[string]map[int]bool // symbol -> 已记录的浮亏档位(绝对值, 如 3 表示 -3%)
+	lastSnap map[string]int64        // symbol -> 上次快照时刻(ms), 每仓独立计时
+	since    map[string]int64        // symbol -> 买量占比首次超阈值的毫秒时刻
 
 	csvMu sync.Mutex
 	csv   *os.File
@@ -87,17 +89,18 @@ func sqCSVPath() string {
 
 func newSqueezeMon(e *Engine, proxyURL string) *squeezeMon {
 	s := &squeezeMon{
-		e:      e,
-		proxy:  proxyURL,
-		books:  make(map[string]*sqBook),
-		subs:   make(map[string]bool),
-		logged: make(map[string]map[int]bool),
-		since:  make(map[string]int64),
+		e:        e,
+		proxy:    proxyURL,
+		books:    make(map[string]*sqBook),
+		subs:     make(map[string]bool),
+		logged:   make(map[string]map[int]bool),
+		lastSnap: make(map[string]int64),
+		since:    make(map[string]int64),
 	}
 	if f, err := os.OpenFile(sqCSVPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644); err == nil {
 		s.csv = f
 		if st, serr := f.Stat(); serr == nil && st.Size() == 0 {
-			f.WriteString("ts,symbol,side_tag,pnl_pct,buy_ratio,rate_per_s,base_rate_per_s,rate_mult,sustained_s,price\n")
+			f.WriteString("ts,symbol,side_tag,kind,pnl_pct,buy_ratio,rate_per_s,base_rate_per_s,rate_mult,sustained_s,price,n_trades,turnover_usd\n")
 		}
 	} else {
 		e.addLog(fmt.Sprintf("[挤空监测] CSV 打开失败: %v (仅记录到日志)", err))
@@ -385,8 +388,32 @@ func (s *squeezeMon) tick() {
 		if p.sell {
 			pnl = -pnl
 		}
+		tag := "live"
+		if p.shadow {
+			tag = "shadow"
+		}
+
+		// [2026-11-24 快照行] 每仓每 5 分钟一条, 无任何门槛 —— 提供对照组。
+		//   没有对照组就无法判断"买量占比 0.76"是否异常(也许平时也是 0.76)。
+		//   同时能回答"死盘持仓是否必然超时": 实测 EWT 每分 4 笔 $35, 120 分钟只走 0.79%。
+		if now-s.lastSnap[p.sym] >= sqSnapMs {
+			s.lastSnap[p.sym] = now
+			r2, rt2, b2, n2, t2, _ := bk.stats(now)
+			m2 := 0.0
+			if b2 > 0 {
+				m2 = rt2 / b2
+			}
+			ratioOut := r2
+			if n2 == 0 {
+				ratioOut = -1 // 哨兵: 无成交, 占比无意义
+			}
+			s.e.addLog(fmt.Sprintf("[挤空快照] %s %s 浮亏%.1f%% 买量占比%.2f 笔数%d 成交额$%.0f 笔速%.1f/s 现价%.6g",
+				p.sym, tag, pnl, ratioOut, n2, t2, rt2, px))
+			s.writeCSV(now, p.sym, tag, "snap", pnl, ratioOut, rt2, b2, m2, 0, px, n2, t2)
+		}
+
 		if pnl > -3.0 {
-			continue // 只看浮亏 >= 3% 的
+			continue // 事件行只看浮亏 >= 3% 的
 		}
 		bucket := int(-pnl) // 3,4,5...
 		if bucket > 20 {
@@ -422,17 +449,13 @@ func (s *squeezeMon) tick() {
 		if t0, has := s.since[p.sym]; has {
 			sustained = float64(now-t0) / 1000.0
 		}
-		tag := "live"
-		if p.shadow {
-			tag = "shadow"
-		}
 		s.e.addLog(fmt.Sprintf("[挤空监测] %s %s 浮亏%.1f%% 买量占比%.2f 笔数%d 成交额$%.0f 笔速%.1f/s(基准%.1f/s x%.1f) 持续%.0fs 现价%.6g",
 			p.sym, tag, pnl, ratio, ntrades, turnover, rate, base, mult, sustained, px))
-		s.writeCSV(now, p.sym, tag, pnl, ratio, rate, base, mult, sustained, px, ntrades, turnover)
+		s.writeCSV(now, p.sym, tag, "event", pnl, ratio, rate, base, mult, sustained, px, ntrades, turnover)
 	}
 }
 
-func (s *squeezeMon) writeCSV(ts int64, sym, tag string, pnl, ratio, rate, base, mult, sustained, price float64, ntrades int, turnover float64) {
+func (s *squeezeMon) writeCSV(ts int64, sym, tag, kind string, pnl, ratio, rate, base, mult, sustained, price float64, ntrades int, turnover float64) {
 	if s.csv == nil {
 		return
 	}

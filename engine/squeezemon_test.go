@@ -178,3 +178,37 @@ func TestSqueezeMonIndependentWS(t *testing.T) {
 		t.Errorf("读循环缺少读超时续期 —— OKX 的文本 pong 不触发 SetPongHandler, 会每 60s 断线")
 	}
 }
+
+// TestSqueezeSnapshotBeforeThreshold 快照行必须记录在 −3% 门槛【之前】。
+//
+//	这是快照存在的唯一理由: 提供"没亏到 3% 时"的对照组。
+//	一旦有人把快照挪到 `if pnl > -3.0 { continue }` 之后, 对照组就消失了 —— 测试变红。
+func TestSqueezeSnapshotBeforeThreshold(t *testing.T) {
+	b, err := os.ReadFile("squeezemon.go")
+	if err != nil {
+		t.Fatalf("读 squeezemon.go: %v", err)
+	}
+	src := string(b)
+	iSnap := strings.Index(src, `"snap"`)
+	iThresh := strings.Index(src, "if pnl > -3.0 {")
+	if iSnap < 0 {
+		t.Fatalf("找不到快照写入点(\"snap\")")
+	}
+	if iThresh < 0 {
+		t.Fatalf("找不到 −3%% 门槛")
+	}
+	if iSnap > iThresh {
+		t.Errorf("快照行在 −3%% 门槛之后 —— 对照组数据会全部丢失(只看亏损单)")
+	}
+	// CSV 必须区分两类行
+	if !strings.Contains(src, "ts,symbol,side_tag,kind,") {
+		t.Errorf("CSV 表头缺 kind 列 —— 事件行与快照行无法区分")
+	}
+	if !strings.Contains(src, `s.writeCSV(now, p.sym, tag, "event"`) {
+		t.Errorf("事件行未标 kind=event")
+	}
+	// 无成交时占比必须给哨兵值, 不能记 0 冒充"全是卖"
+	if !strings.Contains(src, "ratioOut = -1") {
+		t.Errorf("无成交时未写哨兵 -1 —— 0 会被误读成'100%% 卖盘'")
+	}
+}
