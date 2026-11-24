@@ -644,3 +644,16 @@ func shadowParallel() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("SHADOW_PARALLEL")))
 	return v == "1" || v == "true" || v == "yes"
 }
+
+// atrGateMin 该币种适用的 ATR 下限(%), 分币类。
+//
+// [2026-11-24 单源化] 原逻辑内联在 engine_scan 的逐候选循环里; 并行影子的满仓分支
+// 拿的是"未过逐币闸"的原始候选, 必须先过这道闸 —— 实测漏了一次: ROK(代币化美股,
+// 15:06 BJT = 美东休市) ATR=0.0056% 仍被影子开仓, 价格冻住, 白占一张床 10 小时。
+func atrGateMin(symbol string) float64 {
+	am := envFloat("ATR_MIN", ATRFloorPct)
+	if stkMin := envFloat("ATR_MIN_STOCK", 0); stkMin > 0 && risk.IsStockToken(symbol) {
+		am = stkMin
+	}
+	return am
+}

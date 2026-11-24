@@ -42,6 +42,14 @@ func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
 	e.addLog(fmt.Sprintf("[并行影子·满仓] 候选%d个 影子权益$%.0f 公式 POSX=%.3f RISK=%.3f CAP=%.2f",
 		len(cands), eq, posx, riskPct, capX))
 	for _, c := range cands {
+		// [2026-11-24 必修] 满仓分支拿到的是【未过逐币闸】的原始候选(ATR/组合风控/流动性闸
+		//   都在下面 remainingSlots>0 才进入的 per-candidate 循环里)。至少先过 ATR 地板 ——
+		//   实测漏过一次: ROK(代币化美股, 美东休市) ATR=0.0056% 被影子开仓, 价格冻住白占床 10h。
+		if am := atrGateMin(c.symbol); am > 0 && c.sig.AtrPct < am {
+			e.addLog(fmt.Sprintf("[并行影子跳过] %s atr=%.3f%% < %.2f (ATR地板, 满仓分支需自行判)",
+				c.symbol, c.sig.AtrPct, am))
+			continue
+		}
 		sl := c.sig.SLPct
 		if sl <= 0 || c.price <= 0 {
 			e.addLog(fmt.Sprintf("[并行影子跳过] %s SL=%.2f%% price=%.8g (几何非法)", c.symbol, sl, c.price))

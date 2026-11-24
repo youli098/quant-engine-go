@@ -902,10 +902,7 @@ func (e *Engine) scanCycle() {
 			//   美股地板 0.30->0.20 = 4010->4065 笔 / 每笔 +0.368%->+0.370% / MDD 不变;
 			//   再往下就烂(0.10 每笔 -11%、近30天 -34%; 全放开近30天每笔仅 +0.028% = 白干)。
 			//   ATR_MIN_STOCK 未配(=0) 时行为与旧版逐字一致(全币类用 ATR_MIN)。
-			am := envFloat("ATR_MIN", ATRFloorPct)
-			if stkMin := envFloat("ATR_MIN_STOCK", 0); stkMin > 0 && risk.IsStockToken(c.symbol) {
-				am = stkMin
-			}
+			am := atrGateMin(c.symbol)
 			if am > 0 && c.sig.AtrPct < am {
 				// [2026-09-25 #16] 拦截原裸continue。ATR_MIN 默认0.05, 命中必须能看到它拦了谁。
 				e.addLog(fmt.Sprintf("[ATR拦截] %s atr=%.3f%% < %.2f", c.symbol, c.sig.AtrPct, am))
