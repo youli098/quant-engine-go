@@ -324,34 +324,46 @@ func (e *Engine) perTradeRiskGate(symbol string, slPct, price float64, lever int
 	return size, true
 }
 
-// calcPositionSizeFixed 用预计算的固定保证金计算仓位大小（Phase 2均分保证金用）
-func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage int, strength float64, fixedMargin float64) float64 {
-	// 获取合约面值(缓存，加锁防并发竞争)——和calcPositionSize同样的填充逻辑
+// ensureInstrumentsCache 确保合约规格缓存已加载(懒加载, 1 小时有效)。
+//
+// [2026-11-24 抽取] 原逻辑内联在 calcPositionSizeFixed 里 —— 而 sizing 只在真正要开仓时跑,
+// 实盘满仓时 Phase2 在 remainingSlots<=0 处直接 return, 永远走不到 → 缓存永不预热 →
+// ctValOf/lotSzOf 全返回 0 → 并行影子算不出张数(实测 14:42 ROK ctVal=0 被跳过,
+// 且重启后 5 分钟都没有 [合约缓存] 行)。抽成独立方法供两处调用。
+func (e *Engine) ensureInstrumentsCache() {
 	e._warmupCacheMu.RLock()
 	cacheValid := e._instrumentsCache != nil && time.Now().Unix()-e._instrumentsCacheTs <= 3600
 	e._warmupCacheMu.RUnlock()
-	if !cacheValid {
-		e._warmupCacheMu.Lock()
-		if e._instrumentsCache == nil || time.Now().Unix()-e._instrumentsCacheTs > 3600 {
-			// [P1-1] 规格必须与下单盘一致：模拟盘 lotSz/minSz/ctVal 与实盘不同（51121）。
-			// 实盘用 Live（币池更全）；模拟盘用 GetInstruments（跟 x-simulated-trading 头）。
-			var insts []okx.Instrument
-			var err error
-			if e.client.IsDemo() {
-				insts, err = e.client.GetInstruments("SWAP")
-			} else {
-				insts, err = e.client.GetInstrumentsLive("SWAP")
-			}
-			if err == nil && len(insts) > 0 {
-				e._instrumentsCache = insts
-				e._instrumentsCacheTs = time.Now().Unix()
-				e.addLog(fmt.Sprintf("[合约缓存] 已加载%d个SWAP合约(%s)", len(insts), map[bool]string{true: "模拟盘", false: "实盘"}[e.client.IsDemo()]))
-			} else {
-				e.addLog(fmt.Sprintf("[合约缓存] 加载失败: %v", err))
-			}
-		}
-		e._warmupCacheMu.Unlock()
+	if cacheValid {
+		return
 	}
+	e._warmupCacheMu.Lock()
+	defer e._warmupCacheMu.Unlock()
+	if e._instrumentsCache != nil && time.Now().Unix()-e._instrumentsCacheTs <= 3600 {
+		return
+	}
+	// [P1-1] 规格必须与下单盘一致：模拟盘 lotSz/minSz/ctVal 与实盘不同（51121）。
+	// 实盘用 Live（币池更全）；模拟盘用 GetInstruments（跟 x-simulated-trading 头）。
+	var insts []okx.Instrument
+	var err error
+	if e.client.IsDemo() {
+		insts, err = e.client.GetInstruments("SWAP")
+	} else {
+		insts, err = e.client.GetInstrumentsLive("SWAP")
+	}
+	if err == nil && len(insts) > 0 {
+		e._instrumentsCache = insts
+		e._instrumentsCacheTs = time.Now().Unix()
+		e.addLog(fmt.Sprintf("[合约缓存] 已加载%d个SWAP合约(%s)", len(insts), map[bool]string{true: "模拟盘", false: "实盘"}[e.client.IsDemo()]))
+	} else {
+		e.addLog(fmt.Sprintf("[合约缓存] 加载失败: %v", err))
+	}
+}
+
+// calcPositionSizeFixed 用预计算的固定保证金计算仓位大小（Phase 2均分保证金用）
+func (e *Engine) calcPositionSizeFixed(symbol string, price float64, leverage int, strength float64, fixedMargin float64) float64 {
+	// 获取合约面值(缓存，加锁防并发竞争)——和calcPositionSize同样的填充逻辑
+	e.ensureInstrumentsCache()
 	e._warmupCacheMu.RLock()
 	instruments := e._instrumentsCache
 	e._warmupCacheMu.RUnlock()

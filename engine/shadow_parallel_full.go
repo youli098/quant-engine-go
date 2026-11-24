@@ -27,6 +27,9 @@ func (e *Engine) openParallelShadowOnFullBeds(cands []sigResult) {
 	if !shadowParallel() || trade.IsObserveOnly() {
 		return
 	}
+	// 合约规格缓存是懒加载的(ensureInstrumentsCache), 平时只在真实 sizing 时预热;
+	// 实盘满仓时 sizing 不跑 → 缓存空 → ctVal 恒 0 → 影子永远算不出张数。这里显式预热。
+	e.ensureInstrumentsCache()
 	eq, _ := e.executor.ShadowAccount()
 	if eq <= 0 {
 		return
