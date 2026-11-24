@@ -558,10 +558,13 @@ func (e *Engine) SyncBalance() {
 		e.addLog(fmt.Sprintf("余额已同步: $%.2f (总权益 $%.2f)", e.getPaperBal(), e.getTotalEq()))
 		// [2026-10-26 影子可见性] 观察模式: 同一 10 秒节流打一条影子账户行(虚拟权益/浮动/保证金/持仓/累计),
 		//   与"余额已同步"同频, 便于直接看影子赚亏 —— 用户要求"影子也得十秒打一次虚拟资产"。
-		if trade.IsObserveOnly() {
+		// [2026-11-24 并行影子] 原条件是 IsObserveOnly(), 实盘模式下这行[影子账户]根本不打;
+		//   而且它遍历 GetPositions() 过滤 p.Shadow —— 分表后永远空 → 浮动恒 0。
+		//   用户报"影子持仓价格在浮动, 但影子总账没有变"就是这两条叠加造成的。
+		if trade.IsObserveOnly() || shadowParallel() {
 			px := make(map[string]float64, 8)
-			for sym, p := range e.executor.GetPositions() {
-				if p == nil || !p.Shadow {
+			for sym, p := range e.executor.GetShadowPositions() {
+				if p == nil {
 					continue
 				}
 				if md := e.freshPrice(sym); md != nil && md.Price > 0 {
@@ -909,6 +912,12 @@ func (e *Engine) PositionsReportJSON() map[string]interface{} {
 			if md := e.freshPrice(sym); md != nil {
 				sp = md.Price
 			}
+		}
+		// [2026-11-24 必修] 影子币的价格必须回填进 px —— 下面 ShadowSnapshot(px) 靠它算
+		//   Unrealized(浮动盈亏汇总)。不回填的后果: 每笔仓的 pnlPct 正常(posView 单独有兜底),
+		//   但影子总账的 unrealized 恒 0 → liveEquity 不随浮盈浮动, 用户看到"价格在动、总账不动"。
+		if sp > 0 {
+			px[sym] = sp
 		}
 		shadowViews = append(shadowViews, e.posView(sym, p, sp))
 	}
