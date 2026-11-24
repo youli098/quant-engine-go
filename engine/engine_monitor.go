@@ -113,7 +113,11 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 			}
 			if sp > pos.HighestPnl {
 				peak := sp
-				e.executor.UpdatePositionField(pos.Symbol, func(p *trade.Position) {
+				// [2026-11-24 必修] 必须走 shadowPos 表。原 UpdatePositionField 只查 e.positions,
+				//   分表后影子仓不在里面 → 写了等于没写 → 面板「最高」恒 0.00%
+				//   (实测三笔现价 +0.11~+0.31% 却全显示 0.00%)。
+				//   注: 函数末尾(实盘路径)那处 HighestPnl 更新影子永远到不了 —— 影子在本块 150 行就 return 了。
+				e.executor.UpdateShadowPositionField(pos.Symbol, func(p *trade.Position) {
 					if peak > p.HighestPnl {
 						p.HighestPnl = peak
 					}
