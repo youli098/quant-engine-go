@@ -79,6 +79,73 @@ func lastBarAgeMs(cs []okx.Candle) int64 {
 	return time.Now().UnixMilli() - cs[len(cs)-1].Ts
 }
 
+// sigVolBurst 观测用：最近一根【已收盘】5m 的成交额，相对前 12 根中位的倍数。
+//
+// 纯观测，不参与任何决策 —— 只给 [信号]/[下单成功] 行打一个 vol 标签，
+// 攒样本后回答「爆量信号 vs 安静信号的实盘每笔收益差多少」。
+//
+// 依据（2026-11-25，3 年 419 币共 56.2 万个爆量事件，5m 成交额矩阵）:
+//   - 爆量本身对方向零预测力: 之后 30 分钟中位 +0.000%、上涨占比 49.7%
+//   - 但同一批爆量事件按模型 p 分层单调: p<=0.36 时 30 分钟后中位 -0.231% /
+//     上涨占比 41.4%；p 0.36-0.5 为 -0.031%/46.2%；p>0.5 为 +0.043%/52.4%
+//   - 信号落在 x50 以上爆量 bar 的密度是基线的 6.6 倍
+//     => lr_short 吃的就是「爆量后的衰竭」，本字段用来在实盘验证这条机制。
+//
+// ok=false 的情形（不打标签，避免噪音）:
+//   - 缓存不足 14 根（窗口 12 + 当前 1 + 余量 1）
+//   - 当前根或中位成交额 <= 0（死盘 / 股票代币闭市，倍数无意义）
+//   - 窗口内有效成交额少于 6 根（一半以上零成交 => 中位不可信）
+//
+// 缓存里只存已收盘 bar（okx/client.go 已按 confirm 过滤未收盘根），
+// 所以 cs[n-1] 就是信号所依据的那根 5m。
+func (e *Engine) sigVolBurst(sym string) (mult, cur, med float64, ok bool) {
+	e._cache5mMu.RLock()
+	cs := e.cache5m[sym]
+	n := len(cs)
+	var win []float64
+	if n >= 14 {
+		cur = cs[n-1].QuoteVol
+		win = make([]float64, 0, 12)
+		for _, c := range cs[n-13 : n-1] {
+			if c.QuoteVol > 0 {
+				win = append(win, c.QuoteVol)
+			}
+		}
+	}
+	e._cache5mMu.RUnlock()
+	if n < 14 || cur <= 0 || len(win) < 6 {
+		return 0, 0, 0, false
+	}
+	sort.Float64s(win)
+	med = win[len(win)/2]
+	if med <= 0 {
+		return 0, 0, 0, false
+	}
+	return cur / med, cur, med, true
+}
+
+// fmtVolUSD 成交额人类可读格式（避免日志里出现科学计数法）。
+func fmtVolUSD(v float64) string {
+	switch {
+	case v >= 1e6:
+		return fmt.Sprintf("%.1fM", v/1e6)
+	case v >= 1e3:
+		return fmt.Sprintf("%.0fk", v/1e3)
+	default:
+		return fmt.Sprintf("%.0f", v)
+	}
+}
+
+// volTag 返回可直接拼进日志的成交额倍数字段，取不到时返回空串。
+// 形如 ` vol=15.8x($25k/中位$1.6k)`。
+func (e *Engine) volTag(sym string) string {
+	mult, cur, med, ok := e.sigVolBurst(sym)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf(" vol=%.1fx($%s/中位$%s)", mult, fmtVolUSD(cur), fmtVolUSD(med))
+}
+
 // barCloseAgeMs 最后一根【已收盘】bar 的收盘时刻距今毫秒数。空序列返回极大值。
 //
 // [2026-09-25 P0] 4H 闸门专用。4H 缓存只存已收盘 bar（OKX confirm==0 已被过滤，

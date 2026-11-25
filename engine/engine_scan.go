@@ -656,8 +656,12 @@ func (e *Engine) scanCycle() {
 			continue
 		}
 
-		e.addLog(fmt.Sprintf("[信号] %s %s score=%.2f dev=%.2f%% %s",
-			c.sig.Symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, c.sig.Reason))
+		// [2026-11-25 观测] vol= 该信号 bar 的成交额相对前 12 根中位的倍数。
+		//   纯观测不参与决策；用来验证「信号在爆量 bar 上是否更肥」。
+		//   依据: 3 年 56.2 万爆量事件里 p<=0.36 的 30 分钟后中位 -0.231%(上涨占比 41.4%)，
+		//   而 p>0.5 为 +0.043%(52.4%)；信号在 x50+ 爆量上的密度是基线的 6.6 倍。
+		e.addLog(fmt.Sprintf("[信号] %s %s score=%.2f dev=%.2f%%%s %s",
+			c.sig.Symbol, c.sig.Direction, c.sig.Score, c.sig.Deviation, e.volTag(c.sig.Symbol), c.sig.Reason))
 		// [2026-11-24 A+] 记录"近期出过信号的币", 供 5m 缓存刷新排序(纯排队优先级)。
 		e.markSigRecent(c.sig.Symbol)
 
@@ -1192,11 +1196,11 @@ func (e *Engine) scanCycle() {
 			notional := outcome.Size * c.price * e.ctValOf(c.symbol)
 			// [2026-09-04 措辞修正] 此处是「限价单已提交」而非「已成交」——SPK 当日因此误导排查。
 			// 成交确认看后续 [OCO] 成交价= 行。
-			e.addLog(fmt.Sprintf("[下单成功] %s %s 信号价=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f%s (限价单, 成交与否见OCO确认)",
+			e.addLog(fmt.Sprintf("[下单成功] %s %s 信号价=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f%s%s (限价单, 成交与否见OCO确认)",
 				c.sig.Symbol, c.sig.Direction, c.sig.Price, outcome.Size,
 				outcome.Leverage, outcome.SLPct, notional,
 				notional/math.Max(float64(outcome.Leverage), 1),
-				e.openLagFields(c.sig.Symbol, c.sig.Price, c.sig.RefPx)))
+				e.openLagFields(c.sig.Symbol, c.sig.Price, c.sig.RefPx), e.volTag(c.sig.Symbol)))
 
 			// [2026-11-24 并行影子·改序] 影子必须在实盘下单【成功之后】才开仓。
 			//

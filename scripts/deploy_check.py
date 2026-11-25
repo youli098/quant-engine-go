@@ -417,8 +417,13 @@ REGISTRY = [
     ('[11-20 峰值持久化] peak 落盘入口(观察/实盘分文件)', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'func peakStatePath'),
     ('[11-20 峰值持久化] 启动恢复', 'engine/engine_core.go', 'grep', 'engine/engine_core.go', r'e\.restorePeak\(\)'),
     ('[11-25 峰值衰减] 同步路径写盘入口(节流)', 'engine/engine_api.go', 'grep', 'engine/engine_api.go', r'maybePersistPeak\(peakNew, now\)'),
+    ('[11-25 峰值衰减] 落盘调用 savePeakState(peak,now) 取代旧 currentEq,resetAt', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'savePeakState\(peak, now\)'),
+    ('[11-25 峰值衰减] 衰减纯函数 decayPeak', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'func decayPeak'),
     ('[11-25 峰值衰减] 衰减公式与更新入口', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'func updatePeak\(peakOld float64'),
     ('[11-25 峰值衰减] 7天硬清空已移除', 'engine/engine_api.go', 'grep', 'engine/engine_api.go', r'NOT:now-resetAt > 7\*86400'),
+    # [2026-11-25 观测] 信号 bar 成交额倍数标签: 纯观测(不参与决策), 用来验证「爆量信号是否更肥」
+    ('[11-25 观测] 信号成交量倍数纯函数 sigVolBurst', 'engine/engine_util.go', 'grep', 'engine/engine_util.go', r'func \(e \*Engine\) sigVolBurst'),
+    ('[11-25 观测] [信号]/[下单成功] 行带 vol 标签', 'engine/engine_scan.go', 'grep', 'engine/engine_scan.go', r'e\.volTag\(c\.sig\.Symbol\)'),
     ('risk DD_BRAKE_PCT(11-25 MTM口径: 8% 全期MDD-39.4% vs 12%/7天-46.0%; 期末差异t=1.7不显著)', '8', 'json', 'config.json', 'risk.DD_BRAKE_PCT=8'),
     ('risk DD_BRAKE_DECAY_PER_DAY(11-25 峰值每日衰减: 2%/天 取代7天硬清空, 最长半仓17天)', '0.02', 'json', 'config.json', 'risk.DD_BRAKE_DECAY_PER_DAY=0.02'),
     ('risk DD_BRAKE_SCALE(10-26 回撤刹车缩放=0.5)', '0.5', 'json', 'config.json', 'risk.DD_BRAKE_SCALE=0.5'),

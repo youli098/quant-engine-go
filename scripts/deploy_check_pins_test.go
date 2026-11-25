@@ -65,7 +65,12 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`maxDevRefPx\(sig\.RefPx, currentPrice, os\.Getenv\("MAX_DEV_REF"\)\)`, // [11-20] 接线+回退开关
 		`func peakStatePath`,                                                   // [11-20] 峰值落盘路径
 		`e\.restorePeak\(\)`,                                                   // [11-20] 启动恢复
-		`savePeakState\(currentEq, resetAt\)`,                                  // [11-20] 创新高写盘
+		`maybePersistPeak\(peakNew, now\)`,                                   // [11-20/11-25] 峰值节流落盘入口
+		`savePeakState\(peak, now\)`,                                         // [11-25] 衰减后落盘(旧 currentEq,resetAt 已废)
+		`func decayPeak`,                                                      // [11-25] 峰值连续衰减纯函数
+		`func updatePeak`,                                                     // [11-25] 衰减+与当前权益取大
+		`func \(e \*Engine\) sigVolBurst`,                                     // [11-25 观测] 成交量倍数纯函数
+		`e\.volTag\(c\.sig\.Symbol\)`,                                            // [11-25 观测] 信号/下单行带 vol
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)
