@@ -161,6 +161,16 @@ func (s *squeezeMon) dialer() *websocket.Dialer {
 }
 
 func (s *squeezeMon) connectAndServe() error {
+	// [2026-11-25 修复] subs/books 记的是"本连接"的状态, 换连接必须清空。
+	// 原实现: 断线重连后 subs[sym] 仍为 true → ensureSubs 认为已订阅, 不会重新订阅
+	//   → 该币价格永久冻结在断线那一刻。
+	// 实测: 07:07:59 close 1006 断线, SHAZ/TTMI 的 CSV 价格冻在 16.85/59.68 近 1 小时,
+	//   而交易所实际已走到 16.59/58.88, 逼得我基于假数据下了"死盘必然超时"的错误结论。
+	s.mu.Lock()
+	s.subs = map[string]bool{}
+	s.books = map[string]*sqBook{}
+	s.mu.Unlock()
+
 	conn, _, err := s.dialer().Dial("wss://ws.okx.com/ws/v5/public", nil)
 	if err != nil {
 		return err
