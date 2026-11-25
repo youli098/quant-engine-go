@@ -899,3 +899,26 @@ peakNew = max(peakEff, 当前权益)
 **deploy_check**：3 条钉（`brakeStatusOf` 纯函数 / `ShadowBrakeStatus` / `"brake": e.ShadowBrakeStatus(`），现 PASS=257 FAIL=0。
 
 **前端版本**：`app.js?v=20261125b`（v2/index.html 与 frontend/index.html 两处同步，否则根页会继续吃旧 js）。
+
+
+## 1.17 影子超时平仓「第二驱动点」—— 2026-11-25 修 HYUNDAI 影子仓 778 分钟不平
+
+**现象**：影子 HYUNDAI-USDT-SWAP 08:06 开仓，到 21:05 已持有 **778 分钟**（`HoldMaxMin=600`），超时 178 分钟仍未平；实盘同一笔 18:06 已按 600min 兜底平掉（+1.16U）。
+
+**根因（职责分配缺口，不是判断逻辑错）**：
+- 影子的 **SL/TP + TRAIL** 走 `engine_price.go` 的 WS 循环 → `checkPositionPriceEx` → `ShadowTryExit` / `trailStep`（正常，当日 30 笔影子平仓全部是 TRAIL）
+- 影子的 **超时** 只在 `CheckShadowPositions()`（2s REST 轮询）里 → 它挂在 `CheckNakedPositions()` 的 CAS 锁 `_checkingNaked` 后面
+- 该锁一旦卡住（REST 限流/网络阻塞），`CheckShadowPositions` 永不执行 → **影子超时永不触发**
+- 硬证据：当日日志 `影子超时平仓` 计数 = **0**，而持仓 `holdMin=778 > holdMaxMin=600`
+
+**修法**：新增 `Executor.ShadowForceCloseTimeout(p, price) bool`，在 `engine_price.go` 的影子循环里、`checkPositionPriceEx` **之后**调用。
+
+**为什么放在 SL/TP 之后**：价格触发优先（SL/TP 谁先到谁赢），超时只兜「价格一直没动」这种情形；顺序颠倒会让本该止损的单被"超时"抢先平掉。
+
+**四个不触发条件**（每个都有测试）：`HoldMaxMin<=0`（不限时语义）、`FilledAt.IsZero()`（时间不明 → fail-safe 挂着）、`price<=0`（绝不按 0 价结算）、非影子仓。
+
+**单测**：`trade/shadow_timeout_test.go`（正常超时 / 59 分钟边界不触发 / 四个 guard / `shadowClose` 不误删 `e.positions` / 源码契约：engine_price 必须调用且顺序在 checkPositionPriceEx 之后）。
+
+**deploy_check**：2 条钉 → 现 **PASS=259 WARN=3 FAIL=0**。
+
+**残留**：`CheckNakedPositions` 的 CAS 锁为什么会卡住，本次没查（重启即复位）。若再次出现「实盘看门狗静默」，需要给该函数加执行时长告警。

@@ -74,6 +74,8 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`func brakeStatusOf`,                                                  // [11-25 修] 刹车状态纯函数
 		`func \(e \*Engine\) ShadowBrakeStatus`,                         // [11-25 修] 影子自己的刹车
 		`"brake": e\.ShadowBrakeStatus\(`,                                 // [11-25 修] API shadow 块带 brake
+		`func \(e \*Executor\) ShadowForceCloseTimeout`,                   // [11-25 修] 影子超时第二驱动点
+		`e\.executor\.ShadowForceCloseTimeout\(\&spCopy, smd\.Price\)`, // [11-25 修] WS 循环接线
 	} {
 		if !strings.Contains(src, pin) {
 			t.Fatalf("deploy_check.py REGISTRY 缺钉(旧脚本=红): %s", pin)

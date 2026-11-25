@@ -123,6 +123,12 @@ func (e *Engine) checkL1Stops() {
 		}
 		spCopy := *sp
 		e.checkPositionPriceEx(&spCopy, smd.Price, strailPx, strailPx)
+		// [2026-11-25 修] 影子超时兜底: CheckShadowPositions(REST 路径)依赖实盘看门狗
+		//   的 CAS 锁, 锁卡住就永不执行(实测 HYUNDAI 778min/限600 挂着)。这里与 SL/TP
+		//   同源、每轮都有价, 且 SL/TP 先判(价格触发优先), 超时只兜"价格一直不动"。
+		if e.executor.ShadowForceCloseTimeout(&spCopy, smd.Price) {
+			continue
+		}
 	}
 	for sym, pos := range e.executor.GetPositions() {
 		if pos == nil {

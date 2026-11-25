@@ -195,6 +195,32 @@ func (e *Executor) CheckShadowPositions() {
 	}
 }
 
+// ShadowForceCloseTimeout 影子超时平仓的**第二驱动点**（engine 层 WS 循环调用）。
+//
+// [2026-11-25 修 bug] 影子超时原来只存在于 CheckShadowPositions()（2s REST 轮询），
+//   而那个函数挂在 CheckNakedPositions() 的 CAS 锁后面（engine_core.go:_checkingNaked）。
+//   一旦这轮检查卡住（REST 限流/网络阻塞），锁永不释放 → 影子超时永不触发。
+//   实测 2026-11-25 HYUNDAI 影子仓持有 778 分钟（HoldMaxMin=600），实盘同一笔 18:06
+//   已按超时平掉，影子一直挂着；当日 30 笔影子平仓全部是 TRAIL，超时 0 笔。
+//
+// 与 ShadowTryExit 的分工: SL/TP 由价格触发（谁先到谁赢），超时是"价格一直没动"的兜底，
+//   因此 engine 层调用顺序必须是 checkPositionPriceEx 之后再调本函数。
+//
+// 返回 true 表示本函数真的执行了平仓（调用方据此 continue）。
+func (e *Executor) ShadowForceCloseTimeout(p *Position, price float64) bool {
+	if p == nil || price <= 0 || !p.Shadow {
+		return false
+	}
+	if p.HoldMaxMin <= 0 || p.FilledAt.IsZero() {
+		return false
+	}
+	if time.Since(p.FilledAt) < time.Duration(p.HoldMaxMin)*time.Minute {
+		return false
+	}
+	e.shadowClose(p, fmt.Sprintf("影子超时平仓:%dmin", p.HoldMaxMin), price)
+	return true
+}
+
 // shadowClose 按给定成交价结算影子仓: 复用生产冷却/连亏状态机, 不写交易所、不写真账。
 func (e *Executor) shadowClose(p *Position, reason string, price float64) {
 	if p == nil || price <= 0 {

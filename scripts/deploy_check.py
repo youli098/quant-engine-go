@@ -428,6 +428,9 @@ REGISTRY = [
     ('[11-25 修] 刹车状态纯函数(权益/峰值/applies 解耦)', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'func brakeStatusOf'),
     ('[11-25 修] 影子自己的刹车状态(applies=影子开仓是否真乘刹车)', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'func \(e \*Engine\) ShadowBrakeStatus'),
     ('[11-25 修] API shadow 块带 brake(前端影子视图数据源)', 'engine/engine_api.go', 'grep', 'engine/engine_api.go', r'"brake": e\.ShadowBrakeStatus\('),
+    # [2026-11-25 修] 影子超时只挂在 REST 路径 → 实盘看门狗锁卡住就永不触发(HYUNDAI 778min 挂着)
+    ('[11-25 修] 影子超时第二驱动点(不依赖 CheckNakedPositions 锁)', 'trade/shadow.go', 'grep', 'trade/shadow.go', r'func \(e \*Executor\) ShadowForceCloseTimeout'),
+    ('[11-25 修] WS 循环驱动影子超时(SL/TP 之后兜底)', 'engine/engine_price.go', 'grep', 'engine/engine_price.go', r'e\.executor\.ShadowForceCloseTimeout\(\&spCopy, smd\.Price\)'),
     ('risk DD_BRAKE_PCT(11-25 MTM口径: 8% 全期MDD-39.4% vs 12%/7天-46.0%; 期末差异t=1.7不显著)', '8', 'json', 'config.json', 'risk.DD_BRAKE_PCT=8'),
     ('risk DD_BRAKE_DECAY_PER_DAY(11-25 峰值每日衰减: 2%/天 取代7天硬清空, 最长半仓17天)', '0.02', 'json', 'config.json', 'risk.DD_BRAKE_DECAY_PER_DAY=0.02'),
     ('risk DD_BRAKE_SCALE(10-26 回撤刹车缩放=0.5)', '0.5', 'json', 'config.json', 'risk.DD_BRAKE_SCALE=0.5'),
