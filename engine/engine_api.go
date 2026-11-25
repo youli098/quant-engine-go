@@ -941,6 +941,10 @@ func (e *Engine) PositionsReportJSON() map[string]interface{} {
 		"pf":          sr.PF,
 		"wr":          sr.WR * 100,
 		"positions":   shadowViews,
+		// [2026-11-25 修] 影子账本自己的刹车状态。在此之前前端影子视图读的是顶层
+		//   brake(实盘: 峰值$476/恢复线$438)，而影子权益是 $2500 —— 数字对不上，
+		//   且并行影子开仓走 shadowSizeFor() 本来就不乘刹车(applies=false)。
+		"brake": e.ShadowBrakeStatus(sr.Equity + sr.Unrealized),
 	}
 	return out
 }

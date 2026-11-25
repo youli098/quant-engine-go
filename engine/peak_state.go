@@ -151,18 +151,16 @@ func BrakeDecayPerDay() float64 {
 	return envFloat("DD_BRAKE_DECAY_PER_DAY", 0.02)
 }
 
-// BrakeStatus 回撤刹车的当前状态(面板只读展示)。
-// 语义与 ddBrakeScale 完全同源: 峰值(已衰减) × (1-DD_BRAKE_PCT)。
-// daysToRelease: 在权益不变的前提下, 还需要多少天峰值衰减到恢复线以下(0=已解除/不衰减)。
-func (e *Engine) BrakeStatus(currentEq float64) map[string]interface{} {
-	peak := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
-	if e.executor != nil {
-		peak = e.executor.ShadowPeakOr(peak)
-	}
+// brakeStatusOf 用给定权益/峰值算刹车状态(纯函数)。
+//
+// applies=false 表示这套刹车不作用于该账本 —— 面板据此显示「不受约束」，
+// 而不是拿另一本账的数字冒充（2026-11-25 用户报的 bug：切到影子视图仍显示
+// 实盘的"刹车生效中 · 峰值$476 · 恢复线$438"，而影子权益是 $2500）。
+func brakeStatusOf(currentEq, peak float64, applies bool) map[string]interface{} {
 	bp := envFloat("DD_BRAKE_PCT", 12) / 100.0
 	rate := BrakeDecayPerDay()
 	line := peak * (1.0 - bp)
-	on := currentEq > 0 && line > 0 && currentEq < line
+	on := applies && currentEq > 0 && line > 0 && currentEq < line
 	days := 0.0
 	if on && rate > 0 && rate < 1 && currentEq > 0 {
 		// 解 currentEq >= peak*(1-rate)^d*(1-bp)
@@ -179,6 +177,7 @@ func (e *Engine) BrakeStatus(currentEq float64) map[string]interface{} {
 	}
 	return map[string]interface{}{
 		"on":            on,
+		"applies":       applies,
 		"peak":          peak,
 		"recoveryLine":  line,
 		"thresholdPct":  envFloat("DD_BRAKE_PCT", 12),
@@ -187,6 +186,38 @@ func (e *Engine) BrakeStatus(currentEq float64) map[string]interface{} {
 		"drawdownPct":   dd,
 		"daysToRelease": days,
 	}
+}
+
+// BrakeStatus 实盘(或纯观察模式)的刹车状态。
+// 语义与 ddBrakeScale 完全同源: 峰值(已衰减) × (1-DD_BRAKE_PCT)。
+// daysToRelease: 在权益不变的前提下, 还需要多少天峰值衰减到恢复线以下(0=已解除/不衰减)。
+func (e *Engine) BrakeStatus(currentEq float64) map[string]interface{} {
+	peak := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
+	if e.executor != nil {
+		peak = e.executor.ShadowPeakOr(peak)
+	}
+	return brakeStatusOf(currentEq, peak, true)
+}
+
+// ShadowBrakeStatus 影子账本自己的刹车状态（面板影子视图专用）。
+//
+// applies 的语义 —— 影子开仓到底乘不乘这一份刹车:
+//   - 纯观察模式(observeOnly=true): 主扫描的 ddBrakeScale 用的就是
+//     影子权益 + ShadowPeakOr 返回的影子峰值 → 真的生效, applies=true
+//   - 并行影子(live + SHADOW_PARALLEL): 开仓走 shadowSizeFor()，
+//     只有 posx/riskPct/capX 三项，不含 brake → applies=false
+//
+// 前端据此显示「影子独立尺寸 · 不占用实盘刹车」，不再把实盘的峰值/恢复线
+// 摆到影子视图里。
+func (e *Engine) ShadowBrakeStatus(shadowEq float64) map[string]interface{} {
+	var peak float64
+	applies := trade.IsObserveOnly()
+	if e.executor != nil {
+		peak = e.executor.ShadowPeak()
+	}
+	st := brakeStatusOf(shadowEq, peak, applies)
+	st["note"] = "影子账户"
+	return st
 }
 
 // restorePeak 由 New() 调用: 把磁盘上的峰值装回内存。

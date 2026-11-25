@@ -300,19 +300,31 @@ function initViewSwitch() {
 /* ---------------- KPI ---------------- */
 
 // [2026-11-25] 回撤刹车状态: 峰值每日衰减(DD_BRAKE_DECAY_PER_DAY), 显示何时自动恢复满仓。
-//   数据源: /api/positions 的 brake 块(后端 BrakeStatus, 与 ddBrakeScale 同源)。
-function renderBrake(rep) {
+//   数据源: /api/positions 的 brake 块(实盘) / shadow.brake(影子, 后端 ShadowBrakeStatus)。
+//   [2026-11-25 修] 切到影子视图必须用影子自己那一份 —— 旧代码只读顶层 brake,
+//     于是影子视图显示"刹车生效中 · 峰值$476 · 恢复线$438", 而影子权益是 $2500, 数字对不上。
+function renderBrake(rep, shadowView) {
   const el = $('brakeLine');
   if (!el) return;
-  const b = rep && rep.brake;
-  if (!b) { el.textContent = '回撤刹车 —'; return; }
+  const s = (rep && rep.shadow) || {};
+  const b = shadowView ? s.brake : (rep && rep.brake);
+  const curEq = shadowView ? (s.liveEquity ?? s.equity ?? 0) : ((rep && rep.equity) || 0);
+  if (!b) { el.textContent = shadowView ? '影子账户 · 独立尺寸(无刹车)' : '回撤刹车 —'; return; }
   const peak = money(b.peak, 2), line = money(b.recoveryLine, 2);
   const rate = (b.decayPerDay || 0) * 100;
   const scale = (b.scale || 0.5).toFixed(2);
+  // 并行影子: 这套刹车不作用于影子(applies=false) —— 如实说明, 不搬实盘数字
+  if (shadowView && b.applies === false) {
+    el.innerHTML = `影子账户 <span class="up">独立尺寸</span> · 不占用回撤刹车`
+      + ` · 影子权益 ${money(curEq, 2)}（峰值 ${peak} · 回撤 <span class="${cls(b.drawdownPct)}">${pct(b.drawdownPct, 1)}</span>）`
+      + ` · 实盘刹车 ×${scale} 只压真单`;
+    el.title = '并行影子开仓走 shadowSizeFor（posx/risk/cap），不乘实盘回撤刹车；实盘那一份刹车只作用于真单。';
+    return;
+  }
   if (b.on) {
     const d = b.daysToRelease || 0;
     const when = d > 0 ? `约 ${d.toFixed(0)} 天后自动解除` : '不会自动解除';
-    const gap = b.recoveryLine > 0 ? (b.recoveryLine / Math.max(rep.equity || 1, 1e-9) - 1) * 100 : null;
+    const gap = b.recoveryLine > 0 ? (b.recoveryLine / Math.max(curEq, 1e-9) - 1) * 100 : null;
     el.innerHTML = `<span class="down">回撤刹车 生效中</span> · 新仓×${scale}`
       + ` · 峰值 ${peak}（每日衰减 ${rate.toFixed(1)}%）→ 恢复线 ${line}`
       + (gap != null ? ` · 还差 <span class="down">${pct(gap, 1)}</span>` : '')
@@ -354,7 +366,7 @@ function renderKPI() {
     $('shLive').className = 'kpi-value ' + cls(floatv);
   }
 
-  renderBrake(rep);
+  renderBrake(rep, shadowView);
 
   // 卡2: 战绩 = PF(大字) + 笔数 / 胜率 / 账户收益率
   // [2026-11-20] 用户要求补 pf / 胜率 / 收益率; 实盘改吃 /stats 全量聚合(旧代码只用 50 笔切片)

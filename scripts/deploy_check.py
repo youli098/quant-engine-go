@@ -424,6 +424,10 @@ REGISTRY = [
     # [2026-11-25 观测] 信号 bar 成交额倍数标签: 纯观测(不参与决策), 用来验证「爆量信号是否更肥」
     ('[11-25 观测] 信号成交量倍数纯函数 sigVolBurst', 'engine/engine_util.go', 'grep', 'engine/engine_util.go', r'func \(e \*Engine\) sigVolBurst'),
     ('[11-25 观测] [信号]/[下单成功] 行带 vol 标签', 'engine/engine_scan.go', 'grep', 'engine/engine_scan.go', r'e\.volTag\(c\.sig\.Symbol\)'),
+    # [2026-11-25 修] 影子视图显示实盘刹车的 bug: 权益/峰值/applies 三者解耦
+    ('[11-25 修] 刹车状态纯函数(权益/峰值/applies 解耦)', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'func brakeStatusOf'),
+    ('[11-25 修] 影子自己的刹车状态(applies=影子开仓是否真乘刹车)', 'engine/peak_state.go', 'grep', 'engine/peak_state.go', r'func \(e \*Engine\) ShadowBrakeStatus'),
+    ('[11-25 修] API shadow 块带 brake(前端影子视图数据源)', 'engine/engine_api.go', 'grep', 'engine/engine_api.go', r'"brake": e\.ShadowBrakeStatus\('),
     ('risk DD_BRAKE_PCT(11-25 MTM口径: 8% 全期MDD-39.4% vs 12%/7天-46.0%; 期末差异t=1.7不显著)', '8', 'json', 'config.json', 'risk.DD_BRAKE_PCT=8'),
     ('risk DD_BRAKE_DECAY_PER_DAY(11-25 峰值每日衰减: 2%/天 取代7天硬清空, 最长半仓17天)', '0.02', 'json', 'config.json', 'risk.DD_BRAKE_DECAY_PER_DAY=0.02'),
     ('risk DD_BRAKE_SCALE(10-26 回撤刹车缩放=0.5)', '0.5', 'json', 'config.json', 'risk.DD_BRAKE_SCALE=0.5'),

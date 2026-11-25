@@ -875,3 +875,27 @@ peakNew = max(peakEff, 当前权益)
 **判读方法（攒够 2 周后）**：按 `vol` 分组比 `trades.db` 的 `pnl_pct`。判据：爆量组（>=10x）每笔收益 >= 安静组 +0.15pp（3046 笔样本的检测下限是 0.096pp/笔）。
 
 **单测**：`engine/volburst_test.go`（9 例：正常/不足/零成交/多数死盘/全零/中位抗离群/格式/只读契约/两处日志带标签）。
+
+
+## 1.16 影子视图的回撤刹车 —— 2026-11-25 修「影子显示实盘刹车」
+
+**现象**：面板切到「影子」分类，KPI 卡显示影子权益 $2500，但下面的刹车行仍写着「回撤刹车 生效中 · 新仓×0.50 · 峰值 $476（每日衰减 1.5%）→ 恢复线 $438」。两个数字来自两个账本，互相矛盾。
+
+**根因（两层）**：
+1. `/api/positions` 只有一个顶层 `brake` 块，由 `BrakeStatus(e.getTotalEq())` 用**实盘权益**算，而 `ShadowPeakOr()` 只在 `observeOnly=true` 时才换成影子峰值 —— 实盘模式下整块就是实盘的。
+2. 前端 `renderBrake(rep)` 只读 `rep.brake`，**从不看当前视图**。
+
+**修法**：
+- 后端把 `BrakeStatus` 拆出纯函数 `brakeStatusOf(currentEq, peak, applies)`，新增 `ShadowBrakeStatus(shadowEq)`（用影子权益 + `ShadowPeak()`），并挂到 `/api/positions` 的 `shadow.brake`。
+- `applies` 字段承载一个事实：**这份刹车到底作用不作用于影子**。
+  - 纯观察模式（`observeOnly=true`）：主扫描的 `ddBrakeScale` 用的就是影子权益 + 影子峰值 → `applies=true`，影子按自己的回撤判定。
+  - 并行影子（live + `SHADOW_PARALLEL=1`）：开仓走 `shadowSizeFor()`，只有 `posx / riskPct / capX` 三项，**不含 brake** → `applies=false`，面板显示「影子账户 独立尺寸 · 不占用回撤刹车」。
+- 前端 `renderBrake(rep, shadowView)` 按视图取对应块；`applies=false` 时不再搬实盘数字。
+
+**关键设计约束**：`applies=false` 时 `on` 必须恒为 false —— 否则前端会继续渲染「刹车生效中」，只是换成影子权益，仍然是错的。
+
+**单测**：`engine/shadow_brake_test.go`（4 例：applies 开关 / 影子自己的权益判定 + 恢复线边界严格小于 / ShadowBrakeStatus 的 applies 跟随模式 / API shadow 块必须带 brake 的源码契约）。
+
+**deploy_check**：3 条钉（`brakeStatusOf` 纯函数 / `ShadowBrakeStatus` / `"brake": e.ShadowBrakeStatus(`），现 PASS=257 FAIL=0。
+
+**前端版本**：`app.js?v=20261125b`（v2/index.html 与 frontend/index.html 两处同步，否则根页会继续吃旧 js）。
