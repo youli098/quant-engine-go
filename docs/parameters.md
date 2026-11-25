@@ -806,3 +806,42 @@ PROS 2/333($1.21) → 弃单档, 床位 15 分钟即释放; GRAM 47/217(21.7%) �
 2. root 与 models/ 下同名 model pack 的 execution 必须逐字段一致 (deploy_check B3), 不一致即 FAIL。
 3. 新参数入表必须写清 file:line 与口径含义, 禁止只写数值。
 4. deploy_check D 组同时钉住 `configs/config.flex.json` gates 整段、`risk.SL_ABS_CAP=6`、`risk.MAX_RISK_PCT=0.144`([10-28 由 0.12 上调, 与 MAX_NOTIONAL 0.90 联解每仓 0.80~0.90x])、`max_positions=4`、`mr_fee=0.0004` 及 mr_fee↔cost_bp 一致性; B2 对 `models/model_hash.txt` 只读复核, 不回写。
+
+## 1.14 回撤刹车 `DD_BRAKE_*` —— 2026-11-25 改为「峰值连续衰减」
+
+| 键 | 值 | 位置 | 语义 |
+|---|---|---|---|
+| `DD_BRAKE_PCT` | **8.0** | `config.json` risk；判据 `engine/engine_scan.go:ddBrakeScale` | 权益距有效峰值回撤 ≥8% → 新仓保证金 ×`DD_BRAKE_SCALE`（只减新仓，不停止开仓/不强制平仓） |
+| `DD_BRAKE_SCALE` | 0.5 | 同上 | 触发后新仓缩放 |
+| `DD_BRAKE_DECAY_PER_DAY` | **0.02** | `config.json` risk；`engine/peak_state.go:BrakeDecayPerDay` | 峰值每日衰减比例（0=永不重置） |
+
+**改了什么**：原实现 `engine_api.go` 每 7 天把 `peakEquity` 硬性重设成当前权益（`now-resetAt > 7*86400`）。
+慢跌完全不受保护 —— 8 天从 500 阴跌到 400 时，第 8 天峰值被清成 400，刹车从未触发。
+
+现实现：每次 SyncBalance 用 `updatePeak()` 把旧峰值按经过天数做指数衰减，再与当前权益取大：
+
+```
+peakEff = peak * (1 - DECAY)^(经过天数)
+peakNew = max(peakEff, 当前权益)
+恢复线  = peakNew * (1 - DD_BRAKE_PCT/100)
+```
+
+`resetAt` 语义从「硬清空时刻」变为「衰减起算点」；跨重启由 `(now - resetAt)` 补算停机期间的衰减，与在线逐日衰减等价。
+落盘节流：相对变化 >0.1% 或距上次 >10 分钟才写（衰减让峰值每 10 秒都在变）。
+
+**回测依据（3 年，MTM 逐根估值口径，四重验证：MTM 曲线独立重建 / 第二套实现逐位复现 / 5 随机种子扰动 / 分段）**：
+
+| 组合 | 每笔 | 全期 MDD | 期末 | 最长连续半仓 |
+|---|---|---|---|---|
+| **8% + 衰减 2%/天（现役）** | +0.604% | **−39.4%** | $15,698 | 17 天 |
+| 8% + 永不重置 | +0.616% | −37.2% | $15,879 | 268 天 |
+| 8% + 30 天硬重置 | +0.604% | −39.4% | $15,597 | ≤30 天 |
+| 12% + 7 天硬重置（旧现役） | +0.612% | **−46.0%** | $16,148 | 6 天 |
+
+**期末差异不显著**：5 个随机种子下 12%/7天 比 8%/永不 多 0.74%，t=1.7（|t|<2）；而 MDD 差 9.1pp 在同样种子下波动仅 0.3pp。
+即「同样的期望收益，更低的风险」。
+
+**面板**：`/api/positions` 新增 `brake` 块（`on/peak/recoveryLine/decayPerDay/drawdownPct/daysToRelease`），
+前端 `frontend/v2/app.js:renderBrake` 显示「生效中/未触发 · 峰值 · 每日衰减 · 恢复线 · 还差多少 · 约 N 天后自动解除」。
+
+**单测**：`engine/peak_decay_test.go`（衰减公式 / 跨调用累加等价 / rate=0 永不遗忘 / 创新高抬升 / 实盘案例第 9 天解除 / BrakeStatus 数值）。

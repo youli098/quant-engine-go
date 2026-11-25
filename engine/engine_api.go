@@ -532,25 +532,15 @@ func (e *Engine) SyncBalance() {
 		currentEq = e.getPaperBal() // fallback: 未同步时用可用余额
 	}
 	now := time.Now().Unix()
-	resetAt := atomic.LoadInt64(&e.peakResetBits)
-	// [2026-11-20 P0] 峰值变化时落盘一次(不是每次同步都写): 重启后 restorePeak 读回。
-	//   旧实现 peak 只活一个进程生命周期, 重启即被重置成当时权益 → 回撤刹车形同虚设。
-	if now-resetAt > 7*86400 {
-		atomic.StoreUint64(&e.peakEquity, math.Float64bits(currentEq))
-		atomic.StoreInt64(&e.peakResetBits, now)
-		savePeakState(currentEq, now)
-	} else {
-		for {
-			old := atomic.LoadUint64(&e.peakEquity)
-			if math.Float64frombits(old) >= currentEq {
-				break
-			}
-			if atomic.CompareAndSwapUint64(&e.peakEquity, old, math.Float64bits(currentEq)) {
-				savePeakState(currentEq, resetAt)
-				break
-			}
-		}
-	}
+	lastSaved := atomic.LoadInt64(&e.peakResetBits)
+	peakOld := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
+	// [2026-11-25] 7 天硬清空 → 连续衰减(见 peak_state.go 说明)。
+	//   旧实现每 7 天把峰值重设成当前权益, 慢跌完全不受保护(实盘口径 MDD -46.0%);
+	//   新实现每天按 DD_BRAKE_DECAY_PER_DAY 衰减, 回撤越久门槛越低(实测 -39.4%, 最长锁 17 天)。
+	peakNew := updatePeak(peakOld, lastSaved, currentEq, now, BrakeDecayPerDay())
+	atomic.StoreUint64(&e.peakEquity, math.Float64bits(peakNew))
+	atomic.StoreInt64(&e.peakResetBits, now)
+	maybePersistPeak(peakNew, now)
 	// [2026-09-28] 余额日志节流 10 秒(与持仓监控同频)
 	now32 := time.Now()
 	if now32.Sub(e._lastBalLog) >= 10*time.Second {
@@ -929,6 +919,8 @@ func (e *Engine) PositionsReportJSON() map[string]interface{} {
 
 	out["positions"] = views
 	out["realUnrealized"] = realFloat
+	// [2026-11-25] 回撤刹车状态(面板展示: 何时衰减 / 何时恢复满仓)
+	out["brake"] = e.BrakeStatus(e.getTotalEq())
 	// [2026-11-24] 并行影子开关: 面板据此显示「实盘 + 影子并行」徽标。
 	//   语义 = 实盘每开一仓同时建一个独立影子仓(不占床位/不碰钱)做 WS-vs-OCO 对照。
 	out["shadowParallel"] = shadowParallel()

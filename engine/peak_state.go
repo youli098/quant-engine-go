@@ -82,9 +82,115 @@ func loadPeakState() (peak float64, resetAt int64, ok bool) {
 	return r.Peak, r.ResetAt, true
 }
 
+// [2026-11-25] 峰值连续衰减 —— 取代原来的「每 7 天硬清空」。
+//
+// 背景(3 年回测实测):
+//   硬清空: 慢跌完全不受保护 —— 8 天从 500 阴跌到 400, 第 8 天峰值被重设成 400,
+//           刹车从未触发; 实盘口径 MDD -46.0%。
+//   永不重置: 长期回撤后把仓位永久锁在半仓 —— 实测最长连续 268 天。
+//   连续衰减: 峰值每天按 rate 衰减, 回撤越久门槛越低。8%/+2%/天 实测:
+//           全期 MDD -39.4%, 最长连续半仓 17 天, 期末与现役持平(差异 t=1.7 不显著)。
+//
+// 语义: resetAt 从「硬清空时刻」变为「衰减起算点」(每次更新写入)。
+// 跨重启: 用 (now - resetAt) 补算停机期间的衰减, 与在线逐日衰减等价。
+
+// decayPeak 把峰值按经过的天数做指数衰减。ratePerDay<=0 或 elapsedSec<=0 表示不衰减。
+func decayPeak(peak float64, elapsedSec int64, ratePerDay float64) float64 {
+	if peak <= 0 {
+		return 0
+	}
+	if ratePerDay <= 0 || elapsedSec <= 0 {
+		return peak
+	}
+	if ratePerDay >= 1 {
+		return 0
+	}
+	return peak * math.Pow(1.0-ratePerDay, float64(elapsedSec)/86400.0)
+}
+
+// updatePeak 计算新的有效峰值: 旧峰值先按经过时间衰减, 再与当前权益取大。
+// lastSaved<=0 表示首次运行(无历史档) → 直接取当前权益。
+func updatePeak(peakOld float64, lastSaved int64, currentEq float64, now int64, ratePerDay float64) float64 {
+	if peakOld <= 0 || lastSaved <= 0 {
+		return currentEq
+	}
+	p := decayPeak(peakOld, now-lastSaved, ratePerDay)
+	if currentEq > p {
+		return currentEq
+	}
+	return p
+}
+
+var peakPersist struct {
+	mu  sync.Mutex
+	val float64
+	at  int64
+}
+
+// maybePersistPeak 节流落盘: 相对变化 >0.1% 或距上次超过 10 分钟才写。
+// 衰减让峰值每 10 秒都在变, 不节流会把磁盘写爆。
+func maybePersistPeak(peak float64, now int64) {
+	if peak <= 0 {
+		return
+	}
+	peakPersist.mu.Lock()
+	if peakPersist.val > 0 &&
+		math.Abs(peak-peakPersist.val) < 0.001*peakPersist.val &&
+		now-peakPersist.at < 600 {
+		peakPersist.mu.Unlock()
+		return
+	}
+	peakPersist.val = peak
+	peakPersist.at = now
+	peakPersist.mu.Unlock()
+	savePeakState(peak, now)
+}
+
+// BrakeDecayPerDay 读取峰值每日衰减率(0=不衰减, 即「永不重置」口径)。
+func BrakeDecayPerDay() float64 {
+	return envFloat("DD_BRAKE_DECAY_PER_DAY", 0.02)
+}
+
+// BrakeStatus 回撤刹车的当前状态(面板只读展示)。
+// 语义与 ddBrakeScale 完全同源: 峰值(已衰减) × (1-DD_BRAKE_PCT)。
+// daysToRelease: 在权益不变的前提下, 还需要多少天峰值衰减到恢复线以下(0=已解除/不衰减)。
+func (e *Engine) BrakeStatus(currentEq float64) map[string]interface{} {
+	peak := math.Float64frombits(atomic.LoadUint64(&e.peakEquity))
+	if e.executor != nil {
+		peak = e.executor.ShadowPeakOr(peak)
+	}
+	bp := envFloat("DD_BRAKE_PCT", 12) / 100.0
+	rate := BrakeDecayPerDay()
+	line := peak * (1.0 - bp)
+	on := currentEq > 0 && line > 0 && currentEq < line
+	days := 0.0
+	if on && rate > 0 && rate < 1 && currentEq > 0 {
+		// 解 currentEq >= peak*(1-rate)^d*(1-bp)
+		//   → (1-rate)^d <= currentEq/(peak*(1-bp))
+		//   → d >= ln(currentEq/(peak*(1-bp))) / ln(1-rate)   (两边都是负数, 相除得正)
+		need := math.Log(currentEq/((1.0-bp)*peak)) / math.Log(1.0-rate)
+		if need > 0 {
+			days = need
+		}
+	}
+	dd := 0.0
+	if peak > 0 {
+		dd = (currentEq/peak - 1.0) * 100.0
+	}
+	return map[string]interface{}{
+		"on":            on,
+		"peak":          peak,
+		"recoveryLine":  line,
+		"thresholdPct":  envFloat("DD_BRAKE_PCT", 12),
+		"scale":         envFloat("DD_BRAKE_SCALE", 0.5),
+		"decayPerDay":   rate,
+		"drawdownPct":   dd,
+		"daysToRelease": days,
+	}
+}
+
 // restorePeak 由 New() 调用: 把磁盘上的峰值装回内存。
-// 首次运行/旧版本无文件 → 什么都不做, 第一次 syncBalance 会走 7 天重置分支
-// 把 peak 设成当前权益 —— 与改造前行为逐位一致。
+// 首次运行/旧版本无文件 → 什么都不做, 第一次 syncBalance 会把 peak 设成当前权益。
 func (e *Engine) restorePeak() {
 	pk, ra, ok := loadPeakState()
 	if !ok {
@@ -92,6 +198,9 @@ func (e *Engine) restorePeak() {
 	}
 	atomic.StoreUint64(&e.peakEquity, math.Float64bits(pk))
 	atomic.StoreInt64(&e.peakResetBits, ra)
-	logInfo("engine-core", "[峰值] 恢复 peak=$%.2f (resetAt=%s), 当前回撤判定基准已接上历史",
-		pk, time.Unix(ra, 0).Format("01-02 15:04"))
+	peakPersist.mu.Lock()
+	peakPersist.val, peakPersist.at = pk, ra
+	peakPersist.mu.Unlock()
+	logInfo("engine-core", "[峰值] 恢复 peak=$%.2f (resetAt=%s), 当前回撤判定基准已接上历史 (衰减%.2f%%/天)",
+		pk, time.Unix(ra, 0).Format("01-02 15:04"), BrakeDecayPerDay()*100)
 }

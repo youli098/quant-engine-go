@@ -299,6 +299,33 @@ function initViewSwitch() {
 
 /* ---------------- KPI ---------------- */
 
+// [2026-11-25] 回撤刹车状态: 峰值每日衰减(DD_BRAKE_DECAY_PER_DAY), 显示何时自动恢复满仓。
+//   数据源: /api/positions 的 brake 块(后端 BrakeStatus, 与 ddBrakeScale 同源)。
+function renderBrake(rep) {
+  const el = $('brakeLine');
+  if (!el) return;
+  const b = rep && rep.brake;
+  if (!b) { el.textContent = '回撤刹车 —'; return; }
+  const peak = money(b.peak, 2), line = money(b.recoveryLine, 2);
+  const rate = (b.decayPerDay || 0) * 100;
+  const scale = (b.scale || 0.5).toFixed(2);
+  if (b.on) {
+    const d = b.daysToRelease || 0;
+    const when = d > 0 ? `约 ${d.toFixed(0)} 天后自动解除` : '不会自动解除';
+    const gap = b.recoveryLine > 0 ? (b.recoveryLine / Math.max(rep.equity || 1, 1e-9) - 1) * 100 : null;
+    el.innerHTML = `<span class="down">回撤刹车 生效中</span> · 新仓×${scale}`
+      + ` · 峰值 ${peak}（每日衰减 ${rate.toFixed(1)}%）→ 恢复线 ${line}`
+      + (gap != null ? ` · 还差 <span class="down">${pct(gap, 1)}</span>` : '')
+      + ` · <b>${when}</b>`;
+    el.title = '峰值为历史最高权益，按 DD_BRAKE_DECAY_PER_DAY 每日衰减；权益回到 峰值×' + (100 - (b.thresholdPct || 12)) + '% 以上即恢复满仓。';
+  } else {
+    el.innerHTML = `<span class="up">回撤刹车 未触发</span> · 峰值 ${peak}`
+      + `（每日衰减 ${rate.toFixed(1)}%）→ 恢复线 ${line}`
+      + ` · 当前回撤 <span class="${cls(b.drawdownPct)}">${pct(b.drawdownPct, 1)}</span>`;
+    el.title = '当前权益高于恢复线，按满仓开新单。';
+  }
+}
+
 function renderKPI() {
   const rep = state.report || {};
   const s = state.shadow || rep.shadow || {};
@@ -326,6 +353,8 @@ function renderKPI() {
     $('k1Sub').innerHTML = `<span class="${cls(floatv)}">${usd(floatv)}</span> 浮动 · 可用 ${money(rep.balance ?? st.balance)}`;
     $('shLive').className = 'kpi-value ' + cls(floatv);
   }
+
+  renderBrake(rep);
 
   // 卡2: 战绩 = PF(大字) + 笔数 / 胜率 / 账户收益率
   // [2026-11-20] 用户要求补 pf / 胜率 / 收益率; 实盘改吃 /stats 全量聚合(旧代码只用 50 笔切片)
