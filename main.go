@@ -759,10 +759,20 @@ func applyRiskConfig(cfg *config.Config) {
 		logWarn("main", "[配置] TRAIL p分层=启用 LR信号 p<=%s 的强单用 %s%%启动线(让利润跑), 其余单维持 %s%% —— 实盘仓与影子仓同一份实现", splitEnv, strongEnv, trailArmEnv)
 	}
 	// [2026-11-24] TRAIL 出场模式: abs(绝对回撤) / rel(盈利回撤 峰值百分比)
+	// [2026-11-28] 动态回撤启用时必须打印动态公式 —— 否则启动日志写死"30%"而实盘走动态公式,
+	//   启动日志(验收真值点)与实盘漂移, 会误导排障。
 	if mode := os.Getenv("TRAIL_GAP_MODE"); mode == "rel" || mode == "REL" || mode == "relative" {
 		rg, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_GAP"), 64)
-		logWarn("main", "[配置] TRAIL 出场=盈利回撤: 回撤峰值浮盈的 %.0f%%(保留 %.0f%%), 绝对 gap %s%% 已停用; 回滚=config risk.TRAIL_GAP_MODE 改 abs",
-			rg*100, (1-rg)*100, trailGapEnv)
+		r0, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_DYN_R0"), 64)
+		dk, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_DYN_K"), 64)
+		dlo, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_DYN_LO"), 64)
+		if r0 > 0 && dk > 0 && dlo > 0 {
+			logWarn("main", "[配置] TRAIL 出场=盈利回撤【动态】: 回撤比例 = %.2f - %.2f*峰值浮盈%% (地板 %.2f), 兜底固定 %.0f%%; 绝对 gap %s%% 已停用; 回滚=删 risk.TRAIL_REL_DYN_* 四键",
+				r0, dk, dlo, rg*100, trailGapEnv)
+		} else {
+			logWarn("main", "[配置] TRAIL 出场=盈利回撤: 回撤峰值浮盈的 %.0f%%(保留 %.0f%%), 绝对 gap %s%% 已停用; 回滚=config risk.TRAIL_GAP_MODE 改 abs",
+				rg*100, (1-rg)*100, trailGapEnv)
+		}
 	} else {
 		logInfo("main", "[配置] TRAIL 出场=绝对回撤 %s%% (TRAIL_GAP_MODE=%q; 盈利回撤未启用)", trailGapEnv, mode)
 	}
