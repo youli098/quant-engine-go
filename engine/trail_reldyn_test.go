@@ -167,3 +167,27 @@ func TestRelDynPeak_未配置时原样返回(t *testing.T) {
 	defer setRelDyn(0.40, 0.03, 0.10, 0.70)()
 	almost(t, relDynPeak(7.0, 0.30), 0.19, "已配置")
 }
+
+// setRelMode 注入 rel 模式开关(TRAIL_GAP_MODE/TRAIL_REL_GAP), 返回还原函数。理由同 setRelDyn。
+func setRelMode(on bool, gap float64) func() {
+	trailModeOnce.Do(func() {})
+	oldOn, oldGap := trailRelMode, trailRelGap
+	trailRelMode, trailRelGap = on, gap
+	return func() { trailRelMode, trailRelGap = oldOn, oldGap }
+}
+
+// TestTrailModeTag_动态启用显示动态形态 面板/日志标签必须反映真实公式。
+// [2026-11-28] 动态启用后标签仍写 rel30 = 显示与实盘漂移(本仓库踩过的同类坑), 必须钉死。
+func TestTrailModeTag_动态启用显示动态形态(t *testing.T) {
+	defer setRelMode(true, 0.30)()
+	// 动态启用 -> relDyn 前缀
+	defer setRelDyn(0.40, 0.03, 0.10, 0.70)()
+	if tag := trailModeTag(); !strings.HasPrefix(tag, "relDyn") {
+		t.Fatalf("动态启用时标签应以 relDyn 开头, 现为 %q", tag)
+	}
+	// 动态未启用 -> 必须回落到 rel30, 不许残留 relDyn
+	defer setRelDyn(0, 0, 0, 0)()
+	if tag := trailModeTag(); tag != "rel30" {
+		t.Fatalf("动态未启用时标签应为 rel30, 现为 %q", tag)
+	}
+}

@@ -326,9 +326,19 @@ func trailDecideRel(side string, entry, best float64, armed bool, price, armPct,
 	return lvl, price >= lvl
 }
 
-// trailModeTag 仅用于日志: 输出当前出场模式(rel30 / abs0.1), 便于从日志直接判断走的是哪条公式。
+// trailModeTag 仅用于日志/面板: 输出当前出场模式, 便于直接判断走的是哪条公式。
+//
+//	rel30        = 固定回撤 30% 的峰值浮盈
+//	relDyn0.40-0.03 = 动态回撤 rel = clamp(0.40 − 0.03×峰值, 0.10, 0.70)
+//	abs0.1       = 绝对 gap 0.1%
+//
+// [2026-11-28] 动态启用时必须显示动态形态 —— 否则面板/日志仍写 rel30, 而实盘走的是动态
+// 公式, 造成"显示与实盘漂移"(本仓库踩过的同类坑: 面板显示与实盘判断不一致会误导排障)。
 func trailModeTag() string {
 	if on, rel := trailRelCfg(); on {
+		if r0, k, lo, hi := trailRelDynCfg(); r0 > 0 && k > 0 && lo > 0 && hi > lo {
+			return fmt.Sprintf("relDyn%.2f-%.2f[lo%.2f]", r0, k, lo)
+		}
 		return fmt.Sprintf("rel%.0f", rel*100)
 	}
 	_, gap := trailCfg()

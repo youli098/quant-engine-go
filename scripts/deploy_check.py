@@ -401,6 +401,7 @@ REGISTRY = [
     ('档位迁移纯函数([11-28] 取本仓档与全局档较大者; 旧配置逐位不变, 全局档上调后在途仓自动跟上)', 'engine/trail.go', 'grep', 'engine/trail.go', r'func trailArmOf'),
     ('trailStep 取档走 trailArmOf(漏=重启恢复仓永远用开仓时旧档, 在途仓用不上新机制)', 'engine/trail.go', 'grep', 'engine/trail.go', r'tArm = trailArmOf\(pos\.TrailArmPct, tArm\)'),
     ('trailArmPctOf 与 trailStep 同源(防面板显示与实盘判断漂移)', 'engine/trail.go', 'grep', 'engine/trail.go', r'return trailArmOf\(posArm, arm\)'),
+    ('trailModeTag 动态启用时显示 relDyn(漏=面板/日志仍写 rel30 与实盘漂移, 误导排障)', 'engine/trail.go', 'grep', 'engine/trail.go', r'return fmt\.Sprintf\("relDyn'),
     ('risk TRAIL_P_SPLIT(11-07 p分层阈值: p<=0.32 算强单(含等号, 对齐回测 ep<=0.32); 强单占43%, 该子集每笔+0.739%->+1.088%; [11-28] 两档同为 7 故暂时失效)', '0.32', 'json', 'config.json', 'risk.TRAIL_P_SPLIT=0.32'),
     ('trailStep 本仓档接线(11-07 p分层; [11-28] 改为取较大者, 见 trailArmOf)', 'engine/trail.go', 'grep', 'engine/trail.go', r'if pos\.TrailArmPct > 0'),
     ('p分层逻辑唯一出处(开仓时定档)', 'trade/trailarm.go', 'grep', 'trade/trailarm.go', r'func TrailArmForScore'),
