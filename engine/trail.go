@@ -116,8 +116,13 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	}
 	// [2026-11-07 p分层TRAIL] 本仓档位覆盖全局: 强信号单(p<=TRAIL_P_SPLIT)开仓时写入 2.5,
 	// 弱单/恢复仓=0 走全局 1.25。功能总开关仍是全局 TRAIL_ARM_PCT(=0 全关, 上面已拦)。
+	// [2026-11-28 TRAIL 档位迁移] 改为取本仓档位与全局档的**较大者**:
+	//   旧语义"本仓档无条件覆盖全局"在全局档上调后, 会让重启恢复的旧仓永远用开仓时的旧档
+	//   (本次 arm 1.25/2.5 -> 7 的迁移硬要求: 在途仓必须立刻用上新机制)。
+	//   对旧配置(全局 1.25 / 档位 1.25 或 2.5)结果逐位不变; 只有全局档被上调时才改变行为。
+	//   恢复仓无法重推档位(OKX 不提供策略分), 故以"当前配置不低于该仓记录"为准。
 	if pos.TrailArmPct > 0 {
-		tArm = pos.TrailArmPct
+		tArm = trailArmOf(pos.TrailArmPct, tArm)
 	}
 	prevBestBefore := pos.TrailBest // 落盘节流基准: UpdatePositionField 之后真身已被改写
 	newBest, newArmed, lvlAbs, hitAbs := trailDecide(pos.Side, pos.EntryPrice,
@@ -206,6 +211,80 @@ func trailRelCfg() (bool, float64) {
 	return true, trailRelGap
 }
 
+// ===== [2026-11-28] 动态盈利回撤: 回撤比例随峰值递减 =====
+//
+// 病根: 固定 rel 是"不管赚多少都还回三成", 于是
+//
+//	小峰值(7%)  -> 回吐 2.10%, 本该多留空间, 却锁得最紧;
+//	大峰值(20%) -> 回吐 6.00%, 本该死抱利润, 却还得最多。
+//
+// 改法: rel = clamp(REL_R0 - REL_K*峰值%, REL_LO, REL_HI), 即"赚得越多越不肯还"。
+//
+//	峰值 7%  -> rel 0.19 -> 回吐 1.33%
+//	峰值 10% -> rel 0.10 -> 回吐 1.00%(撞地板)
+//	峰值 15% -> rel 0.10 -> 回吐 1.50%
+//
+// 回测(3年 2926 笔同批入场, 1m 重放): 动态 vs 固定30% 每笔持平, 但剔掉最好 10% 后
+// +0.794% vs +0.499%、最差年 +1.348% vs +1.219% —— 稳健性提升, 均值不掉。
+// 四个键任一缺失/非法 -> 退回固定 relGap, 旧行为逐位不变(见 TestRelDynPeak_未配置时原样返回)。
+var (
+	trailRelDynOnce sync.Once
+	relDynR0        float64 // 回撤比例起点(峰值=0 时的 rel)
+	relDynK         float64 // 峰值每涨 1%, 回撤比例减 k
+	relDynLo        float64 // 回撤比例下限(防"peak 大 -> rel 0 -> 到峰值即平")
+	relDynHi        float64 // 回撤比例上限(防 r0 本身过大)
+)
+
+// trailRelDynCfg 惰性读取动态回撤四参数(与 trailRelCfg 同源: config.json risk 段 -> 环境变量)。
+func trailRelDynCfg() (r0, k, lo, hi float64) {
+	trailRelDynOnce.Do(func() {
+		relDynR0 = envFloat("TRAIL_REL_DYN_R0", 0)
+		relDynK = envFloat("TRAIL_REL_DYN_K", 0)
+		relDynLo = envFloat("TRAIL_REL_DYN_LO", 0)
+		relDynHi = envFloat("TRAIL_REL_DYN_HI", 0)
+	})
+	return relDynR0, relDynK, relDynLo, relDynHi
+}
+
+// relDynPeak 峰值浮盈% -> 生效回撤比例(读全局四键)。未配置时原样返回 fallback(=固定 relGap)。
+func relDynPeak(peak, fallback float64) float64 {
+	r0, k, lo, hi := trailRelDynCfg()
+	return relDynPeakWith(peak, fallback, r0, k, lo, hi)
+}
+
+// relDynPeakWith 纯函数核(表驱动测试逐项钉死, 不碰 env/Once)。
+//
+//	peak 语义与 trailDecideRel 一致(分母是开仓价); peak<=0 时不动态化, 直接返回 fallback,
+//	交给调用方既有的"峰值不足不动作"保护。
+//	启用条件: r0>0 且 k>0 且 lo>0 且 hi>lo —— 四键任一缺失/非法即整体退回 fallback。
+func relDynPeakWith(peak, fallback, r0, k, lo, hi float64) float64 {
+	if r0 <= 0 || k <= 0 || lo <= 0 || hi <= lo || peak <= 0 {
+		return fallback
+	}
+	rel := r0 - k*peak
+	if rel < lo {
+		rel = lo
+	}
+	if rel > hi {
+		rel = hi
+	}
+	return rel
+}
+
+// trailArmOf 本仓生效的武装线(纯函数, 两处取值点同源):
+//
+//	取【本仓档位】与【全局档】的较大者。
+//
+// [2026-11-28 TRAIL 档位迁移] 旧行为是"本仓档无条件覆盖全局", 全局档上调后重启恢复的旧仓
+// 会永远用开仓时的旧档 —— 本次 arm 1.25/2.5 -> 7 的迁移要求在途仓立刻用上新机制。
+// 对旧配置(全局 1.25 / 档位 1.25 或 2.5)结果逐位不变。
+func trailArmOf(posArm, globalArm float64) float64 {
+	if posArm > globalArm {
+		return posArm
+	}
+	return globalArm
+}
+
 // trailDecideRel 盈利回撤纯判定的核心(与 trailDecide 同为纯函数, 表驱动测试逐项钉死)。
 //
 //	峰值浮盈 = 开仓价与最优价之间的最大浮盈(%, 空单: (entry-best)/entry; 多单: (best-entry)/entry)
@@ -235,7 +314,10 @@ func trailDecideRel(side string, entry, best float64, armed bool, price, armPct,
 	if peak <= 0 || peak < armPct { // 保护 2/3: 峰值不足武装线不动作
 		return 0, false
 	}
-	keep := peak * (1.0 - relGap)
+	// [2026-11-28] 回撤比例随峰值递减(动态): rel = clamp(R0 - K*峰值, LO, HI)。
+	// 未配置四个键时 relDynPeak 原样返回 relGap = 固定 rel, 旧行为逐位不变。
+	rel := relDynPeak(peak, relGap)
+	keep := peak * (1.0 - rel)
 	if side == "buy" {
 		lvl = entry * (1.0 + keep/100.0)
 		return lvl, price <= lvl
@@ -253,12 +335,14 @@ func trailModeTag() string {
 	return fmt.Sprintf("abs%g", gap)
 }
 
-// trailArmPctOf 本仓生效的 TRAIL 启用线(仅用于面板展示): 强单档(pos.TrailArmPct>0)优先,
-// 否则回落到全局 TRAIL_ARM_PCT。与 trailStep 的取档逻辑同源, 避免面板与实盘判断不一致。
+// trailArmPctOf 本仓生效的 TRAIL 启用线(仅用于面板展示): 取本仓档位与全局档的较大者。
+// 与 trailStep 的取档逻辑同源, 避免面板与实盘判断不一致。
+// [2026-11-28] 同步 TRAIL 档位迁移: 全局档上调后, 恢复仓必须显示新档, 不能显示开仓时的旧记录。
 func trailArmPctOf(p *trade.Position) float64 {
-	if p != nil && p.TrailArmPct > 0 {
-		return p.TrailArmPct
-	}
 	arm, _ := trailCfg()
-	return arm
+	posArm := 0.0
+	if p != nil {
+		posArm = p.TrailArmPct
+	}
+	return trailArmOf(posArm, arm)
 }
