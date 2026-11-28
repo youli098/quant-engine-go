@@ -96,14 +96,33 @@ func ddBrakeScale(totalEq, peak float64) float64 {
 	if bp <= 0 || peak <= 0 || totalEq <= 0 {
 		return 1
 	}
-	if totalEq >= peak*(1.0-bp/100.0) {
-		return 1
-	}
+	line := 1.0 - bp/100.0 // 恢复线: 权益/峰值 >= line 即视为"回到线上"
 	sc := envFloat("DD_BRAKE_SCALE", 0.5)
 	if sc <= 0 || sc >= 1 {
+		sc = 1
+	}
+	// [2026-11-29 渐进释放] DD_BRAKE_RAMP>0 时, 在恢复线之上留 RAMP 宽的过渡带,
+	// 新仓缩放从 sc 线性爬回 1, 防「权益刚爬回恢复线就开最大仓」。
+	//   实证: O-USDT-SWAP 2026-11-28 19:20 开仓时权益≈440 > 恢复线 426.13 -> 刹车刚好释放
+	//         -> 全仓名义 $305.72 -> 亏 -44.39U; 若仍处半仓只亏约 -22U。
+	//   3 年回测(HOLD=720/arm=10/逐 1m MTM): RAMP 0.05 使回撤 -54.72% -> -51.87%(好 2.85pp),
+	//   期末 $125,843 -> $125,504(-0.27%, 噪音内); 0.02/0.03/0.05/0.10 五档 MTM MDD 单调改善。
+	//   RAMP<=0 时逐位退回原二值行为(线上 1, 线下 sc)。
+	ramp := envFloat("DD_BRAKE_RAMP", 0)
+	if ramp <= 0 {
+		if totalEq >= peak*line {
+			return 1
+		}
+		return sc
+	}
+	x := (totalEq/peak - line) / ramp
+	if x <= 0 {
+		return sc
+	}
+	if x >= 1 {
 		return 1
 	}
-	return sc
+	return sc + (1.0-sc)*x
 }
 
 // lastDDBrakeLog [2026-10-26 回撤刹车] 日志节流(5min), 避免每轮每候选刷屏。
