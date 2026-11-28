@@ -838,7 +838,7 @@ func (e *Engine) posView(sym string, p *trade.Position, cur float64) map[string]
 		"margin": margin, "lever": p.Leverage,
 		"sl": p.StopLoss, "tp": p.TakeProfit, "slPct": slPct, "tpPct": tpPct,
 		"holdMin": heldMin, "holdMaxMin": p.HoldMaxMin,
-		"trailBest": p.TrailBest, "trailArmed": p.TrailArmed,
+		"trailBest": p.TrailBest, "trailArmed": trailArmedShown(p), "trailArmedRaw": p.TrailArmed,
 		"trailMode":   trailModeTag(),   // [2026-11-24] 面板显示当前出场模式(rel30/abs0.1)
 		"trailArmPct": trailArmPctOf(p), // [2026-11-24] 本仓生效的启用线(强单2.5/普通1.25)
 		"entryTime":   p.FilledAt.Format("01-02 15:04"),

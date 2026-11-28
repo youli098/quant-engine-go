@@ -124,6 +124,17 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	if pos.TrailArmPct > 0 {
 		tArm = trailArmOf(pos.TrailArmPct, tArm)
 	}
+	// [2026-11-28 档位上调] 武装标志按当前生效档位复核: 峰值不足新档 → 清零, 等真正跨线时重新武装。
+	//	不清零会有两个后果: 面板显示"已上膛"但实际不平; 且跨过 10% 时 justArmed 恒 false,
+	//	"[TRAIL] 追踪止损启动"日志永远不会再打一条, 验收时无法确认新档位真的生效。
+	if e.executor != nil && shouldResetArmed(pos.TrailArmed, trailPeakPct(pos.Side, pos.EntryPrice, pos.TrailBest), tArm) {
+		pos.TrailArmed = false
+		resetFn := e.executor.UpdatePositionField
+		if pos.Shadow {
+			resetFn = e.executor.UpdateShadowPositionField
+		}
+		resetFn(pos.Symbol, func(p *trade.Position) { p.TrailArmed = false })
+	}
 	prevBestBefore := pos.TrailBest // 落盘节流基准: UpdatePositionField 之后真身已被改写
 	newBest, newArmed, lvlAbs, hitAbs := trailDecide(pos.Side, pos.EntryPrice,
 		pos.TrailBest, pos.TrailArmed, price, tArm, tGap)
@@ -285,6 +296,23 @@ func trailArmOf(posArm, globalArm float64) float64 {
 	return globalArm
 }
 
+// trailPeakPct 持仓期峰值浮盈%(分母=开仓价, 与日志"盈亏/最高"同口径)。
+//
+//	唯一出处: 平仓线判定(trailDecideRel) 与 面板"是否真的上膛"(trailArmedShown) 必须同口径,
+//	否则会出现"显示说已上膛、实盘不会平"的漂移(2026-11-28 arm 7->10 事故)。
+func trailPeakPct(side string, entry, best float64) float64 {
+	if entry <= 0 {
+		return 0
+	}
+	if best <= 0 {
+		best = entry
+	}
+	if side == "buy" {
+		return (best - entry) / entry * 100.0
+	}
+	return (entry - best) / entry * 100.0
+}
+
 // trailDecideRel 盈利回撤纯判定的核心(与 trailDecide 同为纯函数, 表驱动测试逐项钉死)。
 //
 //	峰值浮盈 = 开仓价与最优价之间的最大浮盈(%, 空单: (entry-best)/entry; 多单: (best-entry)/entry)
@@ -303,14 +331,7 @@ func trailDecideRel(side string, entry, best float64, armed bool, price, armPct,
 	if best <= 0 {
 		best = entry
 	}
-	var peak float64
-	// 浮盈% 的分母必须是【开仓价】(与日志"盈亏/最高"同口径), 不是现价:
-	//   空单 (entry-best)/entry, 多单 (best-entry)/entry
-	if side == "buy" {
-		peak = (best - entry) / entry * 100.0
-	} else {
-		peak = (entry - best) / entry * 100.0
-	}
+	peak := trailPeakPct(side, entry, best)
 	if peak <= 0 || peak < armPct { // 保护 2/3: 峰值不足武装线不动作
 		return 0, false
 	}
@@ -355,4 +376,33 @@ func trailArmPctOf(p *trade.Position) float64 {
 		posArm = p.TrailArmPct
 	}
 	return trailArmOf(posArm, arm)
+}
+
+// trailArmedShown 面板用的"是否真的会触发": 与 trailDecideRel 的保护2 同口径。
+//
+// [2026-11-28] 事故现象: arm 7->10 上调后, 在途仓 pos_stops 里还留着 arm7 时代的 TrailArmed=true,
+// 面板把它渲染成绿色 "TRAIL 上膛 10%" —— 而峰值只有 7.8%, 距 10% 还差 2.2pp, 实际根本不会平仓。
+// 显示说一套、实盘做一套是最难排的故障, 所以展示值按判定逻辑反推; 原始标志另存 trailArmedRaw 供排障。
+func trailArmedShown(p *trade.Position) bool {
+	on, _ := trailRelCfg()
+	return trailArmedShownAt(p, trailArmPctOf(p), on)
+}
+
+// trailArmedShownAt 纯函数版本(arm/relMode 由调用方给), 供表驱动测试逐项钉死。
+func trailArmedShownAt(p *trade.Position, arm float64, relMode bool) bool {
+	if p == nil || !p.TrailArmed || arm <= 0 {
+		return false
+	}
+	if relMode {
+		return trailPeakPct(p.Side, p.EntryPrice, p.TrailBest) >= arm
+	}
+	return true
+}
+
+// shouldResetArmed 武装标志是否已失效(峰值不足当前生效档位)。
+//
+//	只可能在 arm 被上调 / 恢复仓档位与全局不一致时命中: 峰值单调不减(空=更低/多=更高),
+//	一旦跨过档位就不会再回落 —— 所以清零后由下一次跨线重新武装, 不存在反复抖动。
+func shouldResetArmed(armed bool, peak, arm float64) bool {
+	return armed && arm > 0 && peak < arm
 }

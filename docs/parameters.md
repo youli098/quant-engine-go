@@ -737,6 +737,12 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 |---|---|---|---|
 | `risk.TRAIL_ARM_PCT` | 1.25 | **10** | 浮盈到 10% 才开始跟踪(弱单/非LR/恢复仓) |
 | `risk.TRAIL_ARM_PCT_STRONG` | 2.5 | **10** | 强单同档(两档合一, P_SPLIT 暂时失效) |
+
+> **[2026-11-28 面板口径]** 档位上调后, 在途仓 `pos_stops` 里仍留着旧档时代写下的 `TrailArmed=true`。
+> 直接渲染原始标志会出现"绿色 TRAIL 上膛 10%"而峰值只有 7.8%、实际不会平仓的漂移。
+> 现 `/api/positions` 的 `trailArmed` = `trailArmedShown(p)`(与 `trailDecideRel` 保护2 同口径), 原始标志另出 `trailArmedRaw`;
+> `trailStep` 发现峰值 < 生效档位时把 `TrailArmed` 清回 false, 使真正跨线时能重新打一条 `[TRAIL] 追踪止损启动` 日志。
+
 | `risk.TRAIL_REL_DYN_R0` | — | **0.40** | 回撤比例起点 |
 | `risk.TRAIL_REL_DYN_K` | — | **0.03** | 峰值每涨 1%, 回撤比例减 0.03 |
 | `risk.TRAIL_REL_DYN_LO` | — | **0.10** | 回撤比例地板(防"峰值大→rel 0→到峰值即平") |
