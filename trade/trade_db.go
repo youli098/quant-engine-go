@@ -138,6 +138,43 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 			return nil, err
 		}
 	}
+	// [2026-11-28 P0 观测列] 补 10 个观测列。
+	//
+	//	动机: 此前 vol=/偏离=/滞后=/缓存龄=/p分层/峰值浮盈 全是日志文本, 每次归因
+	//	(「13 笔止损有什么共同点」)都要 grep 日志 + 按 symbol+时间戳手工 join ——
+	//	实测写了三版脚本才对上, 第一版还把匹配键建错(用日志小时当入场时间)得出反向结论。
+	//	现口径: 一笔成交一行, 观测值直接 SQL 出数。
+	//
+	//	语义(与日志字段逐字对应, 换算关系写死在列名注释里, 不许口头约定):
+	//	  sig_p        = 1 - score(lr_short 的模型概率 p)
+	//	  sig_score    = 信号 score(=conf)
+	//	  arm_pct      = 本仓 TRAIL 启动线(%浮盈), 0=全局档
+	//	  vol_ratio    = 信号 bar 5m 成交额 / 前 12 根中位(同日志 vol= 字段)
+	//	  dev_bp       = (信号价/最后已收盘Close − 1)*1e4(同日志 偏离= 字段)
+	//	  lag_s        = 手上 5m bar 收盘到下单的秒数(同日志 滞后= 字段)
+	//	  cache_age_s  = 5m 缓存上次刷新完成到下单的秒数(同日志 缓存龄= 字段)
+	//	  atr_pct      = 入场时 ATR%(= Position.EntryATR)
+	//	  peak_pnl_pct = 持仓期最大浮盈%(= Position.HighestPnl)
+	//	  max_dd_pct   = 持仓期最大浮亏%(<=0, = Position.LowestPnl)
+	//
+	//	只有引擎自动开仓的单才有值(判定: pos.SigScore != 0), 恢复仓/手动仓/补录行落 NULL ——
+	//	绝不写 0 冒充"无爆量/无偏离", 否则归因时 NULL 与真 0 混在一起算不出干净的分桶。
+	for _, col := range []struct{ name, typ string }{
+		{"sig_p", "REAL"}, {"sig_score", "REAL"}, {"arm_pct", "REAL"},
+		{"vol_ratio", "REAL"}, {"dev_bp", "REAL"}, {"lag_s", "REAL"},
+		{"cache_age_s", "REAL"}, {"atr_pct", "REAL"},
+		{"peak_pnl_pct", "REAL"}, {"max_dd_pct", "REAL"},
+	} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('trades') WHERE name=?`, col.name).Scan(&n); err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE trades ADD COLUMN ` + col.name + ` ` + col.typ); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// [2026-09-30 P0-2 重复行风暴] 老库补唯一指纹索引(与建表 UNIQUE 等效; ALTER TABLE 加不了 UNIQUE 约束)。
 	// 库里已有重复行时建索引会失败 —— 不阻断启动, 但要喊出来: 未建成前 INSERT OR IGNORE 无去重效果,
 	// 请先跑 scratch/trades_db_dedupe.py(按 symbol+entry_time 保留最新去重)再重启。
@@ -145,6 +182,23 @@ func NewTradeDB(dbPath string) (*TradeDB, error) {
 		log.Printf("[DB] 唯一指纹索引建立失败(库内存在重复行?): %v —重复行清理前去重防护不生效, 请先运行 trades_db_dedupe.py", idxErr)
 	}
 	return &TradeDB{db: db, path: dbPath}, nil
+}
+
+// TradeObs [2026-11-28 P0 观测列] 开仓时刻的截面/执行观测值, 平仓时随成交落 trades.db。
+//
+//	纯记账: 不参与任何交易决策。字段语义见 NewTradeDB 的迁移注释(与日志字段逐字对应)。
+//	nil = 该笔没有观测值(恢复仓/手动仓/补录行) → 10 列全落 NULL, 不写 0 冒充。
+type TradeObs struct {
+	SigP      float64 // 1 - score(lr_short 的模型概率 p)
+	SigScore  float64 // 信号 score(=conf)
+	ArmPct    float64 // 本仓 TRAIL 启动线(%浮盈), 0=全局档
+	VolRatio  float64 // 信号 bar 5m 成交额 / 前 12 根中位
+	DevBp     float64 // (信号价/最后已收盘Close − 1)*1e4
+	LagS      float64 // 手上 5m bar 收盘到下单的秒数
+	CacheAgeS float64 // 5m 缓存上次刷新完成到下单的秒数
+	AtrPct    float64 // 入场时 ATR%
+	PeakPnl   float64 // 持仓期最大浮盈%
+	MaxDdPnl  float64 // 持仓期最大浮亏%(<=0)
 }
 
 // tradeRecord 落库字段集 — 量纲写死在字段名上, 不再靠调用方口头约定。
@@ -160,6 +214,17 @@ type tradeRecord struct {
 	EntryTime, ExitTime    time.Time
 	Version, Account, CfgHash string
 	IsSystem               int
+	Obs                    *TradeObs // [2026-11-28 P0] 开仓观测值; nil → 10 列全 NULL
+}
+
+// obsVals 观测列的绑定参数: obs 为 nil 时 10 个 NULL(不写 0 冒充真值)。
+func (r tradeRecord) obsVals() []interface{} {
+	if r.Obs == nil {
+		return []interface{}{nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}
+	}
+	o := r.Obs
+	return []interface{}{o.SigP, o.SigScore, o.ArmPct, o.VolRatio, o.DevBp,
+		o.LagS, o.CacheAgeS, o.AtrPct, o.PeakPnl, o.MaxDdPnl}
 }
 
 // insertRecord 所有写入路径的唯一入口: INSERT OR IGNORE + UNIQUE 指纹去重。
@@ -171,11 +236,15 @@ type tradeRecord struct {
 //   现在同一行的三个时间列全部 +0800。历史行的 created_at 仍是 UTC ——
 //   只有本版本(v2.1.13)之后的新行是本地时间，分析老数据时注意。
 func (t *TradeDB) insertRecord(r tradeRecord) (int64, error) {
+	// [2026-11-28 P0] 观测列追加在 created_at 之后 —— 前 18 列顺序不动
+	//   (TestInsertTradeColumnOrder 钉着 is_system/cfg_hash 的列位)。
+	args := append([]interface{}{r.Symbol, r.Side, r.EntryPrice, r.ExitPrice, r.Size, r.PnL, r.PnlPct, r.CloseReason,
+		r.EntryTime, r.ExitTime, r.Leverage, r.FeeAmount, r.FeeRate, r.Version, r.Account, r.IsSystem, r.CfgHash, time.Now()},
+		r.obsVals()...)
 	res, err := t.db.Exec(`
-		INSERT OR IGNORE INTO trades (symbol, side, entry_price, exit_price, size, pnl, pnl_pct, close_reason, entry_time, exit_time, leverage, fee, fee_rate, version, account, is_system, cfg_hash, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, r.Symbol, r.Side, r.EntryPrice, r.ExitPrice, r.Size, r.PnL, r.PnlPct, r.CloseReason,
-		r.EntryTime, r.ExitTime, r.Leverage, r.FeeAmount, r.FeeRate, r.Version, r.Account, r.IsSystem, r.CfgHash, time.Now())
+		INSERT OR IGNORE INTO trades (symbol, side, entry_price, exit_price, size, pnl, pnl_pct, close_reason, entry_time, exit_time, leverage, fee, fee_rate, version, account, is_system, cfg_hash, created_at, sig_p, sig_score, arm_pct, vol_ratio, dev_bp, lag_s, cache_age_s, atr_pct, peak_pnl_pct, max_dd_pct)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, args...)
 	if err != nil {
 		return 0, err
 	}
@@ -197,7 +266,15 @@ func (t *TradeDB) insertRecord(r tradeRecord) (int64, error) {
 //   [2026-09-30 P1-6 fee 量纲统一] fee 列只存 USDT 金额: 金额由真账同步(补录/UpdateTradeTruth)
 //   按 OKX fee 回写; 引擎路径金额未知(CtVal 不在本层), fee 列落 0, 不再把费率当金额混进同一列
 //   (0.0004 与 -0.05 同列不可求和)。executor.go 传的正是 config 费率, 语义在此分流。
+// InsertTrade 无观测值版本(补录/对账/测试路径): 10 个观测列落 NULL。
 func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, pnl, pnlPct float64, closeReason string, leverage int, fee float64, entryTime time.Time, version string, account string, cfgHash string, exitTime ...time.Time) error {
+	return t.InsertTradeObs(symbol, side, entryPrice, exitPrice, size, pnl, pnlPct, closeReason,
+		leverage, fee, entryTime, version, account, cfgHash, nil, exitTime...)
+}
+
+// InsertTradeObs [2026-11-28 P0 观测列] 带开仓观测值的落库版本(引擎自动成交路径唯一入口)。
+// obs 为 nil 时与 InsertTrade 逐位等价(观测列 NULL)。
+func (t *TradeDB) InsertTradeObs(symbol, side string, entryPrice, exitPrice, size, pnl, pnlPct float64, closeReason string, leverage int, fee float64, entryTime time.Time, version string, account string, cfgHash string, obs *TradeObs, exitTime ...time.Time) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if version == "" {
@@ -219,6 +296,7 @@ func (t *TradeDB) InsertTrade(symbol, side string, entryPrice, exitPrice, size, 
 		FeeAmount: 0, FeeRate: &fee,
 		EntryTime: entryTime, ExitTime: exitTs,
 		Version: version, Account: account, CfgHash: cfgHash, IsSystem: 1,
+		Obs: obs, // [2026-11-28 P0] 观测列; nil=10 列 NULL
 	}
 	n, err := t.insertRecord(rec)
 	if err == nil && n == 0 && !explicit {

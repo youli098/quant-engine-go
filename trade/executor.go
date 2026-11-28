@@ -152,6 +152,15 @@ type Position struct {
 	//   false = 到 hold_max 立刻平, 与改造前行为逐位一致。恢复仓/手动仓一律 false(拿不到策略来源, 保守)。
 	LossExtend bool
 	EntryATR   float64 // 入场时ATR%（动态持仓用）
+	// [2026-11-28 P0 观测列] 开仓时刻的截面/执行观测值, 平仓时随成交落 trades.db 的 10 个观测列。
+	//   纯记账: 不参与任何交易决策。恢复仓/手动仓拿不到 → 保持零值, 落库时判 SigScore!=0 才写。
+	SigP      float64 // 信号 p (lr_short: 1 - score)
+	SigScore  float64 // 信号 score(=conf); 0 = 本仓没有观测值(恢复仓/手动仓)
+	VolRatio  float64 // 信号 bar 5m 成交额 / 前 12 根中位(同日志 vol= 字段)
+	DevBp     float64 // (信号价/最后已收盘Close − 1)*1e4(同日志 偏离= 字段)
+	LagS      float64 // 手上 5m bar 收盘到下单的秒数(同日志 滞后= 字段)
+	CacheAgeS float64 // 5m 缓存上次刷新完成到下单的秒数(同日志 缓存龄= 字段)
+	LowestPnl float64 // 持仓期最大浮亏%(<=0; 0=从没浮亏过)。只在内存/落库, 不参与出场判定
 	HighestPnl float64 // 最高盈利%
 	// TrailBest [2026-10-28] 追踪止损累计最优价: 空头=开仓以来最低价, 多头=最高价。
 	//   0=未初始化(首个tick以EntryPrice起算, 对应回测第0根 prev=e)。口径真源 engine/trail.go
@@ -1079,11 +1088,33 @@ func (e *Executor) recordTradeEx(muHeld bool, pos *Position, exitPrice, pnl floa
 		logInfo("executor", "[记账] %s ctVal未知，美元金额记0（百分比%.2f%%仍准确）", pos.Symbol, pnl*100)
 	}
 	if when.IsZero() {
-		e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, exitPrice, pos.Size,
-			usd, pnl*100, reason, pos.Leverage, e.fee, entryTs, e.Version, account, e.CfgHash)
+		e.db.InsertTradeObs(pos.Symbol, pos.Side, pos.EntryPrice, exitPrice, pos.Size,
+			usd, pnl*100, reason, pos.Leverage, e.fee, entryTs, e.Version, account, e.CfgHash, tradeObsOf(pos))
 	} else {
-		e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, exitPrice, pos.Size,
-			usd, pnl*100, reason, pos.Leverage, e.fee, entryTs, e.Version, account, e.CfgHash, when)
+		e.db.InsertTradeObs(pos.Symbol, pos.Side, pos.EntryPrice, exitPrice, pos.Size,
+			usd, pnl*100, reason, pos.Leverage, e.fee, entryTs, e.Version, account, e.CfgHash, tradeObsOf(pos), when)
+	}
+}
+
+// sigDevBp [2026-11-28 P0 观测列] 入场偏离 bp。与 engine.openLagFields 的「偏离=」字段同一公式:
+//   (信号价 / 最后已收盘Close(RefPx) − 1) × 1e4。抽成纯函数, 让日志与落库两处不可能漂移。
+func sigDevBp(sig *signal.Signal) float64 {
+	if sig == nil || sig.RefPx <= 0 {
+		return 0
+	}
+	return (sig.Price/sig.RefPx - 1) * 1e4
+}
+
+// tradeObsOf [2026-11-28 P0 观测列] 从持仓取观测值; 没有观测值(恢复仓/手动仓)返回 nil → 落库 10 列全 NULL。
+//   判定标记: SigScore==0 = 本仓不是"扫描层自动开的仓"。
+func tradeObsOf(pos *Position) *TradeObs {
+	if pos == nil || pos.SigScore == 0 {
+		return nil
+	}
+	return &TradeObs{
+		SigP: pos.SigP, SigScore: pos.SigScore, ArmPct: pos.TrailArmPct,
+		VolRatio: pos.VolRatio, DevBp: pos.DevBp, LagS: pos.LagS, CacheAgeS: pos.CacheAgeS,
+		AtrPct: pos.EntryATR, PeakPnl: pos.HighestPnl, MaxDdPnl: pos.LowestPnl,
 	}
 }
 
@@ -1172,11 +1203,11 @@ func (e *Executor) recordPendingEx(muHeld bool, pos *Position, reason string, rc
 		acct = "demo"
 	}
 	if when.IsZero() {
-		_ = e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
-			"PENDING_RECONCILE", pos.Leverage, e.fee, entryTs, e.Version, acct, e.CfgHash)
+		_ = e.db.InsertTradeObs(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
+			"PENDING_RECONCILE", pos.Leverage, e.fee, entryTs, e.Version, acct, e.CfgHash, tradeObsOf(pos))
 	} else {
-		_ = e.db.InsertTrade(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
-			"PENDING_RECONCILE", pos.Leverage, e.fee, entryTs, e.Version, acct, e.CfgHash, when)
+		_ = e.db.InsertTradeObs(pos.Symbol, pos.Side, pos.EntryPrice, 0, pos.Size, 0, 0,
+			"PENDING_RECONCILE", pos.Leverage, e.fee, entryTs, e.Version, acct, e.CfgHash, tradeObsOf(pos), when)
 	}
 	logInfo("executor", "[记账] %s 平仓成交价未知, 写PENDING_RECONCILE占位行 (reason=%s)", pos.Symbol, reason)
 }
@@ -1284,6 +1315,11 @@ func logObserveClose(symbol, reason string) {
 type OpenOptions struct {
 	LiqChecked bool
 	LiqFillPx  string
+	// [2026-11-28 P0 观测列] 扫描层的三个执行侧观测值(引擎算的, executor 拿不到 cache5m)。
+	//   纯记账: 落 trades.db 观测列, 不参与任何决策。
+	VolRatio  float64 // 信号 bar 5m 成交额 / 前 12 根中位
+	LagS      float64 // 手上 5m bar 收盘到下单的秒数
+	CacheAgeS float64 // 5m 缓存上次刷新完成到下单的秒数
 }
 
 func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, slPct, tpPct float64, currentPrice, marginBudget float64, opts ...OpenOptions) (OpenOutcome, error) {
@@ -1750,6 +1786,16 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		CtVal:       e.ctValOf(sig.Symbol),                     // 合约面值: 记账/VaR/保证金需用张数×价格×CtVal; 查不到=0;[2026-09-12] 原注释称"下方会再兜底"是假的, 现已真正兜底(见 GetTotalMarginUsed)
 		OCOManaging: true,                                      // placeOCO goroutine 即将管理此仓位
 		TrailArmPct: TrailArmForScore(sig.Strategy, sig.Score), // [2026-11-07 p分层TRAIL] 本仓启动线
+		// [2026-11-28 P0 观测列] 开仓时刻的截面/执行观测值, 平仓时随成交落 trades.db。
+		//   SigScore!=0 是"本仓有观测值"的唯一标记(恢复仓/手动仓为 0 → 落 NULL)。
+		SigP:     1 - sig.Score,
+		SigScore: sig.Score,
+		DevBp:    sigDevBp(sig),
+	}
+	if len(opts) > 0 {
+		pos.VolRatio = opts[0].VolRatio
+		pos.LagS = opts[0].LagS
+		pos.CacheAgeS = opts[0].CacheAgeS
 	}
 	if sig.Direction == "sell" {
 		pos.HoldMaxMin = e.maxHoldMinShort // 做空硬超时上限(config mr_max_hold_min_short=120分钟); 持仓达此值即触发超时平仓(无×2); 平时由评分器timeTerm动态决定提前平
@@ -5023,6 +5069,43 @@ func (e *Executor) GetPosition(symbol string) *Position {
 	// 深拷贝：复制值而非指针，防止外部修改影响内部状态
 	cp := *v
 	return &cp
+}
+
+// TrackExtremes [2026-11-28 P0 观测列] 维护持仓期最大浮盈/最大浮亏。纯函数, 只动这两个字段。
+//
+//	HighestPnl: 持仓明细日志展示 + TRAIL 判定共用(原有语义不变)。
+//	LowestPnl: 只用于落库归因, 不参与任何出场判定。初值 0 → "从没浮亏过"恒 0。
+//	返回是否创出浮盈新高(调用方据此决定要不要落盘/打日志)。
+//	实盘 159 笔实测(2026-11-28): 曾跌破 -5% 的 27 笔胜率 36.4% 合计 -383.6U,
+//	全程没跌破 -2% 的 90 笔胜率 97.4% 合计 +245.4U —— 这是判别力最强的观测值, 故抽成纯函数单测钉死。
+func TrackExtremes(p *Position, pnlPct float64) (newHigh bool) {
+	if p == nil {
+		return false
+	}
+	if pnlPct > p.HighestPnl {
+		p.HighestPnl = pnlPct
+		newHigh = true
+	}
+	if pnlPct < p.LowestPnl {
+		p.LowestPnl = pnlPct
+	}
+	return newHigh
+}
+
+// SetEntryExecObs [2026-11-28 P0 观测列] 补写扫描层才知道的三个执行侧观测值(vol倍数/滞后/缓存龄)。
+//
+//	SigP/SigScore/DevBp 已在 OpenPosition 里从 sig 落好, 这里只补 executor 拿不到的三项。
+//	返回是否写入成功 —— 持仓不在(开仓已回滚/被撤)时必须让调用方知道, 不许静默丢观测值
+//	(本项目已三次踩「UpdatePositionField 静默不动作」: HighestPnl 两处 + trailStep)。
+func (e *Executor) SetEntryExecObs(symbol string, volRatio, lagS, cacheAgeS float64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	pos, ok := e.positions[symbol]
+	if !ok || pos == nil {
+		return false
+	}
+	pos.VolRatio, pos.LagS, pos.CacheAgeS = volRatio, lagS, cacheAgeS
+	return true
 }
 
 // UpdatePositionField 更新持仓字段（线程安全）

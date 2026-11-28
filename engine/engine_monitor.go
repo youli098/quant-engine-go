@@ -199,10 +199,11 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 	}
 	upd(pos.Symbol, func(p *trade.Position) {
 		pnlPct := trailPnl * 100
-		if pnlPct > p.HighestPnl {
-			p.HighestPnl = pnlPct
+		// [2026-11-28 P0 观测列] 最高/最低浮盈统一走纯函数 TrackExtremes(唯一出处, 单测钉死)。
+		//   LowestPnl 只落库归因, 不参与任何出场判定; 不落 pos_stops(重启后该笔只覆盖重启后窗口)。
+		if trade.TrackExtremes(p, pnlPct) {
 			highUpdated = true
-			highNew = pnlPct
+			highNew = p.HighestPnl
 		}
 	})
 	// SaveHighestPnl 写的是实盘 pos_stops 文件, 影子不写(影子状态随 shadow_state 落盘)。

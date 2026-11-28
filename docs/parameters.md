@@ -1009,6 +1009,33 @@ peakNew = max(peakEff, 当前权益)
 
 **单测**：`engine/volburst_test.go`（9 例：正常/不足/零成交/多数死盘/全零/中位抗离群/格式/只读契约/两处日志带标签）。
 
+**观测值落库（2026-11-28 P0）**：`vol` 等观测值现在也写进 `trades.db`，一笔成交一行 —— 归因不再需要 grep 日志 + 按 symbol+时间戳手工 join。10 个新列全部可空：
+
+| 列 | 语义 | 来源 |
+|---|---|---|
+| `sig_p` | `1 - score`（lr_short 的模型概率 p） | `Position.SigP`，开仓时从 sig 落 |
+| `sig_score` | 信号 score（=conf）；**0 = 本仓无观测值** | 同上 |
+| `arm_pct` | 本仓 TRAIL 启动线（%浮盈），0 = 全局档 | `Position.TrailArmPct` |
+| `vol_ratio` | 信号 bar 5m 成交额 / 前 12 根中位 | 同日志 `vol=` 字段 |
+| `dev_bp` | (信号价 / 最后已收盘 Close − 1)×1e4 | 同日志 `偏离=` 字段 |
+| `lag_s` | 手上 5m bar 收盘到下单的秒数 | 同日志 `滞后=` 字段 |
+| `cache_age_s` | 5m 缓存上次刷新完成到下单的秒数 | 同日志 `缓存龄=` 字段 |
+| `atr_pct` | 入场时 ATR% | `Position.EntryATR` |
+| `peak_pnl_pct` | 持仓期最大浮盈% | `Position.HighestPnl` |
+| `max_dd_pct` | 持仓期最大浮亏%（<=0） | `Position.LowestPnl`，唯一出处 `trade.TrackExtremes` |
+
+**铁律**：
+- 只有引擎自动开仓的单才有值，标记符是 `sig_score != 0`；恢复仓 / 手动仓 / 补录行一律落 **NULL**，**绝不写 0 冒充**。0 是合法观测值（"没爆量/没偏离"），NULL 才是"没测到"，两者混在同一个分桶里归因就是脏的。
+- 日志字段与账本列**共用同一取值函数**（`engine.openLagNums`、`trade.sigDevBp`），定义上不可能漂移。
+- 写不进去必须喊出来：`Executor.SetEntryExecObs` 返回 bool，失败打 `[观测列] ... 写入失败`。本项目已三次栽在「`UpdatePositionField` 静默不动作」（HighestPnl 两处 + trailStep），不许再有第四次。
+- `max_dd_pct` 不落 `pos_stops`：进程重启后该笔只覆盖重启后的窗口，误差限于单笔统计，换零风险。
+
+**为什么值得**：2026-11-28 做「13 笔止损有什么共同点」的归因，写了三版脚本去 grep 日志 + 手工对齐时间戳，第一版把匹配键建错（拿日志小时当入场时间），得出完全相反的结论。加列之后是一条 SQL。
+
+**该组列的实测判别力（实盘 159 笔）**：`max_dd_pct` 最强 —— 曾跌破 -5% 的 27 笔胜率 36.4% 合计 -383.6U；全程没跌破 -2% 的 90 笔胜率 97.4% 合计 +245.4U。
+
+**单测**：`trade/trade_obs_test.go`（6 例：列位与真值/NULL 语义/标记符/偏离公式/TrackExtremes/迁移幂等/两条记账路径源码契约）。
+
 
 ## 1.16 影子视图的回撤刹车 —— 2026-11-25 修「影子显示实盘刹车」
 

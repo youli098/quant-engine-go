@@ -1196,11 +1196,24 @@ func (e *Engine) scanCycle() {
 			notional := outcome.Size * c.price * e.ctValOf(c.symbol)
 			// [2026-09-04 措辞修正] 此处是「限价单已提交」而非「已成交」——SPK 当日因此误导排查。
 			// 成交确认看后续 [OCO] 成交价= 行。
+			// [2026-11-28 P0 观测列] 滞后/缓存龄/偏离 三个数与上方日志同一函数(openLagNums)取值后,
+			//   一份拼日志、一份落 trades.db 观测列 —— 日志字段与账本列不可能在定义上漂移。
+			//   vol 倍数单独再读一次 sigVolBurst: 它读的是最后一根【已收盘】5m, 同一调用内两次读
+			//   只在 5m 边界恰好落在中间时才可能不同(概率约十万分之一), 不值得为它改日志锚点。
+			lagS, cacheAgeS, devBp := e.openLagNums(c.sig.Symbol, c.sig.Price, c.sig.RefPx)
+			volMult, _, _, volOK := e.sigVolBurst(c.sig.Symbol)
+			if !volOK {
+				volMult = 0
+			}
 			e.addLog(fmt.Sprintf("[下单成功] %s %s 信号价=%.4f 张数=%g 杠杆=%dx SL=%.1f%% 名义值$%.2f 保证金$%.2f%s%s (限价单, 成交与否见OCO确认)",
 				c.sig.Symbol, c.sig.Direction, c.sig.Price, outcome.Size,
 				outcome.Leverage, outcome.SLPct, notional,
 				notional/math.Max(float64(outcome.Leverage), 1),
-				e.openLagFields(c.sig.Symbol, c.sig.Price, c.sig.RefPx), e.volTag(c.sig.Symbol)))
+				openLagFmt(lagS, cacheAgeS, devBp), e.volTag(c.sig.Symbol)))
+			// 观测值必须落到已登记的持仓上; 拿不到就喊出来 —— 静默丢观测值等于白改。
+			if !e.executor.SetEntryExecObs(c.symbol, volMult, lagS, cacheAgeS) {
+				logWarn("engine-scan", "[观测列] %s 写入失败: 持仓已不在(开仓被回滚/撤销), 该笔观测值丢失", c.symbol)
+			}
 
 			// [2026-11-24 并行影子·改序] 影子必须在实盘下单【成功之后】才开仓。
 			//

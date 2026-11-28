@@ -548,8 +548,11 @@ func (e *Engine) checkDailyLossHalt() {
 //
 // 与 refreshCacheGeneric 的 [5m收盘延迟] 探针配合, 可把"滞后 N 秒 → 滑点多少 bp"量化出来。
 // 缓存缺失时打 -1 便于识别（而不是假装 0 秒）。
-func (e *Engine) openLagFields(sym string, sigPrice, refPx float64) string {
-	barAge, cacheAge := -1.0, -1.0
+// openLagNums [2026-11-28 P0] openLagFields 的唯一数值源: 日志字段与 trades.db 观测列都从这里取,
+//   保证两边的「滞后/缓存龄/偏离」不可能在定义上漂移(此前只有字符串版, 落库只能再算一遍)。
+//   返回 (barAge 秒, cacheAge 秒, devBp)。缓存缺失时 barAge/cacheAge 记 -1(不假装 0 秒)。
+func (e *Engine) openLagNums(sym string, sigPrice, refPx float64) (barAge, cacheAge, devBp float64) {
+	barAge, cacheAge = -1, -1
 	e._cache5mMu.RLock()
 	if cs := e.cache5m[sym]; len(cs) > 0 {
 		barAge = float64(time.Now().UnixMilli()-(cs[len(cs)-1].Ts+5*60*1000)) / 1000
@@ -560,11 +563,20 @@ func (e *Engine) openLagFields(sym string, sigPrice, refPx float64) string {
 	if ts := e._cache5mTs; ts > 0 {
 		cacheAge = float64(time.Now().Unix() - ts)
 	}
-	devBp := 0.0
 	if refPx > 0 {
 		devBp = (sigPrice/refPx - 1) * 1e4
 	}
+	return
+}
+
+// openLagFmt 由数值拼日志字段(与 trades.db 观测列同源)。
+func openLagFmt(barAge, cacheAge, devBp float64) string {
 	return fmt.Sprintf(" 滞后=%.0fs 缓存龄=%.0fs 偏离=%+.1fbp", barAge, cacheAge, devBp)
+}
+
+func (e *Engine) openLagFields(sym string, sigPrice, refPx float64) string {
+	barAge, cacheAge, devBp := e.openLagNums(sym, sigPrice, refPx)
+	return openLagFmt(barAge, cacheAge, devBp)
 }
 
 // markSigRecent [2026-11-24 A+] 记录本币最近一次出信号的时刻(unix 秒)。
