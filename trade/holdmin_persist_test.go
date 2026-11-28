@@ -41,10 +41,10 @@ func TestHoldMin_往返与串仓防线(t *testing.T) {
 	}
 }
 
-// TestRecoveredHoldMin_常量与生产对齐 恢复仓兜底常量必须 = 生产 hold_min(空600/多180),
+// TestRecoveredHoldMin_常量与生产对齐 恢复仓兜底常量必须 = 生产 hold_min(空720/多180),
 // 它是"记录缺失"时的兜底, 与 configs/config.flex.json 的 lr_short.exec.hold_min 同步维护。
 func TestRecoveredHoldMin_常量与生产对齐(t *testing.T) {
-	if recoveredHoldMinLong != 180 || recoveredHoldMinShort != 600 {
-		t.Fatalf("恢复仓兜底常量被改: 多=%d 空=%d, want 180/600", recoveredHoldMinLong, recoveredHoldMinShort)
+	if recoveredHoldMinLong != 180 || recoveredHoldMinShort != 720 {
+		t.Fatalf("恢复仓兜底常量被改: 多=%d 空=%d, want 180/720", recoveredHoldMinLong, recoveredHoldMinShort)
 	}
 }

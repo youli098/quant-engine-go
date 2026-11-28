@@ -207,7 +207,10 @@ func (e *Engine) checkPositionPriceEx(pos *trade.Position, px, trailPx, tpPx flo
 		}
 	})
 	// SaveHighestPnl 写的是实盘 pos_stops 文件, 影子不写(影子状态随 shadow_state 落盘)。
-	if highUpdated && e.executor != nil && !pos.Shadow && highNew-pos.HighestPnl >= 0.1 {
+	// [2026-11-28 P1 修] 节流已下沉到 SaveHighestPnl(基准=上次落盘值)。这里曾经写
+	//   `highNew-pos.HighestPnl >= 0.1`, 而 pos 是深拷贝 → 比的是本 tick 增量 →
+	//   峰值小步爬升时永不落盘(ROBO 实测丢 0.38pp)。现在只要创新高就交给它判。
+	if highUpdated && e.executor != nil && !pos.Shadow {
 		e.executor.SaveHighestPnl(pos.Symbol, highNew)
 	}
 

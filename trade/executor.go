@@ -4853,8 +4853,10 @@ const defaultLossExtX = 0.0
 //	修复前恢复仓走旧链(env MAX_HOLD_MIN=360)→手动/导入多单6h才平(10-21 ISRG/FWDI/IREN 实证, 用户拍板对齐)。
 const (
 	recoveredHoldMinLong  = 180
-	recoveredHoldMinShort = 600 // [2026-11-20] 360→600: lr_short 生产 hold_min 改 600(10h),
-	// 恢复仓/手动仓原本硬编码 360 —— 重启会把在途仓静默降回 6h, 与策略口径不一致。
+	recoveredHoldMinShort = 720 // [2026-11-28] 600→720: lr_short 生产 hold_min 改 720(12h),
+	// 恢复仓/手动仓常量随之对齐 —— 否则重启会把在途仓静默降回旧时长, 与策略口径不一致。
+	// 依据(1m 逐笔重放, armcmp6_hold.py, 8 档): 每笔/剔尾后每笔/PF/胜率 四项随持有时长单调上升,
+	// 720 vs 600 = 期末 +26% / 每笔 +17% / MDD 好 2.1pp / 中途最低权益最高($429 vs $328)。
 )
 
 // holdMaxMinFor [2026-10-21 超时口径修复] 解析持仓硬超时分钟, 优先级:

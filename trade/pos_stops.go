@@ -213,9 +213,21 @@ func (e *Executor) LoadTrailState(symbol string, filledAt time.Time) (best float
 }
 
 // SaveHighestPnl 落盘最高浮盈%(last 口径)。
-// 调用方负责节流(创新高且比上次落盘值高 >=0.1pp): 本函数只做「单调 + 只更新已有记录」。
+// 调用方只需说"创新高了", 节流由本函数负责: 距【上次落盘值】>= saveHighestPnlMinDelta 才写。
 // [2026-11-20] 动机: HighestPnl 只在内存, 重启归零 → 监控行「最高0.00%」与 TRAIL 实际
 // best 对不上(11-19 首日重启 10 次, 三个仓全报 0.00%)。
+//
+// [2026-11-28 P1 修] 节流基准从"本 tick 增量"改成"距上次落盘值"。
+//
+//	旧实现在 engine_monitor 用 `highNew - pos.HighestPnl >= 0.1` 判节流, 而 pos 是
+//	GetPositions() 的深拷贝(engine_price.go 注释「pos已经是深拷贝, 直接用」) ——
+//	那比的是【本 tick 的增量】, 不是【距上次落盘的增量】。峰值以 <0.1pp 的小步爬升时
+//	永远不触发落盘 → 落盘值系统性偏低。实测 ROBO 2026-11-28: 重启前内存峰值 8.67%,
+//	落盘只有 8.29%, 丢 0.38pp(重启后监控行「最高」跟着错)。
+//	现在把节流挪进本函数 —— 唯一持有"上次落盘值"的位置, 基准不可能再错。
+//	单调 + 只增的语义不变(低于已落盘值一律不写)。
+const saveHighestPnlMinDelta = 0.1
+
 func (e *Executor) SaveHighestPnl(symbol string, pnlPct float64) {
 	if e == nil || symbol == "" || pnlPct <= 0 {
 		return
@@ -227,8 +239,8 @@ func (e *Executor) SaveHighestPnl(symbol string, pnlPct float64) {
 	if !ok || r.SL <= 0 {
 		return
 	}
-	if pnlPct <= r.HighestPnl {
-		return // 只记创新高(单调不减)
+	if pnlPct-r.HighestPnl < saveHighestPnlMinDelta {
+		return // 距上次落盘 <0.1pp: 不写(节流)。含 pnlPct <= r.HighestPnl 的情形(单调不回退)。
 	}
 	r.HighestPnl = pnlPct
 	m[symbol] = r
