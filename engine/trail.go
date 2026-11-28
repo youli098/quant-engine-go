@@ -134,6 +134,12 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 			resetFn = e.executor.UpdateShadowPositionField
 		}
 		resetFn(pos.Symbol, func(p *trade.Position) { p.TrailArmed = false })
+		// 内存清了还要落盘, 否则下次重启先从 pos_stops 读回 true, 面板会短暂误显"已上膛"
+		if pos.Shadow {
+			e.executor.SaveShadowPosState()
+		} else {
+			e.executor.ClearTrailArmed(pos.Symbol)
+		}
 	}
 	prevBestBefore := pos.TrailBest // 落盘节流基准: UpdatePositionField 之后真身已被改写
 	newBest, newArmed, lvlAbs, hitAbs := trailDecide(pos.Side, pos.EntryPrice,

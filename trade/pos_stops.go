@@ -157,6 +157,27 @@ func (e *Executor) SaveTrailState(symbol string, best float64, armed bool, armPc
 	}
 }
 
+// ClearTrailArmed 把落盘的武装标志清回 false(档位上调后旧档的 TrailArmed 失效)。
+//
+//	保留 trail_best: 峰值浮盈是客观事实, 恢复后仍要用它判断"够不够新档";
+//	也不动 trail_arm_pct —— 下次武装时按当前生效档位重新写入。
+//	(2026-11-28 arm 7->10: 不清盘的话每次重启都会先读回 true, 面板短暂误显"已上膛")
+func (e *Executor) ClearTrailArmed(symbol string) {
+	if e == nil || symbol == "" {
+		return
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	m := e.loadPosStopsLocked()
+	r, ok := m[symbol]
+	if !ok || !r.TrailArmed {
+		return
+	}
+	r.TrailArmed = false
+	m[symbol] = r
+	e.savePosStopsLocked(m)
+}
+
 // LoadTrailState 读回追踪止损状态。串仓口径与 LoadPosStopsAt 完全一致
 // (记录落盘时刻与开仓时刻差 >30min 视为同币旧记录, 不认)。
 // [2026-11-20 P1-1] 未武装记录也返回档位 armPct(best=0/armed=false): 强单档跨重启

@@ -400,6 +400,7 @@ REGISTRY = [
     ('动态回撤接入点(未配置时原样返回 relGap)', 'engine/trail.go', 'grep', 'engine/trail.go', r'rel := relDynPeak\(peak, relGap\)'),
     ('TRAIL 面板上膛与判定同口径([2026-11-28] arm 7->10 后在途仓携带 7% 时代 TrailArmed=true, 峰值 7.8%<10% 面板却绿色显"上膛"; 展示值改走 trailArmedShownAt 与 trailDecideRel 保护2 同口径, 原始标志另存 trailArmedRaw)', 'engine/trail.go:trailArmedShownAt', 'grep', 'engine/trail.go', r'func trailArmedShownAt\('),
     ('TRAIL 档位上调后旧武装标志失效(峰值<新档则清零, 使跨线时重新打"启动"日志)', 'engine/trail.go:shouldResetArmed', 'grep', 'engine/trail.go', r'func shouldResetArmed\('),
+    ('TRAIL 清零同时落盘(否则重启先读回 true, 面板短暂误显上膛)', 'trade/pos_stops.go:ClearTrailArmed', 'grep', 'trade/pos_stops.go', r'func \(e \*Executor\) ClearTrailArmed\('),
     ('API 输出展示值而非原始武装标志', 'engine/engine_api.go', 'grep', 'engine/engine_api.go', r'"trailArmed": trailArmedShown\(p\)'),
     ('档位迁移纯函数([11-28] 取本仓档与全局档较大者; 旧配置逐位不变, 全局档上调后在途仓自动跟上)', 'engine/trail.go', 'grep', 'engine/trail.go', r'func trailArmOf'),
     ('trailStep 取档走 trailArmOf(漏=重启恢复仓永远用开仓时旧档, 在途仓用不上新机制)', 'engine/trail.go', 'grep', 'engine/trail.go', r'tArm = trailArmOf\(pos\.TrailArmPct, tArm\)'),
