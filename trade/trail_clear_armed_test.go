@@ -25,9 +25,14 @@ func TestClearTrailArmed_清标志保留峰值与档位(t *testing.T) {
 
 	e.ClearTrailArmed(sym)
 
-	_, armed, arm, ok = e.LoadTrailState(sym, time.Time{})
+	best, armed, arm, ok = e.LoadTrailState(sym, time.Time{})
 	if !ok || armed || arm != 10 {
 		t.Fatalf("清零后 ok=%v armed=%v arm=%v (档位必须保留)", ok, armed, arm)
+	}
+	// [2026-11-28 P1] 未武装也必须带回 best: 峰值浮盈是客观事实, 丢了会让面板/上膛判定失真
+	//   (AT 实测重启后 trailBest 0.05179 → 0.05205, 峰值 9.22% 缩水成 8.76%)
+	if best != 0.05256 {
+		t.Fatalf("清零后 best 必须保留 0.05256, got %v", best)
 	}
 	rec := e.loadPosStopsLocked()[sym]
 	if rec.TrailArmed {

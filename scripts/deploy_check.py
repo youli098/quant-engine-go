@@ -421,6 +421,7 @@ REGISTRY = [
     ('[11-20 实盘TRAIL持久化] 落盘入口(仅 armed 后写, pos_stops 同文件)', 'trade/pos_stops.go', 'grep', 'trade/pos_stops.go', r'func \(e \*Executor\) SaveTrailState'),
     ('[11-20 实盘TRAIL持久化] 读回入口(串仓口径同 LoadPosStopsAt)', 'trade/pos_stops.go', 'grep', 'trade/pos_stops.go', r'func \(e \*Executor\) LoadTrailState'),
     ('[11-20 实盘TRAIL持久化] 恢复仓接线(漏了=重启后 TrailArmed 归零, 该锁的利润锁不住)', 'trade/executor.go', 'grep', 'trade/executor.go', r'TrailBest:\s+trailBest'),
+    ('[11-28 P1] LoadTrailState 未武装也带回 best(峰值浮盈是客观事实; 旧实现只要 armed=false 就把 best 丢掉, 实测 AT 重启后 trailBest 0.05179 变 0.05205、峰值 9.22% 缩成 8.76%)', 'trade/pos_stops.go:未武装保留best', 'grep', 'trade/pos_stops.go', r'return r\.TrailBest, r\.TrailArmed, r\.TrailArmPct, true'),
     ('[11-20 实盘TRAIL持久化] SavePosStops 覆盖时继承已武装状态(防 OCO 补挂冲掉)', 'trade/pos_stops.go', 'grep', 'trade/pos_stops.go', r'rec\.TrailBest, rec\.TrailArmed, rec\.TrailArmPct = old\.'),
     ('[11-20 实盘TRAIL持久化] trailStep 武装后落盘(节流 0.1%)', 'engine/trail.go', 'grep', 'engine/trail.go', r'e\.executor\.SaveTrailState\(pos\.Symbol, best, true, tArm\)'),
     ('[11-20 最高浮盈持久化] 落盘入口(单调, 只更新已有记录)', 'trade/pos_stops.go', 'grep', 'trade/pos_stops.go', r'func \(e \*Executor\) SaveHighestPnl'),

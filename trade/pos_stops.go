@@ -195,13 +195,21 @@ func (e *Executor) LoadTrailState(symbol string, filledAt time.Time) (best float
 	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
 		return 0, false, 0, false
 	}
-	if !r.TrailArmed || r.TrailBest <= 0 {
+	if r.TrailBest <= 0 {
 		if r.TrailArmPct > 0 {
 			return 0, false, r.TrailArmPct, true
 		}
 		return 0, false, 0, false
 	}
-	return r.TrailBest, true, r.TrailArmPct, true
+	// [2026-11-28 P1] 未武装也必须返回 best —— 与 ClearTrailArmed 的契约对称("保留 trail_best,
+	//   峰值浮盈是客观事实")。旧实现只要 armed=false 就丢 best, 于是:
+	//   ① 面板「峰值」在每次重启后凭空缩水(AT 实测 trail_best 0.05179 → 恢复成 best=0 →
+	//      首个 tick 用现价重算成 0.05205, 峰值 9.22% 变 8.76%);
+	//   ② 档位上调后 trailStep 会主动清 armed, 清完再重启就永久丢掉"这仓曾经到过 9.2%"这个事实,
+	//      shouldResetArmed/面板上膛判定的基准随之失真。
+	//   安全性: 未武装仓带着 best 回来只会让"armed 与否"按真实峰值重新判一次, 与从未重启等价;
+	//   已武装仓走的仍是下面的 return(best,true,...), 行为逐位不变。
+	return r.TrailBest, r.TrailArmed, r.TrailArmPct, true
 }
 
 // SaveHighestPnl 落盘最高浮盈%(last 口径)。
