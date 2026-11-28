@@ -14,7 +14,9 @@ import (
 //
 //	best = 累计最优价(含当根)          → 实盘: 累计最优价(含本 tick)
 //	prev = best 的前一值, 第0根=入场价  → 实盘: 上一 tick 的最优价, 首 tick=EntryPrice
-//	armed = (e/prev - 1) >= ARM%       → 空头: e/prev-1; 多头: prev/e-1
+//	armed = 峰值浮盈 >= ARM%           → 峰值 = (e-prev)/e (空) / (prev-e)/e (多), 分母=开仓价
+//	    与 1m/5m 重放 (armcmp2_1128.py、replay_full.py)、面板「最高」、trailDecideRel 同口径。
+//	    旧注释的 (e/prev-1) 比值口径已于 2026-11-28 废止: 它会造出 [9.09%,10%) 的永久翻转带。
 //	lvl   = best * (1 + GAP%)          → 空头: best*(1+GAP); 多头: best*(1-GAP)
 //	hit   = armed && HI >= lvl         → 空头: price >= lvl; 多头: price <= lvl
 //
@@ -68,13 +70,23 @@ func trailDecide(side string, entry, best float64, armed bool, price, armPct, ga
 		prevBest = entry
 	}
 	// 1) armed: 用更新前的 best
+	//
+	// [2026-11-28 P1 口径统一] 武装必须用 trailPeakPct(分母=开仓价), 与
+	//   ①面板「最高 x%」②trailDecideRel 的保护2「峰值<armPct 不动作」③1m/5m 重放
+	//   (armcmp2_1128.py `peak=(1-best)*100`、replay_full.py `(entry-prev_best)/entry`) 同源。
+	//
+	//   旧实现用比值口径 (entry/prevBest-1), 与上述三处差一个分母:
+	//     arm10: 比值 10% == 开仓价口径 9.0909%, 于是在 [9.0909%, 10%) 这条 0.909pp 宽
+	//     的带里, shouldResetArmed 每 tick 清零(峰值 9.22% < 10) 而 next tick 又被
+	//     trailDecide 武装(比值 10.16% >= 10) → armed 永久翻转:
+	//     日志每秒刷「追踪止损启动 lvl=0.000000」、pos_stops 被 ClearTrailArmed/
+	//     SaveTrailState 反复重写, 而 trailDecideRel 保护2 恒返回 lvl=0 → 该仓永远
+	//     不会被 TRAIL 平掉(只能超时/止损)。实测 AT-USDT-SWAP 2026-11-28 18:45~19:0x
+	//     刷了 2300+ 条, 峰值恰好卡在 9.22%。
+	//     带宽随档位放大: arm1.25 只 0.015pp(所以 11-24~11-27 一直没被发现)、arm7 0.458pp、arm10 0.909pp。
 	newArmed = armed
 	if !newArmed {
-		if side == "buy" {
-			newArmed = (prevBest/entry-1.0)*100.0 >= armPct
-		} else {
-			newArmed = (entry/prevBest-1.0)*100.0 >= armPct
-		}
+		newArmed = trailPeakPct(side, entry, prevBest) >= armPct
 	}
 	// 2) 更新最优价
 	newBest = prevBest
@@ -150,9 +162,13 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	if relMode, relGap := trailRelCfg(); relMode {
 		lvl, hit = trailDecideRel(pos.Side, pos.EntryPrice, newBest, newArmed, price, tArm, relGap)
 	}
-	justArmed = newArmed && !pos.TrailArmed
 	best := newBest
 	armed := newArmed
+	// [2026-11-28 P1 去重] justArmed 以"真身状态跃迁"为准, 不用调用方副本:
+	//   WS 多 worker + 定时轮会并发进来, 每个 goroutine 手里是各自的 pos 副本,
+	//   用副本算 justArmed 会让同一次武装打 3-4 条重复日志(实测 AT 一条武装 6 行/2秒)。
+	//   Update*PositionField 内部持 e.mu, 回调串行执行 → 只有第一个调用者看到 false→true。
+	justArmed = false
 	// [2026-11-24 必修] 必须按 pos.Shadow 分派写回的表。
 	//
 	//	分表后 e.positions 只装实盘仓、影子在 e.shadowPos; UpdatePositionField 只查 e.positions,
@@ -174,6 +190,9 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 			p.TrailBest = best
 		}
 		if armed {
+			if !p.TrailArmed {
+				justArmed = true
+			}
 			p.TrailArmed = true
 		}
 	})

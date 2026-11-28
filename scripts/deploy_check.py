@@ -413,6 +413,8 @@ REGISTRY = [
     ('影子开仓同口径写入档位(漏了=影子无法验证p分层, 同LossExtend坑)', 'trade/shadow.go', 'grep', 'trade/shadow.go', r'TrailArmPct: trailArmPct'),
     ('risk TRAIL_GAP_PCT(10-28 方案A -> 0.1: 回落0.1%即平; 扫参 0.05~0.40 单调, 0.05 仅多5.5%收益但实盘tick级会变成秒平 -> 安全区 0.10~0.15)', '0.1', 'json', 'config.json', 'risk.TRAIL_GAP_PCT=0.1'),
     ('TRAIL Go实现(实盘tick级 lvl 用更新后best=正确; 回测必须用prev口径, 见 docs/parameters.md §8.4)', 'engine/trail.go', 'grep', 'engine/trail.go', r'lvl = newBest'),
+    ('[11-28 P1 武装口径统一] trailDecide 武装必须走 trailPeakPct(分母=开仓价), 与面板"最高"/trailDecideRel保护2/1m重放同源; 旧比值口径 (entry/best-1) 差一个分母, 会造出 [9.09%,10%) 的永久翻转带(实测 AT 峰值9.22% 刷 2300+ 条"追踪止损启动 lvl=0"且永不被 TRAIL 平掉)', 'engine/trail.go:武装单一出处', 'grep', 'engine/trail.go', r'newArmed = trailPeakPct\(side, entry, prevBest\) >= armPct'),
+    ('[11-28 P1] justArmed 以真身状态跃迁为准(并发调用各拿副本, 用副本算会一条武装打 3-4 条重复日志)', 'engine/trail.go:justArmed去重', 'grep', 'engine/trail.go', r'if !p\.TrailArmed \{\s*justArmed = true'),
     ('[11-19 价源分离] TRAIL 判定吃 trailPx(WS last) 不吃 px(markPx) —— 实盘/影子/回测三方同口径(证据: UVXY 同秒 mark 0.81% vs last 1.25%, 差 0.49%)', 'engine/engine_monitor.go', 'grep', 'engine/engine_monitor.go', r'e\.trailStep\(pos, trailPx\)'),
     ('[11-19 价源分离] 止损穿越判定与浮盈展示仍吃 px(markPx), 对齐 OCO slTriggerPxType=mark', 'engine/engine_monitor.go', 'grep', 'engine/engine_monitor.go', r'pos\.Side == "buy" && px <= pos\.StopLoss'),
     ('[11-19 价源分离] 定时轮接线: 止损传 md.Price(markPx), TRAIL/止盈传 WS last', 'engine/engine_price.go', 'grep', 'engine/engine_price.go', r'e\.checkPositionPriceEx\(&posCopy, md\.Price, trailPx, trailPx\)'),

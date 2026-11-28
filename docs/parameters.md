@@ -743,6 +743,22 @@ API 兼容约定: 旧字段一律保留原值 (`pnl_pct` / `trade_pnl_pct` / `pn
 > 现 `/api/positions` 的 `trailArmed` = `trailArmedShown(p)`(与 `trailDecideRel` 保护2 同口径), 原始标志另出 `trailArmedRaw`;
 > `trailStep` 发现峰值 < 生效档位时把 `TrailArmed` 清回 false, 使真正跨线时能重新打一条 `[TRAIL] 追踪止损启动` 日志。
 
+> **[2026-11-28 P1 武装口径统一]** 上面这条"清零"依赖 `trailPeakPct`(分母=开仓价), 而武装判定 `trailDecide` 原先用的是**比值口径** `(开仓价/最优价−1)` ——
+> 两者差一个分母, arm=10 时差 **0.909pp**。峰值落进这条带里就会**每 tick 翻转**: `shouldResetArmed` 清零 → `trailDecide` 下一 tick 又武装 →
+> 日志每秒刷「追踪止损启动 lvl=0.000000」、`pos_stops` 被反复重写, 而 `trailDecideRel` 保护2 恒返回 `lvl=0` ⇒ **该仓永远不会被 TRAIL 平掉**(只能超时/止损)。
+> 实测 AT-USDT-SWAP 2026-11-28 18:37~18:53 刷 **2874 条**, 峰值卡在 9.22%(面板「最高 9.22%」< 武装 10%)。带宽随档位放大, 所以 arm 1.25/2.5 时代(带宽 0.015/0.061pp)一直没暴露:
+>
+> | 生效档 | 旧比值口径等效浮盈 | 摆动带宽 |
+> |---|---|---|
+> | 1.25% | 1.2346% | 0.015pp |
+> | 2.5% | 2.4390% | 0.061pp |
+> | 7% | 6.5421% | 0.458pp |
+> | **10%** | **9.0909%** | **0.909pp** |
+>
+> 修法: `trailDecide` 武装改走 `trailPeakPct`(单一出处), `justArmed` 改以**真身状态跃迁**为准(并发副本会让同一次武装打 3-4 条重复日志)。
+> 改后武装点比旧口径晚 0.909pp, 但**这正是 1m/5m 重放选 arm10 时用的口径**(`armcmp2_1128.py: peak=(1−best)*100`、`replay_full.py: (entry−prev_best)/entry`), 生产与回测由此重新对齐。
+> 回归测试 `engine/trail_arm_consistency_test.go`(网格扫描 + AT 实盘数值 + 边界), deploy_check 钉 2 条(276 钉)。
+
 | `risk.TRAIL_REL_DYN_R0` | — | **0.40** | 回撤比例起点 |
 | `risk.TRAIL_REL_DYN_K` | — | **0.03** | 峰值每涨 1%, 回撤比例减 0.03 |
 | `risk.TRAIL_REL_DYN_LO` | — | **0.10** | 回撤比例地板(防"峰值大→rel 0→到峰值即平") |
