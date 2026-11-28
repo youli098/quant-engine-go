@@ -1115,3 +1115,43 @@ mult = DD_BRAKE_SCALE + (1 - DD_BRAKE_SCALE) * clamp(x, 0, 1)
 **deploy_check**：2 条钉 → 现 **PASS=259 WARN=3 FAIL=0**。
 
 **残留**：`CheckNakedPositions` 的 CAS 锁为什么会卡住，本次没查（重启即复位）。若再次出现「实盘看门狗静默」，需要给该函数加执行时长告警。
+
+## 1.18 执行层 A1/A2 —— 2026-11-29（记账延迟 + 状态丢失）
+
+来源：11-29 执行层审计（旧 11-20 报告 53 条逐条核现状 + 日志实测）。全部属 Lane A（状态/记账层，不改交易判定）。
+
+### A1 首轮防抖 4 秒复核 —— 记账延迟 33s → 约 5s
+
+**现象（GRVT 2026-11-29 03:23 实证）**：
+
+| 时间 | 事件 |
+|---|---|
+| 03:23:17 | `[同步] GRVT OKX查无此仓但本地Filled(首轮防抖,绝不单轮删), 保留下一轮确认` ← 交易所**已经平了** |
+| 03:23:20~45 | 面板继续报 −12.62%（真实出场价 0.15076 = −11.23%） |
+| 03:23:50 | 才落账 `[平仓补记] 出=0.15076 盈亏=−11.23%` |
+
+**根因**：`noPosRounds` 需连续 2 轮「OKX 无仓」才删，而第二采样只能等主循环的 `time.Since(lastPosSync) >= 30*time.Second`（实测间隔 **31s**）。
+
+**改法**：首轮防抖命中时把币收进 `followSyms`，在持锁应用段的 defer 里（**Unlock 之后**，LIFO 顺序保证）调 `scheduleFollowupSync` → 4 秒后补跑一轮 `SyncFromOKX`。
+第二轮的 `noPosRounds` 已=1，走**完全同一条**被 11-20 幽灵仓事故验证过的删除+补记路径 —— 只改等待时长，不改任何判定语义。
+
+**并发安全**：`SyncFromOKX` 入口有 `_syncFlight` singleflight（`executor.go:5468`），并发调用共享同一轮结果，不会并发写 `e.positions`；`syncFollowBusy` CAS 只用于合并重复派发。
+
+**为什么不缩短 30s 常规周期**：那会让所有路径都更频繁打私有接口；本改只在实际发生「查无此仓」时补一次。
+
+### A2 `coinDayLoss` / `recentCloses` 跨重启持久化
+
+| 状态 | 作用 | 原来 | 现在 |
+|---|---|---|---|
+| `coinDayLoss[sym]` | 日内单币累计已实现亏损（`longRegimeGate` 判「该币今天亏掉多少点权益」）| **纯内存，重启清零** | 落 `risk_state.<acct>.json` |
+| `recentCloses[sym]` | 平仓时间戳，5 分钟幽灵仓防重导窗口 | **纯内存，重启清零** | 同上 |
+
+**语义安全**：`CoinDayLossU()` 按 CST 自然日比较 `coinDayLossDay`，跨日自动返回空表 → 恢复旧日期的表无害；`recentCloses` 是过去时间戳，5 分钟窗口外自然失效。
+
+**过滤规则**：落盘只写 24h 内的 `recentCloses`（防无限膨胀）；加载时丢弃「未来时间戳」（防时钟漂移写入脏值）。
+
+**锁序**：调用方持 `e.mu`，内部再取 `recentClosesMu` —— 全工程无「持 `recentClosesMu` 再取 `e.mu`」的反序路径（已 grep 核）。
+
+**单测**：`trade/a1a2_fix_test.go` 8 例（落盘字段 / 跨重启恢复 / 跨日失效 / 时钟漂移过滤 / 旧文件兼容 / 延迟契约 / CAS 合并 / 异步执行并释放槽位）。
+
+**deploy_check**：+3 钉 → **PASS=282 WARN=3 FAIL=0**。

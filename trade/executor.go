@@ -10,6 +10,7 @@ import (
 	"quant-engine/okx"
 	"quant-engine/signal"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,6 +61,7 @@ type Executor struct {
 	entryTimeCache map[string]entryTimeRec
 	entryWarned    map[string]bool // EntryTimeApprox反推失败logWarn一次(每symbol)
 	noPosRounds    map[string]int  // [2026-08-15 对症修复] 某symbol连续2轮OKX返回0持仓才删本地记录, 防SyncFromOKX查询抖动误删成孤儿单
+	syncFollowBusy int32           // [2026-11-29 A1] 首轮防抖后的 4s 复核轮是否在途(CAS), 防重复派发
 	mu             sync.RWMutex
 	positions      map[string]*Position // 当前持仓(只装实盘仓; 影子仓在 shadowPos, 见下)
 	// shadowPos [2026-11-24 影子分表] 影子持仓表, 与 e.positions 彻底分离。
@@ -4273,7 +4275,14 @@ type riskStateJSON struct {
 	Recorded   map[string]int64 `json:"recordedKeys"` // 指纹 → 首记时间(UnixNano), 24h 外自动丢
 	HaltDay    string           `json:"haltDay"`      // [日亏熔断 2026-10-12] 熔断触发日(CST); ""=未熔断, 重启后同日仍熔断
 	RecentPnl  []float64        `json:"recentPnl"`    // [动态空闸 2026-10-15] 滚动战绩缓冲(旧→新), 重启不清零
-	SavedAt    int64            `json:"savedAt"`
+	// [2026-11-29 A2] 原先纯内存、重启即清零的两个状态:
+	//   coinDayLoss 日内单币累计已实现亏损(供 longRegimeGate 判"该币今天亏掉多少点权益");
+	//     跨日由 CoinDayLossU() 按 CST 自然日自动返回空表, 所以恢复旧日期的表无害。
+	//   recentCloses 平仓时间戳(防幽灵仓重导的 5 分钟窗口); 过去的时间戳自然失效。
+	CoinDayLoss    map[string]float64 `json:"coinDayLoss"`
+	CoinDayLossDay string             `json:"coinDayLossDay"`
+	RecentCloses   map[string]int64   `json:"recentCloses"`
+	SavedAt        int64              `json:"savedAt"`
 }
 
 // riskStateFileName 风险状态文件名。[2026-10-11 E组] 带账户后缀: demo↔live 状态不串。
@@ -4345,6 +4354,21 @@ func (e *Executor) saveRiskStateLocked() {
 	}
 	out.HaltDay = e.dailyHaltDay                           // [日亏熔断 2026-10-12] 调用方已持 e.mu
 	out.RecentPnl = append([]float64(nil), e.recentPnl...) // [动态空闸 2026-10-15]
+	// [2026-11-29 A2] 日内单币亏损表 + 幽灵仓防重导窗口一并落盘(原纯内存, 重启即清零)。
+	//   锁序: 调用方持 e.mu, 此处再取 recentClosesMu —— 全工程无「持 recentClosesMu 再取 e.mu」的反序路径。
+	out.CoinDayLoss = map[string]float64{}
+	for k, v := range e.coinDayLoss {
+		out.CoinDayLoss[k] = v
+	}
+	out.CoinDayLossDay = e.coinDayLossDay
+	out.RecentCloses = map[string]int64{}
+	e.recentClosesMu.Lock()
+	for k, ts := range e.recentCloses {
+		if time.Since(time.Unix(ts, 0)) <= 24*time.Hour { // 24h 外的窗口早已失效, 不落盘防无限膨胀
+			out.RecentCloses[k] = ts
+		}
+	}
+	e.recentClosesMu.Unlock()
 	// recordedKeys 在其独立锁下复制: markRecorded 只持 recordedKeysMu 不持 e.mu,
 	// 锁序恒为 e.mu → recordedKeysMu, 无反序死锁。
 	e.recordedKeysMu.Lock()
@@ -4476,6 +4500,29 @@ func (e *Executor) LoadRiskState() {
 	if len(e.recentPnl) > 16 {
 		e.recentPnl = e.recentPnl[len(e.recentPnl)-16:]
 	}
+	// [2026-11-29 A2] 日内单币亏损表恢复。跨日由 CoinDayLossU() 判空表, 故旧日期恢复无害。
+	if in.CoinDayLossDay != "" && len(in.CoinDayLoss) > 0 {
+		if e.coinDayLoss == nil {
+			e.coinDayLoss = make(map[string]float64, 8)
+		}
+		for k, v := range in.CoinDayLoss {
+			e.coinDayLoss[k] = v
+		}
+		e.coinDayLossDay = in.CoinDayLossDay
+	}
+	// [2026-11-29 A2] 幽灵仓防重导窗口恢复(只留 24h 内且不在未来的, 防时钟漂移写入脏值)。
+	e.recentClosesMu.Lock()
+	if e.recentCloses == nil {
+		e.recentCloses = make(map[string]int64)
+	}
+	nRC := 0
+	for k, ts := range in.RecentCloses {
+		if ts > 0 && ts <= now.Unix() && now.Sub(time.Unix(ts, 0)) <= 24*time.Hour {
+			e.recentCloses[k] = ts
+			nRC++
+		}
+	}
+	e.recentClosesMu.Unlock()
 	e.recordedKeysMu.Lock()
 	if e.recordedKeys == nil {
 		e.recordedKeys = make(map[string]int64)
@@ -5459,6 +5506,51 @@ func (e *Executor) SetPosSyncUnknown(v bool) {
 	}
 }
 
+// followupSyncDelay [2026-11-29 A1] 首轮防抖后的复核间隔。
+// 选 4 秒: 足够拉开两次独立采样(避免同一瞬间的 API 抖动被重复采到), 又远小于常规 30s 周期。
+// var 而非 const: 单测要把间隔压到 1ms 才不用真等 4 秒。
+var followupSyncDelay = 4 * time.Second
+
+// tryTakeFollowupSlot 尝试占用复核轮槽位(合并重复派发)。返回 true = 本次由我派发。
+func (e *Executor) tryTakeFollowupSlot() bool {
+	return atomic.CompareAndSwapInt32(&e.syncFollowBusy, 0, 1)
+}
+
+// releaseFollowupSlot 释放复核轮槽位(复核轮结束时必须调, 否则后续防抖永不派发)。
+func (e *Executor) releaseFollowupSlot() {
+	atomic.StoreInt32(&e.syncFollowBusy, 0)
+}
+
+// scheduleFollowupSync [2026-11-29 A1] 首轮防抖命中后 4 秒补跑一轮 SyncFromOKX。
+//
+//	为什么补跑整轮而不是复制删除/补记逻辑: 第二轮的 noPosRounds 已=1, 会走完全同一条
+//	被 2026-11-20 幽灵仓事故验证过的路径(删除 + recordTrade 补记), 这里只改"等 31 秒"→"等 4 秒",
+//	不改任何判定语义。
+//	并发安全: SyncFromOKX 入口有 _syncFlight singleflight, 并发调用共享同一轮结果,
+//	不会并发写 e.positions。CAS 只用于合并重复派发(一轮同步里多个币命中防抖 → 只补跑一次)。
+//	实证动机: GRVT 2026-11-29 03:23:17 同步已判"OKX查无此仓", 03:23:50 才落账,
+//	中间 33 秒面板报 -12.62%(真实 -11.23%)且床位被已平仓位占着。
+func (e *Executor) scheduleFollowupSync(n int) {
+	if !e.tryTakeFollowupSlot() {
+		return
+	}
+	go func() {
+		defer e.releaseFollowupSlot()
+		defer func() {
+			if r := recover(); r != nil {
+				buf := make([]byte, 4096)
+				m := runtime.Stack(buf, false)
+				logError("executor", "[PANIC-goroutine] 防抖复核轮 %v\n%s", r, buf[:m])
+			}
+		}()
+		time.Sleep(followupSyncDelay)
+		logInfo("executor", "[同步] 首轮防抖复核: %d 个币 4s 后补跑一轮(第二采样确认)", n)
+		if err := e.SyncFromOKX(); err != nil {
+			logWarn("executor", "[同步] 防抖复核轮失败: %v (回落常规 30s 周期)", err)
+		}
+	}()
+}
+
 // [P2-④] SyncFromOKX 三路并发 singleflight: 启动同步(engine_core)/主循环 30s 周期同步/
 // 看门狗补同步 + handlers 平仓后补同步会并发打进来, 每路都拉全量持仓做 diff/写库/补挂,
 // 并发时同一批仓位互相踩(重复销账/重复补挂/并发写 e.positions)且白耗私有限流。
@@ -5804,6 +5896,16 @@ func (e *Executor) syncFromOKXOnce() error {
 
 	// === 持锁应用（纯内存读写，不调网络）===
 	e.mu.Lock()
+	// [2026-11-29 A1] 首轮防抖命中 → 4 秒后补跑一轮同步(见 scheduleFollowupSync)。
+	//   旧行为: 必须等下一个 30s 周期(实测间隔 31s)才做第二采样 → 面板白报假亏损、
+	//   床位空占、期间还可能对已平仓位发平仓单(GRVT 2026-11-29 03:23 实测 33 秒)。
+	//   defer 顺序: 本 defer 先注册、Unlock 后注册 → LIFO 下 Unlock 先执行, 本 defer 不持锁。
+	var followSyms []string
+	defer func() {
+		if len(followSyms) > 0 {
+			e.scheduleFollowupSync(len(followSyms))
+		}
+	}()
 	defer e.mu.Unlock()
 
 	// 删除幽灵持仓（包括有pending限价单的）
@@ -5841,6 +5943,7 @@ func (e *Executor) syncFromOKXOnce() error {
 		// Filled 仓绝不单轮删; 与 size=0 分支共用 noPosRounds 计数(同为"OKX无仓"证据)。
 		if localPos != nil && e.noPosRounds[sym] < 1 {
 			e.noPosRounds[sym]++
+			followSyms = append(followSyms, sym) // [2026-11-29 A1] 交给 4s 复核轮做第二采样
 			if localPos.Filled {
 				logWarn("executor", "[同步] %s OKX查无此仓但本地Filled(首轮防抖,绝不单轮删), 保留下一轮确认", sym)
 			} else {
