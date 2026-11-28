@@ -744,9 +744,14 @@ func (e *Engine) scanCycle() {
 			if nowMs := time.Now().Unix(); nowMs-atomic.LoadInt64(&lastDDBrakeLog) > 300 {
 				atomic.StoreInt64(&lastDDBrakeLog, nowMs)
 				recoverEquity := pk * (1 - envFloat("DD_BRAKE_PCT", 12)/100)
-				e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓敞口×%.2f: 名义$%.0f→$%.0f (保证金$%.2f→$%.2f) DD_BRAKE_PCT=%.0f%% 恢复线$%.2f",
+				rampV := envFloat("DD_BRAKE_RAMP", 0)
+				fullLine := recoverEquity
+				if rampV > 0 {
+					fullLine = pk * ((1 - envFloat("DD_BRAKE_PCT", 12)/100) + rampV)
+				}
+				e.addLog(fmt.Sprintf("[回撤刹车] 权益$%.2f < 峰值$%.2f, 新仓敞口×%.2f: 名义$%.0f→$%.0f (保证金$%.2f→$%.2f) DD_BRAKE_PCT=%.0f%% 恢复线$%.2f RAMP=%.3f 满仓线$%.2f",
 					totalEquity, pk, brake, preBrakeMargin*float64(lever), dynamicMargin*float64(lever), preBrakeMargin, dynamicMargin,
-					envFloat("DD_BRAKE_PCT", 12), recoverEquity))
+					envFloat("DD_BRAKE_PCT", 12), recoverEquity, rampV, fullLine))
 			}
 		}
 		if dynamicMargin < minMarginPerPos {
