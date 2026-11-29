@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"time"
 
 	"quant-engine/trade"
 )
@@ -28,6 +29,10 @@ var (
 	trailOnce   sync.Once
 	trailArmCfg float64
 	trailGapCfg float64
+
+	// crossWarnAt [2026-11-29 P3-2] 峰值交叉校验告警的节流表: symbol -> 上次打印 UnixNano。
+	// 真异常会持续存在, 不节流会每 tick 打一条(实测未修根因时 3 分钟 186 条)。
+	crossWarnAt sync.Map
 )
 
 // trailCfg 惰性读取 TRAIL 参数。
@@ -212,7 +217,13 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 		}
 	})
 	if crossWarn != "" {
-		logWarn("engine-core", "%s", crossWarn)
+		// [节流] 真异常会持续存在, 每 tick 打会把日志刷爆(实测未修根因时 3 分钟 186 条)。
+		// 同一币 10 分钟内最多一条。
+		now := time.Now().UnixNano()
+		if v, ok := crossWarnAt.Load(pos.Symbol); !ok || now-v.(int64) > int64(10*time.Minute) {
+			crossWarnAt.Store(pos.Symbol, now)
+			logWarn("engine-core", "%s", crossWarn)
+		}
 	}
 	// [2026-11-20 实盘TRAIL跨重启] 武装后把状态落盘(pos_stops.<acct>.json), 重启时由
 	// LoadTrailState 读回。否则 TrailArmed/TrailBest 只活一次进程生命周期 —— 重启即归零,
@@ -220,13 +231,19 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	// [2026-11-20 P1-4] 节流基准移到 SaveTrailState 内部(与上次落盘值比): 旧调用侧拿
 	// 内存单步增量当基准, 慢趋势每 tick <0.1%entry 永不落盘 → 重启丢追踪线。
 	// 此处只判「状态有变化」(best 变化/刚武装), 真正的写盘频率由落盘值节流控制。
-	if armed && e.executor != nil && pos.EntryPrice > 0 && (justArmed || best != prevBestBefore) {
+	// [2026-11-29 P3-2 根因] 旧条件是 `armed && ...` —— 于是【未武装仓的 best 从来没落过盘】:
+	//   pos_stops 里只有 highest_pnl 没有 trail_best, 每次重启 TrailBest 退化成"重启后的最低价",
+	//   与 HighestPnl(已落盘) 差 2.55pp(PROS 实测), 上面的峰值交叉校验会每 tick 告警。
+	//   现改为 best 有变化就落(armed 只决定 armed 标志), 两份峰值记录从此对称。
+	//   实测三个在途仓(ARX/PROS/ROBO)的 pos_stops 全部缺 trail_best —— 这是真实状态丢失,
+	//   影响面: 面板「峰值」重启后缩水 + 若该仓此后才武装, 平仓线起点是缩水后的峰值。
+	if e.executor != nil && pos.EntryPrice > 0 && ((armed && justArmed) || best != prevBestBefore) {
 		if pos.Shadow {
 			// [2026-11-20 P1-5] 影子仓状态中途更新同样落盘: 旧实现显式排除影子(!pos.Shadow),
 			// 无新成交窗口内重启即丢 armed/best → 影子 TRAIL 静默退回未武装, 验证口径漂移。
 			e.executor.SaveShadowPosState()
 		} else {
-			e.executor.SaveTrailState(pos.Symbol, best, true, tArm)
+			e.executor.SaveTrailState(pos.Symbol, best, armed, tArm)
 		}
 	}
 	return lvl, hit, justArmed, true

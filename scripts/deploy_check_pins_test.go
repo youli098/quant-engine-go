@@ -54,7 +54,10 @@ func TestDeployCheckPins_新钉在REGISTRY中(t *testing.T) {
 		`func \(e \*Executor\) LoadTrailState`,                                 // [11-20] 实盘TRAIL读回
 		`TrailBest:\s+trailBest`,                                               // [11-20] 恢复仓接线
 		`rec\.TrailBest, rec\.TrailArmed, rec\.TrailArmPct = old\.`,            // [11-20] 覆盖时继承
-		`e\.executor\.SaveTrailState\(pos\.Symbol, best, true, tArm\)`,         // [11-20] trailStep 落盘
+		`e\.executor\.SaveTrailState\(pos\.Symbol, best, armed, tArm\)`,         // [11-20/11-29] trailStep 落盘(armed 透传)
+		`var btcUpPausePctHard = 2\.0`,                             // [11-29 P2] 回测阈值具名
+		`TRAIL峰值交叉校验`,                                             // [11-29 P3-2] 峰值交叉校验
+		`ExtremesInit`,                                                 // [11-29 P3-3] 首值起算
 		`func \(e \*Executor\) SaveHighestPnl`,                                 // [11-20] 最高浮盈落盘
 		`func \(e \*Executor\) LoadHighestPnl`,                                 // [11-20] 最高浮盈读回
 		`highestPnl, highOK := e\.LoadHighestPnl`,                              // [11-20] 恢复仓接线

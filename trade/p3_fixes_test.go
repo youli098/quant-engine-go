@@ -1,6 +1,58 @@
 package trade
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// [2026-11-29 P3-2 根因] 未武装仓的 best 也必须落盘。
+//
+//	旧实现 SaveTrailState 只在 armed 时写 best, 于是 pos_stops 里永远没有 trail_best
+//	(实测 2026-11-29 ARX/PROS/ROBO 三仓全部缺该字段) —— 每次重启 TrailBest 退化成
+//	"重启后的最低价", 与已落盘的 highest_pnl 差 2.55pp, 峰值交叉校验每 tick 告警。
+func TestSaveTrailState_UnarmedBestPersisted(t *testing.T) {
+	dir := t.TempDir()
+	db, err := NewTradeDB(filepath.Join(dir, "trades.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	e := NewExecutor(nil, 4, 0.001, 12, 72, 360, 360, 0)
+	e.db = db
+
+	e.SavePosStops("TEST-USDT-SWAP", 1.1, 0.9)          // 先建 SL/TP 记录
+	e.SaveTrailState("TEST-USDT-SWAP", 0.59, false, 10) // 未武装也要落 best
+
+	best, armed, armPct, ok := e.LoadTrailState("TEST-USDT-SWAP", time.Time{})
+	if !ok {
+		t.Fatal("必须能读回")
+	}
+	if best != 0.59 {
+		t.Fatalf("未武装仓的 best 必须落盘, got %v want 0.59", best)
+	}
+	if armed {
+		t.Fatal("未武装不许写 armed=true (ClearTrailArmed 契约不变)")
+	}
+	if armPct != 10 {
+		t.Fatalf("档位必须落盘, got %v", armPct)
+	}
+
+	// 武装后 armed 标志才置位, best 继续推进
+	e.SaveTrailState("TEST-USDT-SWAP", 0.55, true, 10)
+	best, armed, _, ok = e.LoadTrailState("TEST-USDT-SWAP", time.Time{})
+	if !ok || best != 0.55 || !armed {
+		t.Fatalf("武装后应为 best=0.55 armed=true, got ok=%v best=%v armed=%v", ok, best, armed)
+	}
+
+	// best 单调由 trailStep 的 P1-7 单调守卫负责(它才知道 side), 本层不知道方向
+	// 故不重复设防; 这里只钉「写入与读回一致」。
+	e.SaveTrailState("TEST-USDT-SWAP", 0.61, true, 10)
+	best, _, _, _ = e.LoadTrailState("TEST-USDT-SWAP", time.Time{})
+	if best != 0.61 {
+		t.Fatalf("落盘/读回必须一致, got %v want 0.61", best)
+	}
+}
 
 // [2026-11-29 P3-3] TrackExtremes 首值起算: 全程浮亏的单「最高」不再恒 0.00%。
 //

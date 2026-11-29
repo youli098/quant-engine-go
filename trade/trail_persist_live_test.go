@@ -37,17 +37,25 @@ func TestTrailState_实盘仓跨重启持久化(t *testing.T) {
 		t.Fatalf("往返失败 ok=%v armed=%v best=%v armPct=%v", ok, armed, best, armPct)
 	}
 
-	// 3) [P1-1 语义变更 2026-11-20] 未武装只落档位, 不动 best/armed:
-	//    强单档(p<=P_SPLIT→2.5%)必须跨重启 —— 旧语义「未武装不落盘」会让强单重启后
-	//    降级全局 1.25 档(11-11 假 TRAIL 事故同型)。best=0/armed=false, armPct=2.5 落盘。
+	// 3) [P1-1 语义变更 2026-11-20] 档位必须跨重启(强单档 p<=P_SPLIT→2.5%),
+	//    否则重启后降级全局 1.25 档(11-11 假 TRAIL 事故同型)。
+	// 3') [P3-2 语义变更 2026-11-29] 未武装的 best 也要落盘。
+	//    旧语义「未武装只落档位, 不动 best」实测造成真实状态丢失: 2026-11-29
+	//    ARX/PROS/ROBO 三仓的 pos_stops 全缺 trail_best(只有 highest_pnl),
+	//    重启后 TrailBest 退化成"重启后的最低价", 与已落盘的 highest_pnl 差 2.55pp,
+	//    峰值交叉校验(engine/trail.go P3-2)每 tick 告警。
+	//    armed 标志仍只在真武装时置 true —— ClearTrailArmed 契约不变。
 	e.SavePosStops("Y-USDT-SWAP", 1.12, 0.48)
 	e.SaveTrailState("Y-USDT-SWAP", 0.98, false, 2.5)
 	bestY, armedY, armPctY, okY := e.LoadTrailState("Y-USDT-SWAP", now)
 	if !okY {
 		t.Fatal("未武装但有档位应返回 ok=true(档位跨重启)")
 	}
-	if armedY || bestY != 0 {
-		t.Fatalf("未武装不应写 best/armed: best=%v armed=%v", bestY, armedY)
+	if armedY {
+		t.Fatalf("未武装不许写 armed=true: armed=%v", armedY)
+	}
+	if math.Abs(bestY-0.98) > 1e-9 {
+		t.Fatalf("未武装的 best 也必须落盘(P3-2): best=%v want 0.98", bestY)
 	}
 	if math.Abs(armPctY-2.5) > 1e-9 {
 		t.Fatalf("强单档位应落盘: armPct=%v", armPctY)

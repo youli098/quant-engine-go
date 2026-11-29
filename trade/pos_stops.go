@@ -29,8 +29,10 @@ type stopsRec struct {
 	TP float64 `json:"tp"`
 	Ts int64   `json:"ts"` // 落盘时刻(≈OCO 挂出时刻)
 	// [2026-11-20 实盘TRAIL跨重启] 追踪止损状态。旧文件无这三字段 → 反序列化零值
-	// → 行为与改造前逐位一致(向后兼容)。只落盘 armed 之后的 best: 未武装时重启
-	// 从 EntryPrice 重算即可, 不必写盘。
+	// → 行为与改造前逐位一致(向后兼容)。
+	// [2026-11-29 P3-2] best 不再只在 armed 之后落盘: 旧语义「未武装从 EntryPrice
+	// 重算即可」实测让 pos_stops 永远缺 trail_best(ARX/PROS/ROBO 三仓全缺),
+	// 每次重启丢峰值, 与已落盘的 highest_pnl 对不上。armed 标志仍只在真武装时写。
 	TrailBest   float64 `json:"trail_best,omitempty"`
 	TrailArmed  bool    `json:"trail_armed,omitempty"`
 	TrailArmPct float64 `json:"trail_arm_pct,omitempty"`
@@ -143,13 +145,22 @@ func (e *Executor) SaveTrailState(symbol string, best float64, armed bool, armPc
 		r.TrailArmPct = armPct
 		changed = true
 	}
-	if armed && best > 0 {
+	// [2026-11-29 P3-2 根因] best 必须与 armed 无关地落盘: 旧实现只在 armed 时写,
+	//   于是【未武装仓的 pos_stops 永远没有 trail_best】—— 每次重启丢峰值, 退化成
+	//   "重启后的最低价"(实测 ARX/PROS/ROBO 三仓全缺该字段, PROS 与已落盘的
+	//   highest_pnl 差 2.55pp, 峰值交叉校验每 tick 告警)。
+	//   armed 标志仍只在真武装时置 true —— ClearTrailArmed 的契约不变。
+	if best > 0 {
 		// 与上次落盘值比较: 相对漂移 >0.01% 才写(0.01% 远小于 gap 0.1%, 恢复精度足够);
-		// 首次武装(r.TrailBest<=0 / 未armed)必写。
-		if !r.TrailArmed || r.TrailBest <= 0 || math.Abs(best-r.TrailBest)/r.TrailBest > 0.0001 {
-			r.TrailBest, r.TrailArmed = best, true
+		// 首次写入(r.TrailBest<=0)必写。
+		if r.TrailBest <= 0 || math.Abs(best-r.TrailBest)/r.TrailBest > 0.0001 {
+			r.TrailBest = best
 			changed = true
 		}
+	}
+	if armed && best > 0 && !r.TrailArmed {
+		r.TrailArmed = true
+		changed = true
 	}
 	if changed {
 		m[symbol] = r
