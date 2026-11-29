@@ -1155,3 +1155,58 @@ mult = DD_BRAKE_SCALE + (1 - DD_BRAKE_SCALE) * clamp(x, 0, 1)
 **单测**：`trade/a1a2_fix_test.go` 8 例（落盘字段 / 跨重启恢复 / 跨日失效 / 时钟漂移过滤 / 旧文件兼容 / 延迟契约 / CAS 合并 / 异步执行并释放槽位）。
 
 **deploy_check**：+3 钉 → **PASS=282 WARN=3 FAIL=0**。
+
+## 1.19 逻辑漏洞审计四连修 —— 2026-11-29（P2 / P3-1 / P3-2 / P3-3）
+
+来源：用户问「还有没有类似 TRAIL 那个逻辑漏洞」。逐行审计 `engine/trail.go` / `engine_monitor.go` / `engine_price.go` / `trade/executor.go` / `internal/sim` / `internal/risk`，确认 11-28 的「两把尺子」类问题（同一概念两处分母不一致 → 阈值带内永久翻转）已由 `trailPeakPct` 单一出处堵死，另查出 4 处残留隐患。
+
+### P2 回测预过滤阈值与生产配置脱钩 —— 加钉
+
+**位置**：`internal/sim/sim.go` 的 `btcPause` 预过滤 vs `internal/risk/gate_basic.go` 的 `btcUpPauseShortGate`。
+
+**事实**：两侧**公式完全相同**（`(BTC价/当日开盘 − 1)×100`），阈值当前也都是 **2.0**，行为正确。但回测侧是硬编码、生产侧读 `config gates.btc_up_pause_pct` —— **没有绑定**，配置一改回测就静默失真且无任何报错。
+
+**为什么不直接删预过滤**（2026-11-11 已试过）：删掉后 `risk.Config.BtcUpPauseShort=false` 的回归场景闸门不启用，BTC 涨日空单完全不拦（`TestSimShortDynCapWired` 会挂）。保留预过滤是正确取舍。
+
+**改法**：字面量 `2.0` → 具名变量 `btcUpPausePctHard`，新增 `internal/sim/sim_align_test.go::TestSimBtcUpPauseThresholdAligned` 三向核对（回测常量 / `risk.Default().BtcUpPausePct` / 生产 `config.json` 与 `configs/config.flex.json` 的 `btc_up_pause_pct`）。**配置一改测试就红**。
+
+⚠ 改 `btcUpPausePctHard` = 改回测结论口径，必须同步改 `risk.Default()` 并重跑全部闸判决。
+
+### P3-1 实盘止损比建模的宽 —— 先量再改
+
+**位置**：`trade/executor.go:1542` `calcStopsRef(currentPrice, sig.RefPx, ...)`，内部 `basis = max(price, refClosed)`、`slDist = basis × slPct/100`，但仍以 `price` 为锚点。回测（`replay_full.py` / `armcmp*`）只有 `sl_lvl = 1 + sl/100`，**纯按开仓价**。
+
+**结论**：现价回落（现价 < 最后已收盘价）时实盘止损更宽 → 回测**高估撞 SL 率与单笔亏损**。实测「信号价 vs 成交价」偏离只有 −0.3~−13bp，宽出幅度预计也在 bp 级（**预计不材料**）。
+
+**改法（本次只观测，不动公式）**：OpenPosition 里新增 `[SL基准放宽]` 日志，只在宽出 >1% 打印，把 `refPx / 现价 / 名义距离 / 实际距离 / 宽出%` 记下来。
+**为什么不动公式**：改 `calcStopsRef` = 改实盘风险，且会让「SL_CAP 14→20」的回测增益重新标定 —— 必须先有实测宽出幅度再决定。等这批日志攒够样本后单独判。
+
+### P3-2 峰值两份记录交叉校验 —— 补「看不出来」的缺口
+
+**位置**：`engine/trail.go` 的 `trailStep`。
+
+**失效模式（与 2026-11-28 TRAIL 事故同型）**：`pos_stops` 丢档/串仓 → `TrailBest` 回退 → `trailPeakPct` 归零 → `shouldResetArmed` 清 armed，且 `trailDecide` 的武装条件再也满足不了 → **该仓 TRAIL 永久失效，只能超时/止损**。
+
+**已有防护**：`P1-7 单调守卫`（只允许 best 向更优方向推进）+ 30 分钟串仓口径。
+**缺口**：状态丢失时**没有任何日志**，只会观察到「一个仓一直不武装」——正是最难排的故障。
+
+**改法**：`trailStep` 的写回回调里加交叉校验 —— `trailPeakPct(TrailBest)` 与 `HighestPnl` 是同一概念的两份记录（同为「开仓价口径的峰值浮盈%」），偏离 >1.0pp 就打 `WARN [TRAIL峰值交叉校验]`。**只告警不改判定**（判定链路另有单调守卫兜着）。
+
+### P3-3 `TrackExtremes` 首值起算 —— 修「最高 0.00%」误导
+
+**位置**：`trade/executor.go` 的 `TrackExtremes` + `Position.ExtremesInit` 新字段。
+
+**现象**：`HighestPnl` / `LowestPnl` 初值都是 0，一笔**全程浮亏**的单 `HighestPnl` 恒为 `0.00%`，面板/日志显示「最高 0.00%」被误读成「曾经打平过」。
+
+**改法**：新增 `Position.ExtremesInit bool`；首次 `TrackExtremes` 用当次观测值起算 `HighestPnl`。**恢复仓/手动仓例外**：它们的 `HighestPnl` 由 `LoadHighestPnl` 从 pos_stops 读回（非零时不覆盖），否则重启丢峰值会让 P3-2 交叉校验误报。`LowestPnl` 保持「初值 0 = 从没浮亏过」旧语义不动（只修最高那一半）。
+
+**单测**：`trade/p3_fixes_test.go` 3 例（全程浮亏真峰值 / 恢复值不覆盖 / 两份峰值记录同口径）+ `internal/sim/sim_align_test.go` 1 例。
+
+### 本次刻意不动的
+
+| 项 | 为什么不动 |
+|---|---|
+| `SL_CAP` 14→20 | 11-29 复测发现分年 2/2 分裂（2023/24 支持 20、2025/26 支持 14），是取舍题不是单向改进，等用户裁决 |
+| `calcStopsRef` 的 refClosed 基准 | 改它 = 改实盘风险，需先有 P3-1 的实测宽出幅度 |
+| 超薄盘/爆量入场闸 | 实盘 163 笔逐笔回放净 −16U，绝对阈值不跨期稳健，判死 |
+| 相对流动性缩仓 | 敞口 >5x 的 45 笔合计 −1.04U，救不了，判死 |

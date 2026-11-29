@@ -15,6 +15,19 @@ type Fill struct {
 	Stake   float64 // 0.10
 }
 
+// btcUpPausePctHard 回测预过滤「BTC 当日涨幅 >= X% 就停开空单」的阈值(百分点)。
+//
+// [2026-11-29 P2 加钉] 它必须与生产闸门 risk.Config.BtcUpPausePct(默认 2.0)一致:
+//   - 两侧公式完全相同: (BTC价 / 当日开盘 - 1) * 100
+//   - 本处是硬编码, 生产走 config gates.btc_up_pause_pct
+//
+// 历史上这里直接写死 2.0, 与配置脱钩(见 Run 内 2026-11-11 注释的取舍说明: 删除预过滤
+// 会让 risk.Config.BtcUpPauseShort=false 的回归场景完全不拦)。现在由
+// TestSimBtcUpPauseThresholdAligned 钉死两边一致 —— 配置一改测试就红, 不再静默失真。
+//
+// ⚠ 改这个值 = 改回测结论的口径, 必须同时改 risk.Default() 并重跑全部闸判决。
+var btcUpPausePctHard = 2.0
+
 type SideAgg struct {
 	N, Wins int
 	Pnl    float64
@@ -220,7 +233,7 @@ func (e *Engine) RunDual(g Grid) Report {
 			continue
 		}
 		btcPause := false
-		if g.BtcCI >= 0 && btcOpen > 0 && (btcPx/btcOpen-1)*100 >= 2.0 {
+		if g.BtcCI >= 0 && btcOpen > 0 && (btcPx/btcOpen-1)*100 >= btcUpPausePctHard {
 			btcPause = true
 		}
 		// [注 2026-11-11] 此预过滤与 Pipeline 的 btcUpPauseShortGate(gate.go:144) 重复且阈值脱钩(硬编码2.0)。

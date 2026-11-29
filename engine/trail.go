@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"sync"
 
@@ -182,6 +183,7 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	if pos.Shadow {
 		upd = e.executor.UpdateShadowPositionField
 	}
+	crossWarn := ""
 	upd(pos.Symbol, func(p *trade.Position) {
 		// [2026-11-20 P1-7 单调守卫] trailStep 的读-算-写非原子: 并发路径(WS 多 worker +
 		// 30s 轮询)用陈旧副本算出的 best 无条件写回会把累计最优价回退 → lvl 倒退
@@ -195,7 +197,23 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 			}
 			p.TrailArmed = true
 		}
+		// [2026-11-29 P3-2 峰值交叉校验] trailPeakPct(TrailBest) 与 HighestPnl 是同一概念
+		// 的两份记录(同为「开仓价口径的峰值浮盈%」, 一个从最优价反推、一个由 TrackExtremes 逐 tick 取最大),
+		// 正常应逐 tick 相等。偏离过大 = 其中一份丢了状态:
+		//   pos_stops 丢档/串仓 → TrailBest 回退到 entry → 峰值归零 → shouldResetArmed 清 armed
+		//   且 trailDecide 的武装条件再也满足不了 → 该仓 TRAIL 永久失效(只能超时/止损)。
+		//   这与 2026-11-28 arm 口径事故是同一种失效模式(结局都是"该仓不被 TRAIL 平掉")。
+		// 只告警不改判定 —— 判定链路另有 P1-7 单调守卫兜着, 这里补的是「看不出来」这个缺口。
+		if p.EntryPrice > 0 && p.HighestPnl > 0 && p.TrailBest > 0 {
+			if pk := trailPeakPct(p.Side, p.EntryPrice, p.TrailBest); pk > 0 && math.Abs(pk-p.HighestPnl) > 1.0 {
+				crossWarn = fmt.Sprintf("[TRAIL峰值交叉校验] %s 两份峰值记录不一致: TrailBest反推=%.2f%% vs HighestPnl=%.2f%% 差=%.2fpp | best=%.8f armed=%v entry=%.8f —— 疑似 pos_stops 丢档/串仓, 该仓 TRAIL 可能失效",
+					p.Symbol, pk, p.HighestPnl, math.Abs(pk-p.HighestPnl), p.TrailBest, p.TrailArmed, p.EntryPrice)
+			}
+		}
 	})
+	if crossWarn != "" {
+		logWarn("engine-core", "%s", crossWarn)
+	}
 	// [2026-11-20 实盘TRAIL跨重启] 武装后把状态落盘(pos_stops.<acct>.json), 重启时由
 	// LoadTrailState 读回。否则 TrailArmed/TrailBest 只活一次进程生命周期 —— 重启即归零,
 	// TRAIL 从开仓价重算, 期间价格回落不平仓, 该锁的利润锁不住。

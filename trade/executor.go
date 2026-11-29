@@ -164,6 +164,12 @@ type Position struct {
 	CacheAgeS float64 // 5m 缓存上次刷新完成到下单的秒数(同日志 缓存龄= 字段)
 	LowestPnl float64 // 持仓期最大浮亏%(<=0; 0=从没浮亏过)。只在内存/落库, 不参与出场判定
 	HighestPnl float64 // 最高盈利%
+	// ExtremesInit [2026-11-29 P3-3] HighestPnl/LowestPnl 是否已用首个观测值初始化。
+	//   旧实现两个字段初值都是 0, 一笔【全程浮亏】的单 HighestPnl 会恒为 0.00%,
+	//   面板/日志显示「最高 0.00%」被误读成「曾经打平过」—— 实际从没转正。
+	//   现在首次 TrackExtremes 用当次观测值起算(恢复仓/手动仓例外: 它们的 HighestPnl
+	//   由 LoadHighestPnl 从 pos_stops 读回, 非零时不覆盖, 见 TrackExtremes 注释)。
+	ExtremesInit bool
 	// TrailBest [2026-10-28] 追踪止损累计最优价: 空头=开仓以来最低价, 多头=最高价。
 	//   0=未初始化(首个tick以EntryPrice起算, 对应回测第0根 prev=e)。口径真源 engine/trail.go
 	TrailBest float64
@@ -1534,6 +1540,27 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 
 	// 计算止损止盈（用当前价而非信号价）
 	sl, tp := calcStopsRef(currentPrice, sig.RefPx, sig.Direction, slPct, tpPct)
+
+	// [2026-11-29 P3-1 口径观测] calcStopsRef 的保护距离宽度取 max(现价, 最后已收盘价),
+	//   而回测(replay_full.py / armcmp*)只按开仓价算 sl_lvl = 1 + sl/100 —— 于是现价
+	//   回落时【实盘的止损比建模的宽】, 回测高估撞 SL 率、高估单笔亏损。
+	//   实测「信号价 vs 成交价」偏离只有 -0.3~-13bp, 所以宽出幅度也在 bp 级(预计不材料),
+	//   但必须先量出来再决定动不动公式 —— 改 calcStopsRef = 改实盘风险, 无回测依据不动。
+	//   纯观测, 不参与任何判定; 只在宽出 >1% 才打日志(避免每单刷屏)。
+	if currentPrice > 0 && slPct > 0 {
+		nominal := currentPrice * slPct / 100
+		actual := sl - currentPrice
+		if sig.Direction == "buy" {
+			actual = currentPrice - sl
+		}
+		if nominal > 0 {
+			widen := (actual/nominal - 1) * 100
+			if widen > 1.0 {
+				logInfo("executor", "[SL基准放宽] %s refPx=%.8f 现价=%.8f 名义距离=%.6f 实际距离=%.6f 宽出=%.2f%% (回测口径无此项)",
+					sig.Symbol, sig.RefPx, currentPrice, nominal, actual, widen)
+			}
+		}
+	}
 
 	// 限价单开仓：挂**对手价**（买挂 best ask / 卖挂 best bid），立即撮合。
 	//
@@ -5130,6 +5157,19 @@ func (e *Executor) GetPosition(symbol string) *Position {
 func TrackExtremes(p *Position, pnlPct float64) (newHigh bool) {
 	if p == nil {
 		return false
+	}
+	// [2026-11-29 P3-3] 首个观测值起算, 不再拿 0 当初值。
+	//   旧实现: 一笔【全程浮亏】的单 HighestPnl 恒为 0.00%, 面板/日志显示「最高 0.00%」
+	//   被误读成「曾经打平过」—— 实际从没转正; 现在首值即真峰值, 该单会如实显示负值。
+	//   恢复仓/手动仓例外: 它们的 HighestPnl 由 LoadHighestPnl 从 pos_stops 读回(非零),
+	//   不能覆盖 —— 覆盖会让重启丢掉峰值, 进而让 TRAIL 交叉校验(engine/trail.go P3-2)误报。
+	//   LowestPnl 保持「初值 0 = 从没浮亏过」的旧语义不动(见字段注释), 只修最高那一半。
+	if !p.ExtremesInit {
+		p.ExtremesInit = true
+		if p.HighestPnl == 0 {
+			p.HighestPnl = pnlPct
+			return pnlPct > 0
+		}
 	}
 	if pnlPct > p.HighestPnl {
 		p.HighestPnl = pnlPct
