@@ -212,6 +212,11 @@ func (s *Strategy) Evaluate(ctx contract.MarketCtx) *contract.Signal {
 	if !allow || p > thr { // [口径统一 10-10] 出线与过线计数同含边界(过线=sp>=1-thr 含边界), 消灭 p==thr 整被计过线却永不出线的测度缝隙
 		return nil
 	}
+	// [2026-11-30 连涨1天禁空] 昨涨且前日不涨(=刚启动)的币不做空, 见 streak.go / docs §1.15
+	if blocked, st := streak1Blocked(ctx.C5m); blocked {
+		logWarn("lr_short", "[连涨1天拒开] %s p=%.4f streak=%d (UTC日线)", ctx.Symbol, p, st)
+		return nil
+	}
 	conf := 1.0 - p
 	// [10-23 日志治理] 出线日志已关(定案早已完成); 可观察性改由 v2桥 [仅差时段] 提供。
 	sig, err := contract.NewSignal(s.Name(), contract.SideSell, ctx.Symbol, contract.SideSell,
