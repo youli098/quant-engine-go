@@ -69,3 +69,6 @@ func streak1Blocked(c5m []contract.OHLC) (bool, int) {
 	}
 	return st == 1, st
 }
+
+// Streak1On 供 v2_bridge 启动日志打印开关状态(验收真值点)
+func Streak1On() bool { return noStreak1On }

@@ -280,7 +280,7 @@ func NewV2BridgeFromFlex(flexPath string) (*V2Bridge, error) {
 					logInfo("v2-bridge", "[v2桥] lr_short 集成已启用: p=0.5*(packA+v4) v4币数=%d", v4.Count())
 				}
 			}
-			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f thr_up=%.2f (U2:急跌放宽/涨段仅超高分空单)", len(st.CoinList()), st.Threshold(), s.ThrStrong, s.ThrUp)
+			logInfo("v2-bridge", "[v2桥] lr_short 就绪 coins=%d thr=%.2f thr_strong=%.2f thr_up=%.2f (U2:急跌放宽/涨段仅超高分空单) | 连涨1天禁空=%v(UTC日线)", len(st.CoinList()), st.Threshold(), s.ThrStrong, s.ThrUp, lr_short.Streak1On())
 		}
 	}
 	// [X21 2026-10-22] LR兼职做多: mtf7b P(up)∈[0.65,0.90) 开多 (X21终测+1651.7% vs 现役+703.3%)。
