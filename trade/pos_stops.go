@@ -40,6 +40,12 @@ type stopsRec struct {
 	// 只用于日志展示, 但重启归零会让「最高X%」误导判断 —— 11-19 首日重启 10 次,
 	// 三个仓全报「最高0.00%」, 与 TRAIL 实际 best 对不上。
 	HighestPnl float64 `json:"highest_pnl,omitempty"`
+	// [2026-11-30 超时口径修复] 开仓锚点(真实开仓时刻), 首次落盘定死, 重写只继承不刷新。
+	//   Ts 是"最后写盘时刻", OCO 中途重挂/补挂会把它刷成重写时刻 → 串仓防线(|Ts-开仓时刻|>30min)
+	//   把自家记录当同币旧仓拒掉。ROBO 11-28 实证: 重启时 fills 未就绪 → 开仓时刻≈同步时刻(22:40),
+	//   与记录(15:05 落盘)差 7.5h → LoadHoldMin 误杀 → 退 recoveredHoldMinShort=720 兜底
+	//   → 影子 600min/实盘 720min 同仓分叉。串仓校验改用本锚点(旧文件无 → 回落 Ts, 行为不变)。
+	EntryTs int64 `json:"entry_ts,omitempty"`
 	// [2026-11-20] 持仓上限(分钟)持久化。动机: 恢复仓的 hold 是硬编码常量
 	// (recoveredHoldMinLong/Short), 与策略声明值无关 —— lr_short 的 hold_min 从 360
 	// 调到 600 后, 任何重启都会把在途仓静默降回 6h, 账单上看不出差异。
@@ -48,6 +54,15 @@ type stopsRec struct {
 }
 
 var posStopsMu sync.Mutex
+
+// anchor 串仓校验用的开仓锚点: 优先 EntryTs(真实开仓时刻, 重写不刷新),
+// 旧文件无 EntryTs 时回落 Ts —— 与改造前逐位一致(向后兼容)。
+func (r stopsRec) anchor() int64 {
+	if r.EntryTs > 0 {
+		return r.EntryTs
+	}
+	return r.Ts
+}
 
 // posStopsPath 与 riskStatePath 同规矩: 优先 trades.db 同目录, 次 exe 目录, 兜底相对名。
 // [2026-10-11 E组] 文件名带账户后缀(demo/live): 两个账户共用一份 = 切账户后
@@ -67,6 +82,14 @@ func (e *Executor) posStopsPath() string {
 
 // SavePosStops OCO 成功落地时记录真实触发价(同币覆盖旧记录)。
 func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
+	e.savePosStopsEntry(symbol, sl, tp, 0)
+}
+
+// SavePosStopsEntry 同 SavePosStops, 但带上真实开仓时刻(EntryTs 锚点)。
+// [2026-11-30 超时口径修复] 所有生产落盘出口(persistProtectState)必须走本函数:
+// EntryTs 首次落盘定死, 后续重写(OCO 重挂/补挂)只继承不刷新 —— Load* 的串仓校验
+// 用它替代 Ts, 否则重写把 Ts 刷成重写时刻后, 重启时自家记录被误判同币旧仓。
+func (e *Executor) savePosStopsEntry(symbol string, sl, tp float64, entryTs int64) {
 	if e == nil || symbol == "" || sl <= 0 {
 		return
 	}
@@ -75,18 +98,30 @@ func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
 	m := e.loadPosStopsLocked()
 	old := m[symbol]
 	rec := stopsRec{SL: sl, TP: tp, Ts: time.Now().Unix()}
+	// 同仓判定: 有锚点比锚点(精确), 无锚点回退旧口径(落盘距今≤30min)。
+	samePos := false
+	if old.Ts > 0 {
+		if entryTs > 0 {
+			samePos = math.Abs(float64(old.anchor()-entryTs)) <= posStopsMaxSkewSec
+		} else {
+			samePos = math.Abs(float64(old.Ts-time.Now().Unix())) <= posStopsMaxSkewSec
+		}
+	}
 	// [2026-11-20] 保留同仓已落盘的 TRAIL 状态: OCO 补挂/覆盖会重走本函数,
 	// 旧实现直接 m[symbol]=stopsRec{...} 会把已 armed 的 best/armed 冲成零
 	// → 重启后 TRAIL 静默失效(该锁的利润锁不住)。
-	// 串仓防线: 旧记录落盘距今 >30min 不继承(可能属于上一个同币仓位)。
-	if old.SL > 0 && math.Abs(float64(old.Ts-time.Now().Unix())) <= posStopsMaxSkewSec {
+	if samePos {
 		rec.TrailBest, rec.TrailArmed, rec.TrailArmPct = old.TrailBest, old.TrailArmed, old.TrailArmPct
 		rec.HighestPnl = old.HighestPnl
-	}
-	// [2026-11-20] hold 的落盘可能早于本函数(SaveHoldMin 在开仓即写, 那时 SL/TP 记录还没有),
-	// 所以继承条件不能要求 old.SL>0, 只按时间窗防串仓。
-	if old.Ts > 0 && math.Abs(float64(old.Ts-time.Now().Unix())) <= posStopsMaxSkewSec {
+		// [2026-11-20] hold 的落盘可能早于本函数(SaveHoldMin 在开仓即写, 那时 SL/TP 记录还没有),
+		// 所以继承条件不能要求 old.SL>0, 只按同仓判定防串仓。
 		rec.HoldMin = old.HoldMin
+		if old.EntryTs > 0 {
+			rec.EntryTs = old.EntryTs
+		}
+	}
+	if rec.EntryTs == 0 && entryTs > 0 {
+		rec.EntryTs = entryTs
 	}
 	m[symbol] = rec
 	e.savePosStopsLocked(m)
@@ -101,11 +136,20 @@ func (e *Executor) SavePosStops(symbol string, sl, tp float64) {
 // 所有 OCO 落地路径(placeOCO/placeOCOWithPrice)统一走这里。sl<=0 时 SavePosStops 自动
 // 跳过(复用旧单场景只补 hold/档位, SL/TP 依赖旧单当时的落盘)。
 func (e *Executor) persistProtectState(symbol string, placedSL, placedTP float64, myPos *Position) {
-	e.SavePosStops(symbol, placedSL, placedTP)
+	// [2026-11-30 超时口径修复] 落盘带开仓锚点(EntryTs): 串仓校验基准, 重写不刷新。
+	entryTs := int64(0)
+	if myPos != nil {
+		if !myPos.FilledAt.IsZero() {
+			entryTs = myPos.FilledAt.Unix()
+		} else if !myPos.EntryTime.IsZero() {
+			entryTs = myPos.EntryTime.Unix()
+		}
+	}
+	e.savePosStopsEntry(symbol, placedSL, placedTP, entryTs)
 	if myPos == nil {
 		return
 	}
-	e.SaveHoldMin(symbol, e.holdMaxMinFor(myPos))
+	e.saveHoldMinEntry(symbol, e.holdMaxMinFor(myPos), entryTs)
 	if myPos.TrailArmPct > 0 {
 		e.SaveTrailState(symbol, 0, false, myPos.TrailArmPct)
 		// [2026-11-20 观测] 强单档落盘必须可从日志验证: 11-20 全天 12 笔 TRAIL 全在
@@ -203,7 +247,7 @@ func (e *Executor) LoadTrailState(symbol string, filledAt time.Time) (best float
 	if !exists {
 		return 0, false, 0, false
 	}
-	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+	if !filledAt.IsZero() && math.Abs(float64(r.anchor()-filledAt.Unix())) > posStopsMaxSkewSec {
 		return 0, false, 0, false
 	}
 	if r.TrailBest <= 0 {
@@ -269,7 +313,7 @@ func (e *Executor) LoadHighestPnl(symbol string, filledAt time.Time) (pnlPct flo
 	if !exists || r.HighestPnl <= 0 {
 		return 0, false
 	}
-	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+	if !filledAt.IsZero() && math.Abs(float64(r.anchor()-filledAt.Unix())) > posStopsMaxSkewSec {
 		return 0, false
 	}
 	return r.HighestPnl, true
@@ -279,6 +323,14 @@ func (e *Executor) LoadHighestPnl(symbol string, filledAt time.Time) (pnlPct flo
 // 记录不存在则新建, 此时 SL/TP 为 0 —— LoadPosStopsAt 因 r.SL<=0 会拒绝,
 // 不影响止损链路; 随后的 SavePosStops 会补齐 SL/TP 并继承本字段。
 func (e *Executor) SaveHoldMin(symbol string, holdMin int) {
+	e.saveHoldMinEntry(symbol, holdMin, 0)
+}
+
+// saveHoldMinEntry 同 SaveHoldMin, 带开仓锚点(EntryTs)。
+// [2026-11-30 超时口径修复] 开仓即写的记录也要带锚点: 否则重启时 fills 未就绪
+// (开仓时刻≈同步时刻), LoadHoldMin 的串仓偏差校验把自家记录拒掉 → 退常量
+// (ROBO 11-28 实证: 落盘 600 被拒, 退 recoveredHoldMinShort=720, 同仓影子/实盘分叉)。
+func (e *Executor) saveHoldMinEntry(symbol string, holdMin int, entryTs int64) {
 	if e == nil || symbol == "" || holdMin <= 0 {
 		return
 	}
@@ -286,19 +338,46 @@ func (e *Executor) SaveHoldMin(symbol string, holdMin int) {
 	defer posStopsMu.Unlock()
 	m := e.loadPosStopsLocked()
 	r := m[symbol]
-	if r.HoldMin == holdMin && r.Ts > 0 {
+	if r.HoldMin == holdMin && r.Ts > 0 && (entryTs <= 0 || r.EntryTs == entryTs) {
 		return
 	}
 	r.HoldMin = holdMin
 	if r.Ts == 0 {
 		r.Ts = time.Now().Unix()
 	}
+	if r.EntryTs == 0 && entryTs > 0 {
+		r.EntryTs = entryTs
+	}
 	m[symbol] = r
 	e.savePosStopsLocked(m)
 }
 
+// LoadEntryAnchor 读回开仓锚点(真实开仓时刻)。与其它 Load* 不同: 本函数的用途恰恰是
+// "开仓时刻未知时从记录推定", 因此不做偏差校验 —— 防串仓靠新鲜度上限(48h: 恢复仓
+// 最长持有 720min×续期上限 3x=36h, 48h 覆盖且远小于同币重开间隔)。旧文件无 EntryTs
+// 回落 Ts(首写时刻≈开仓时刻), 行为向后兼容。
+func (e *Executor) LoadEntryAnchor(symbol string) (int64, bool) {
+	if e == nil || symbol == "" {
+		return 0, false
+	}
+	posStopsMu.Lock()
+	defer posStopsMu.Unlock()
+	r, exists := e.loadPosStopsLocked()[symbol]
+	if !exists {
+		return 0, false
+	}
+	ts := r.anchor()
+	now := time.Now().Unix()
+	if ts <= 0 || ts > now || now-ts > 48*3600 {
+		return 0, false
+	}
+	return ts, true
+}
+
 // LoadHoldMin 读回持仓上限(分钟)。串仓口径与 LoadPosStopsAt 一致:
-// 记录落盘时刻与开仓时刻差 >30min 视为同币旧记录, 不认(调用方回落常量)。
+// 记录锚点与开仓时刻差 >30min 视为同币旧记录, 不认(调用方回落常量)。
+// [2026-11-30] 偏差校验基准从 Ts(最后写盘时刻)换成 anchor()(EntryTs 开仓锚点):
+// OCO 中途重挂/补挂会把 Ts 刷成重写时刻, 旧基准把自家记录误判成串仓。
 func (e *Executor) LoadHoldMin(symbol string, filledAt time.Time) (int, bool) {
 	if e == nil || symbol == "" {
 		return 0, false
@@ -309,7 +388,7 @@ func (e *Executor) LoadHoldMin(symbol string, filledAt time.Time) (int, bool) {
 	if !exists || r.HoldMin <= 0 || r.Ts <= 0 {
 		return 0, false
 	}
-	if !filledAt.IsZero() && math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+	if !filledAt.IsZero() && math.Abs(float64(r.anchor()-filledAt.Unix())) > posStopsMaxSkewSec {
 		return 0, false
 	}
 	return r.HoldMin, true
@@ -343,7 +422,7 @@ func (e *Executor) LoadPosStopsAt(symbol string, filledAt time.Time) (float64, f
 		}
 		return r.SL, r.TP, true
 	}
-	if math.Abs(float64(r.Ts-filledAt.Unix())) > posStopsMaxSkewSec {
+	if math.Abs(float64(r.anchor()-filledAt.Unix())) > posStopsMaxSkewSec {
 		return 0, 0, false
 	}
 	return r.SL, r.TP, true

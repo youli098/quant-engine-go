@@ -4986,7 +4986,8 @@ func (e *Executor) CheckPositions() {
 		entry      float64
 		holdMin    float64
 		holdMaxMin int
-		lossExtend bool // [2026-11-03] 仅 lr_short 仓为 true
+		lossExtend bool   // [2026-11-03] 仅 lr_short 仓为 true
+		src        string // [2026-11-30 A3] 超时值来源: 策略声明值(HoldFixed) / 回退链(分桶→HOLD_SCALE→env)
 	}
 	var cands []timeoutCand
 	for sym, pos := range e.positions {
@@ -5010,8 +5011,14 @@ func (e *Executor) CheckPositions() {
 		//   对空单是【固定 90 * HOLD_SCALE】(不分桶), 而此处原先对空单也按 ATR 分桶,
 		//   导致高ATR空单兜底上限 30/50/90*0.75 与回测规格不符。
 		holdMaxMin := e.holdMaxMinFor(pos) // [2026-10-21] HoldFixed(策略声明值)优先, 否则旧链(分桶→HOLD_SCALE→env)
+		// [2026-11-30 A3] 超时值来源随单携带: 两分支日志此前共用「兜底上限」字样,
+		//   ROBO 600/720 分叉排查只能靠时间戳倒推是哪条链生效。
+		src := "回退链"
+		if pos.HoldFixed && pos.HoldMaxMin > 0 {
+			src = "策略声明值"
+		}
 		if holdMin >= float64(holdMaxMin) {
-			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: holdMaxMin, lossExtend: pos.LossExtend})
+			cands = append(cands, timeoutCand{sym: sym, side: pos.Side, entry: pos.EntryPrice, holdMin: holdMin, holdMaxMin: holdMaxMin, lossExtend: pos.LossExtend, src: src})
 		}
 	}
 	e.mu.Unlock()
@@ -5030,9 +5037,9 @@ func (e *Executor) CheckPositions() {
 		//   逻辑按浮亏处理（LOSS_EXT_X 开启时可一路挽留到 4x 上限）。
 		//   入场价坏掉不构成"继续持有"的理由 —— 超时本身就是平仓理由，直接落袋。
 		if c.entry <= 0 {
-			logInfo("executor", "[超时平仓] %s %s 持仓%.0f分钟>兜底上限%dmin，入场价异常(%.8f)无法算盈亏 → 强制平",
-				c.sym, c.side, c.holdMin, c.holdMaxMin, c.entry)
-			go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin(入场价异常)", c.holdMaxMin))
+			logInfo("executor", "[超时平仓] %s %s 持仓%.0f分钟>上限%dmin(%s)，入场价异常(%.8f)无法算盈亏 → 强制平",
+				c.sym, c.side, c.holdMin, c.holdMaxMin, c.src, c.entry)
+			go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin(%s,入场价异常)", c.holdMaxMin, c.src))
 			continue
 		}
 		var pnlPct float64
@@ -5062,16 +5069,16 @@ func (e *Executor) CheckPositions() {
 					c.sym, c.side, c.holdMin, pnlPct, int(float64(c.holdMaxMin)*(1+extMult)), 1+extMult)
 				continue
 			}
-			logInfo("executor", "[超时平仓] %s %s 持仓%.0f分钟(续期上限%.0fx) 现浮盈亏%.2f%% → 强制平(防裸奔)",
-				c.sym, c.side, c.holdMin, 1+extMult, pnlPct)
-			go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin(%.0fx)", c.holdMaxMin, 1+extMult))
+			logInfo("executor", "[超时平仓] %s %s 持仓%.0f分钟(续期上限%.0fx, %s) 现浮盈亏%.2f%% → 强制平(防裸奔)",
+				c.sym, c.side, c.holdMin, 1+extMult, c.src, pnlPct)
+			go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin(%s,%.0fx)", c.holdMaxMin, c.src, 1+extMult))
 			continue
 		}
 		// 盈利>=3%: 按超时落袋
 		// [2026-09-17] 补日志(原实现此处静默平仓, 事后无法区分兜底路径的触发上限)
-		log.Printf("[超时平仓] %s %s 持仓%.0f分钟>兜底上限%dmin 现浮盈亏%.2f%% → 强制平",
-			c.sym, c.side, c.holdMin, c.holdMaxMin, pnlPct)
-		go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin", c.holdMaxMin))
+		log.Printf("[超时平仓] %s %s 持仓%.0f分钟>上限%dmin(%s) 现浮盈亏%.2f%% → 强制平",
+			c.sym, c.side, c.holdMin, c.holdMaxMin, c.src, pnlPct)
+		go e.ClosePositionLimit(c.sym, fmt.Sprintf("超时平仓:兜底上限%dmin(%s)", c.holdMaxMin, c.src))
 	}
 }
 
@@ -6241,7 +6248,6 @@ func (e *Executor) syncFromOKXOnce() error {
 			holdMin = recoveredHoldMinShort
 		}
 		ctVal := ctValCache[p.Symbol]
-
 		// [2026-08-20 P0修复] SyncFromOKX 同步回来的仓位此前只填本地 SL/TP，
 		// 不向 OKX 挂 OCO 保护单 → AlgoID 空 → 看门狗 60s 嫌疑+90s 确认→强平。
 		// 修：创建 Position 时置 OCOManaging=true，启动 goroutine 挂 OCO，
@@ -6259,6 +6265,14 @@ func (e *Executor) syncFromOKXOnce() error {
 			entryTime = et
 			entryApprox = false
 			logInfo("executor", "[同步] %s 真实开仓时刻(fills)=%s", p.Symbol, et.Format("2006-01-02 15:04:05"))
+		} else if ets, ok := e.LoadEntryAnchor(p.Symbol); ok {
+			// [2026-11-30 超时口径修复] fills 未就绪时用 pos_stops 开仓锚点反推, 不再用同步时刻:
+			//   同步时刻与落盘记录差数小时 → Load*(串仓偏差校验)把自家记录全部拒掉
+			//   → SL/TP/TRAIL/hold 一起退默认值(ROBO 11-28 实证: hold 落盘 600 被拒退 720 常量,
+			//   同仓影子 600min/实盘 720min 分叉, 单笔差 7.2pp)。
+			entryTime = time.Unix(ets, 0)
+			entryApprox = false
+			logInfo("executor", "[同步] %s 真实开仓时刻(pos_stops锚点)=%s", p.Symbol, entryTime.Format("2006-01-02 15:04:05"))
 		}
 		// [2026-10-11 止损原值恢复] 同步导入的仓位按开仓时刻(entryTime)读回真实触发价,
 		//   覆盖默认2%/3%几何(10-11 TIA假止损-3.82U/MAGIC假止盈0.09%事故根因)。
