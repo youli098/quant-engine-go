@@ -25,6 +25,12 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	// [2026-11-07 加密夜开] 只解除加密侧宵禁: us_open_block 三键清空 = 加密币 23:00-06:00 可开。
 	//   美股币夜间仍由 us_open_stock_block(20:00-07:00/周末 00:00-24:00) 关死; night_mom24 3% 保留。
 	//   (旧钉 23:00-06:00 三键 = 加密侧全夜禁, 11-07 用户拍板解除; 依据见 docs/parameters.md us_open_block 行)
+	// [2026-12-01 美盘开盘点火闸] us_open_block = "21:00-23:00" 多空全禁开新仓; 三季键仍空 = 11-07 加密夜开不变。
+	//   依据: 3年加密逐小时 21时 -0.221%(止损率25.9% 全年最高) / 22时 -0.300%(胜率54.1%) 是唯一两个负收益小时;
+	//   20时 +1.259%(125笔) 与 23时 +0.280% 是好小时不动; 20-24 全禁 3年 -14.5% 不合格故只取 21-23。
+	if rc.UsOpenBlock != "21:00-23:00" {
+		t.Fatalf("美盘开盘点火闸未生效(应 21:00-23:00): %q", rc.UsOpenBlock)
+	}
 	if rc.UsOpenBlockSummer != "" || rc.UsOpenBlockWinter != "" || rc.UsOpenBlockWeekend != "" {
 		t.Fatalf("加密侧宵禁应已解除(11-07 三键全空): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend)
 	}

@@ -42,6 +42,40 @@ func TestUsOpenBlockGate_窗口内多空全禁(t *testing.T) {
 	}
 }
 
+// [2026-12-01 美盘开盘点火闸 21:00-23:00] 用户拍板只砍 21-22 两小时(3年加密唯一两个负收益小时:
+// 21时 -0.221%/止损率25.9% 全年最高, 22时 -0.300%/胜率54.1%); 20时 +1.259%(125笔) 与 23时 +0.280% 是好小时放行。
+// 回测(1m/HOLD720/5seed): 3年持平(-0.5% 噪声内) / 2026H1 +2.5% / 2026-07~10 +24%(eq 530→657, 最低权益 368→426) / 2025 -14%。
+func TestUsOpenBlockGate_2100_2300边界(t *testing.T) {
+	g := usOpenBlockGate{spec: "21:00-23:00"}
+	if !g.Enabled() {
+		t.Fatal("spec非空必须启用")
+	}
+	bj := func(h, m int) int64 {
+		return time.Date(2026, 12, 1, h, m, 0, 0, AsiaShanghai).UnixMilli()
+	}
+	cases := []struct {
+		name string
+		now  int64
+		want bool
+	}{
+		{"20:59 放行", bj(20, 59), true},
+		{"21:00 整点=禁", bj(21, 0), false},
+		{"21:30 禁", bj(21, 30), false},
+		{"22:59 禁", bj(22, 59), false},
+		{"23:00 整点=放行", bj(23, 0), true},
+		{"次日 00:30 放行", bj(0, 30), true},
+		{"白天 14:00 放行", bj(14, 0), true},
+	}
+	for _, c := range cases {
+		sig := &contract.Signal{Symbol: "X", Side: contract.SideSell}
+		ctx := contract.MarketCtx{NowMs: c.now, Backtest: true}
+		ok, why := g.Allow(sig, &PortfolioState{}, ctx)
+		if ok != c.want {
+			t.Fatalf("%s: got %v want %v (%s)", c.name, ok, c.want, why)
+		}
+	}
+}
+
 func TestUsOpenBlockGate_空spec恒放行(t *testing.T) {
 	g := usOpenBlockGate{spec: ""}
 	if g.Enabled() {
