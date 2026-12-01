@@ -4927,7 +4927,8 @@ const defaultLossExtX = 0.0
 //	修复前恢复仓走旧链(env MAX_HOLD_MIN=360)→手动/导入多单6h才平(10-21 ISRG/FWDI/IREN 实证, 用户拍板对齐)。
 const (
 	recoveredHoldMinLong  = 180
-	recoveredHoldMinShort = 1260 // [2026-12-02] 720→1260: lr_short 生产 hold_min 改 21h(1260min),
+	recoveredHoldMinShort = 720 // [2026-12-02 回滚] 1260→720: 11月实测 720 期末+52% vs 1260 -10%(同段同模型),
+	//   1260 六项指标全输(每笔 +0.35 vs +0.80 / MDD -28.1 vs -22.7 / 撞SL 19.6 vs 11.6), 故回滚。
 	//   与 configs/config.flex.json strategies.lr_short.exec.hold_min 保持同步; 恢复仓/手动仓兜底走本常量。
 	// 恢复仓/手动仓常量随之对齐 —— 否则重启会把在途仓静默降回旧时长, 与策略口径不一致。
 	// 依据(1m 逐笔重放, armcmp6_hold.py, 8 档): 每笔/剔尾后每笔/PF/胜率 四项随持有时长单调上升,

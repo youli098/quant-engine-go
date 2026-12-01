@@ -30,16 +30,16 @@ func TestHoldMaxMinFor_策略声明值权威(t *testing.T) {
 		t.Fatalf("未声明多单(带ATR分桶)旧链最终也应=360, got %d", got)
 	}
 	// [2026-10-21 用户拍板] 恢复仓/手动仓同口径: 多180/空360(HoldFixed), 常量钉死
-	if recoveredHoldMinLong != 180 || recoveredHoldMinShort != 1260 {
-		t.Fatalf("恢复仓超时常量被改: 多=%d 空=%d, want 180/1260", recoveredHoldMinLong, recoveredHoldMinShort)
+	if recoveredHoldMinLong != 180 || recoveredHoldMinShort != 720 {
+		t.Fatalf("恢复仓超时常量被改: 多=%d 空=%d, want 180/720", recoveredHoldMinLong, recoveredHoldMinShort)
 	}
 	pRecvLong := &Position{Side: "buy", HoldMaxMin: recoveredHoldMinLong, HoldFixed: true}
 	if got := e.holdMaxMinFor(pRecvLong); got != 180 {
 		t.Fatalf("恢复仓多单应=180, got %d", got)
 	}
 	pRecvShort := &Position{Side: "sell", HoldMaxMin: recoveredHoldMinShort, HoldFixed: true}
-		if got := e.holdMaxMinFor(pRecvShort); got != 1260 {
-			t.Fatalf("恢复仓空单应=1260, got %d", got)
+		if got := e.holdMaxMinFor(pRecvShort); got != 720 {
+			t.Fatalf("恢复仓空单应=720, got %d", got)
 		}
 }
 
