@@ -23,9 +23,9 @@
       "enabled": true,
       "model": "model_pack_A_1024.json",
       "side": "sell",
-      "thr": 0.32,
-      "thr_strong": 0.31,
-      "thr_up": 0.30,
+      "thr": 0.36,
+      "thr_strong": 0.35,
+      "thr_up": 0.34,
       "exec": {
         "sl_atr": 16,
         "sl_cap_pct": 14,
