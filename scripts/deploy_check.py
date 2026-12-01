@@ -332,9 +332,9 @@ REGISTRY = [
     # [10-27 集成切换] 0.34 是单模型(packA)时代的最优; 启用 v4 集成后分数分布变了,
     # 0.36 在「单量」和「每笔」两个维度同时优于 0.34(2.16笔/天 +1.299% vs 2.00笔/天 +1.267%),
     # 日期望 2.81 vs 2.53。旧 pin 的依据(单模型 0.34 每笔+1.42% vs 0.36 +1.10%)已不适用于新模型。
-    ('flex lr_short 入场 thr(10-27 集成口径 0.36: 2.16笔/天+1.299% vs 0.34 2.00笔/天+1.267%)', '0.36', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.36'),
-    ('flex lr_short thr_strong(10-23 随基准+0.05)', '0.35', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.35'),
-    ('flex lr_short thr_up(10-26 与 thr 同步 0.34: 不许放宽于基准)', '0.34', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.34'),
+    ('flex lr_short 入场 thr(12-02 11月实盘+回测双证 0.32: 胜率62.6->70.2/每笔+0.80->+1.28/期末785->1052)', '0.32', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr=0.32'),
+    ('flex lr_short thr_strong(12-02 随基准 -0.01)', '0.31', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_strong=0.31'),
+    ('flex lr_short thr_up(12-02 与 thr 同步 0.30: 不许放宽于基准)', '0.30', 'json', 'configs/config.flex.json', 'strategies.lr_short.thr_up=0.30'),
     ('risk ATR_MIN(E37-C3冻结币禁开)', '0.3', 'json', 'config.json', 'risk.ATR_MIN=0.3'),
     ('risk ATR_MIN_STOCK(美股代币独立ATR地板, 11-12 落地 0.20)', '0.2', 'json', 'config.json', 'risk.ATR_MIN_STOCK=0.2'),
     ('ATR地板分币类接线(IsStockToken 分支, 11-12)', 'engine/engine_scan.go', 'grep', 'engine/engine_scan.go', r'risk\.IsStockToken\(c\.symbol\)'),
