@@ -28,9 +28,9 @@
       "thr_up": 0.34,
       "exec": {
         "sl_atr": 16,
-        "sl_cap_pct": 14,
+        "sl_cap_pct": 20,
         "tp_atr": 72,
-        "hold_min": 720
+        "hold_min": 1080
       },
       "blend_pack": "models/model_pack_v4_1027.json"
     },
