@@ -537,7 +537,7 @@ REGISTRY = [
     ('regime 簿 feedRegime 在岗', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'func \(b \*V2Bridge\) feedRegime\('),
     ('regime 喂入 ctx', 'engine/v2_bridge.go', 'grep', 'engine/v2_bridge.go', r'PoolRet24h:\s+b\.poolRegime\(\)'),
     ('flex lr_short sl_atr(10-22放宽:被扫率14%->3%,盈亏比0.81->1.06)', '16', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_atr=16'),
-    ('flex lr_short sl_cap_pct(12-02 1m双窗口: 14→20, 3年期末103515→125734/最低权益212→452/11月302→319)', '20', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=20'),
+    ('flex lr_short sl_cap_pct(12-02 老包1m: 14 是峰值 113428, 20 只 105440 → 14)', '14', 'json', 'configs/config.flex.json', 'strategies.lr_short.exec.sl_cap_pct=14'),
     ('PENDING补价hook接线(11-21: 10min扫PENDING_RECONCILE, fills落库延迟兜底)', 'engine.StartPendingBackfillHook', 'grep', 'main.go', r'engine\.StartPendingBackfillHook\(tradeDB'),
     ('平仓当场positions-history补价(openAvgPx锚定,不依赖exit_time)', 'e.reconcileByPosHistory', 'grep', 'trade/executor.go', r'e\.reconcileByPosHistory\(pos\)'),
     ('多单重开冷却4h(代码钉:空单不受影响)', 'trade/executor.go', 'grep', 'trade/executor.go', r'LONG_REENTRY_CD_H\", 4'),
