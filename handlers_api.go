@@ -361,7 +361,16 @@ func handleAlerts(w http.ResponseWriter, r *http.Request) {
 
 func handleTradeHistory(w http.ResponseWriter, r *http.Request) {
 	ex := eng.GetExecutor()
-	trades := ex.GetRecentTrades(50)
+	// [2026-12-04] limit 参数化：前端「历史」视图原本 fetch /hist（后端从未注册该路由 → 404），
+	//   现改走本接口并允许取到 800 笔。默认仍是 50（老页面/外部脚本零回归）。
+	limit := 50
+	if v := r.URL.Query().Get("limit"); v != "" {
+		var n int
+		if _, err := fmt.Sscanf(v, "%d", &n); err == nil && n > 0 && n <= 800 {
+			limit = n
+		}
+	}
+	trades := ex.GetRecentTrades(limit)
 	if trades == nil {
 		trades = []map[string]interface{}{}
 	}

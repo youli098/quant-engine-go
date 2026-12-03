@@ -616,6 +616,10 @@ function renderHist() {
   body.innerHTML = list.slice(0, 800).map((t) => {
     const day = String(t.exitTime || '').slice(0, 10);
     const pp = parseFloat(t.pnlPct) || 0;
+    // [2026-12-04 保证金口径] 历史视图同样主显示保证金口径(价格% × 该笔杠杆)
+    const levH = parseInt(t.leverage, 10) || 0;
+    const ppH = levH > 0 ? pp * levH : pp;
+    const ppHTitle = levH > 0 ? `保证金口径 = 价格 ${pct(pp, 2)} × ${levH}x` : '价格口径(该笔无杠杆记录)';
     const isShort = t.side === 'sell';
     const reason = String(t.reason || '').replace(/\(.*?\)/g, '').slice(0, 16);
     let head = '';
@@ -629,7 +633,7 @@ function renderHist() {
       <td>${String(t.symbol || '').replace('-USDT-SWAP', '')}</td>
       <td><span class="side ${isShort ? 'short' : 'long'}" style="font-size:10.5px">${isShort ? '空' : '多'}</span></td>
       <td class="r ${cls(parseFloat(t.pnlU))}">${nf(t.pnlU, 2)}</td>
-      <td class="r ${cls(pp)}">${pct(pp, 2)}</td>
+            <td class="r ${cls(ppH)}" title="${ppHTitle}">${pct(ppH, 2)}${levH > 0 ? '' : '*'}</td>
       <td class="reason">${reason}</td>
     </tr>`;
   }).join('');
@@ -637,11 +641,24 @@ function renderHist() {
 
 async function loadHist() {
   try {
-    const r = await fetch(`/hist?src=${curView()}&limit=800`, { cache: 'no-store' });
+    // [2026-12-04] 原 fetch('/hist') 后端从未注册该路由 → 恒 404, 历史视图一直是空的。
+    // 改走 /api/trades?limit=800 (后端已参数化), 并把 snake_case 映射成 renderHist 用的 camelCase。
+    const r = await fetch(`/api/trades?limit=800`, { cache: 'no-store' });
     const j = await r.json();
+    const raw = curView() === 'shadow' ? (j.shadow_trades || []) : (j.trades || []);
     // [2026-11-21] 历史库只保留「实盘上线(11-19)之后」——9/10 月那 445 笔是老版本策略，混进来会把
     // PF/胜率算歪(全量 481 笔 PF 0.68 vs 实盘 36 笔 PF 0.96)。用户明确要求不再显示老版本数据。
-    state.hist = (j.trades || [])
+    state.hist = raw
+      .map((t) => ({
+        exitTime: t.exit_time || t.exitTime,
+        pnlU: parseFloat(t.pnl != null ? t.pnl : t.pnlU) || 0,
+        pnlPct: parseFloat(t.pnl_pct != null ? t.pnl_pct : t.pnlPct) || 0,
+        leverage: parseInt(t.leverage != null ? t.leverage : t.lever, 10) || 0,
+        symbol: t.symbol,
+        side: t.side,
+        closeReason: t.close_reason || t.closeReason,
+                reason: t.close_reason || t.reason || t.closeReason,
+              }))
       .filter((t) => String(t.exitTime || '') >= LIVE_EPOCH)
       .sort((a, b) => String(b.exitTime || '').localeCompare(String(a.exitTime || '')));
   } catch (e) {
