@@ -135,6 +135,10 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 		LotSz:        lot,
 		Shadow:       true,
 		ShadowMargin: marginNeed,
+		// [2026-12-04 保证金口径TRAIL] 与实盘同源: 影子仓也写「真实保证金」= 名义/杠杆(封顶后),
+		// 让 effectiveLeverage 能用「名义÷Margin」反算, 而不是退化到 Leverage 字段 ——
+		// 否则影子账与实盘账的 TRAIL 门槛可能走不同来源, 「影子 vs 实盘」对照会混进第三变量。
+		Margin: marginNeed,
 		// [2026-11-03 补漏] 观察态全部走这个函数开仓, 与 OpenPosition 是两条平行路径。
 		//   漏了这行 → 影子仓 LossExtend 恒 false, 超时续期永不生效(实测 BOT 21:36 到点即平)。
 		LossExtend: lossExtend,
@@ -551,6 +555,9 @@ func (e *Executor) shadowAcctLocked() (equity, used float64) {
 						EntryPrice: sp.Entry, Size: sp.Size, CtVal: sp.CtVal, StopLoss: sp.SL, TakeProfit: sp.TP,
 						AlgoID: "SHADOW", EntryTime: fa, FilledAt: fa, Filled: true, HoldMaxMin: hm,
 						HoldFixed: true, Leverage: lev, Shadow: true, ShadowMargin: sp.Margin,
+						// [2026-12-04 保证金口径TRAIL] 恢复时同样要写 Margin, 否则重启后影子的
+						// effectiveLeverage 退化到 Leverage 字段, 与实盘走不同来源(影子 vs 实盘对照失真)。
+						Margin: sp.Margin,
 						ShadowLastPx: time.Now(), TrailBest: sp.TrailBest, TrailArmed: sp.TrailArmed,
 						TrailArmPct: sp.TrailArmPct, HighestPnl: sp.HighestPnl,
 						LossExtend: sp.LossExtend}
