@@ -751,6 +751,15 @@ func applyRiskConfig(cfg *config.Config) {
 		applied = append(applied, fmt.Sprintf("%s=%s", k, sv))
 	}
 	logInfo("main", "[配置] risk 段生效 %d 项: %s", len(applied), strings.Join(applied, " "))
+	// [2026-12-04 保证金口径] 启动即打印 —— 这是唯一验收真值点。
+	//   保证金模式下 TRAIL_ARM_PCT / TRAIL_GAP_PCT / TRAIL_REL_* / TRAIL_P_SPLIT 全部不参与判定,
+	//   若只靠下面那几行价格口径日志, 会把"已切到保证金口径"看成一堆互相矛盾的旧参数。
+	if mv, _ := strconv.ParseFloat(os.Getenv("TRAIL_MARGIN_MODE"), 64); mv > 0 {
+		mArm, _ := strconv.ParseFloat(os.Getenv("TRAIL_ARM_MARGIN_PCT"), 64)
+		mGap, _ := strconv.ParseFloat(os.Getenv("TRAIL_GAP_MARGIN_PP"), 64)
+		logWarn("main", "[配置] TRAIL 出场=保证金口径 margin%.0f%%-gap%.1fpp: 武装=浮盈/保证金 >= %.1f%%(杠杆优先用 名义/真实保证金 反算, 不受 Leverage 记录错误影响), 平仓=从峰值保证金回落 %.1f 个百分点; 价格口径键(TRAIL_ARM_PCT/TRAIL_GAP_PCT/REL_*/P_SPLIT)全部不参与; 回滚=risk.TRAIL_MARGIN_MODE 改 0",
+			mArm, mGap, mArm, mGap)
+	}
 	// [TRAIL 2026-10-28] 启动即打印追踪止损开关状态。缺这两行时无法从日志判断 TRAIL 到底有没有生效 —— 参数缺省=0=关闭, 而关闭状态下不会产生任何 [TRAIL] 业务日志, 等于静默。
 	trailArmEnv, trailGapEnv := os.Getenv("TRAIL_ARM_PCT"), os.Getenv("TRAIL_GAP_PCT")
 	if trailArmEnv == "" || trailArmEnv == "0" || trailGapEnv == "" || trailGapEnv == "0" {
@@ -768,7 +777,9 @@ func applyRiskConfig(cfg *config.Config) {
 	// [2026-11-24] TRAIL 出场模式: abs(绝对回撤) / rel(盈利回撤 峰值百分比)
 	// [2026-11-28] 动态回撤启用时必须打印动态公式 —— 否则启动日志写死"30%"而实盘走动态公式,
 	//   启动日志(验收真值点)与实盘漂移, 会误导排障。
-	if mode := os.Getenv("TRAIL_GAP_MODE"); mode == "rel" || mode == "REL" || mode == "relative" {
+	if mv, _ := strconv.ParseFloat(os.Getenv("TRAIL_MARGIN_MODE"), 64); mv > 0 {
+		// [2026-12-04] 保证金口径已在上面打过专线日志; 这里再打价格口径的 abs/rel 会让人以为旧参数仍在生效。
+	} else if mode := os.Getenv("TRAIL_GAP_MODE"); mode == "rel" || mode == "REL" || mode == "relative" {
 		rg, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_GAP"), 64)
 		r0, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_DYN_R0"), 64)
 		dk, _ := strconv.ParseFloat(os.Getenv("TRAIL_REL_DYN_K"), 64)
