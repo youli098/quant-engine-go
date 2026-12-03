@@ -222,6 +222,13 @@ type Position struct {
 	Shadow bool
 	// ShadowMargin 影子仓占用的虚拟保证金(名义/杠杆), 平仓时从影子账户释放。
 	ShadowMargin float64
+	// Margin [2026-12-04 保证金口径TRAIL] 实盘仓的真实保证金(U), 由 SyncFromOKX 从
+	//   OKX /account/positions 的 margin 字段回写; 影子仓保持 0(用 ShadowMargin)。
+	//   用途: ①保证金口径的 TRAL 武装/回撤判定(浮盈/保证金) ②面板展示。
+	//   注意: OKX 返回的是「开仓时冻结的保证金」(= 开仓名义/杠杆), 不含浮亏、持仓期稳定,
+	//   因此适合做比例分母。用户手动加保证金会变, 变化方向只会让杠杆变小(门槛更晚到达),
+	//   且 armed 一旦 true 永久保持, 不会因为分母变大而回退。
+	Margin float64
 	// ShadowLastPx 影子仓最近一次拿到价格的时刻(WS或ticker): 用于识别断线导致的"数据缺口",
 	//   恢复后发现价格已越过触发价很多时按跳空口径结算(不按理想触发价, 防低估亏损)。
 	ShadowLastPx time.Time
@@ -1856,6 +1863,12 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 		SigP:     1 - sig.Score,
 		SigScore: sig.Score,
 		DevBp:    sigDevBp(sig),
+	}
+	// [2026-12-04 保证金口径TRAIL] 开仓即写保证金 = 名义/杠杆, 供保证金口径的武装判定
+	// 与面板展示使用(不必等到第一次 SyncFromOKX)。随后的同步会用 OKX 的 margin 覆盖成权威值
+	// (成交价与信号价可能有偏差, 这里只是初值)。
+	if pos.CtVal > 0 && leverage > 0 {
+		pos.Margin = size * currentPrice * pos.CtVal / float64(leverage)
 	}
 	if len(opts) > 0 {
 		pos.VolRatio = opts[0].VolRatio
@@ -6176,6 +6189,19 @@ func (e *Executor) syncFromOKXOnce() error {
 				logInfo("executor", "[同步告警] %s OKX返回AvgPrice=%.8f(非正), 保留原入场价%.8f", p.Symbol, p.AvgPrice, existing.EntryPrice)
 			} else if existing.EntryPrice == 0 || math.Abs(existing.EntryPrice-p.AvgPrice)/p.AvgPrice > 0.01 {
 				existing.EntryPrice = p.AvgPrice
+			}
+			// [2026-12-04 保证金口径TRAIL] 同步回写杠杆与真实保证金。
+			//   旧实现从不更新这两个字段 —— 实测 O-USDT-SWAP 引擎记 3x 而 OKX 是 4x
+			//   (反算 199.86/49.965=4.00 自证)。保证金口径的武装线 = 价格峰值×杠杆,
+			//   杠杆错 33% 等于门槛错 33%。OKX 的 lever/margin 是权威值。
+			//   影子仓不走这条路径(它们在 local 集合里但 Shadow=true 由上方分支另行处理)。
+			if !existing.Shadow {
+				if p.Leverage > 0 {
+					existing.Leverage = int(p.Leverage)
+				}
+				if p.Margin > 0 {
+					existing.Margin = p.Margin
+				}
 			}
 			// [P0-2 SL强平距断言·防线②] 已有本地持仓对照 OKX 实际强平价(liqPx)复核 SL:
 			// SL 距强平价 <15%×强平距 → 异步撤旧OCO换挂收紧SL, logWarn("[SL越界]")。

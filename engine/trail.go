@@ -129,7 +129,12 @@ func trailDecide(side string, entry, best float64, armed bool, price, armPct, ga
 // 注意: pos 可能是持仓表的副本, 状态一律经 UpdatePositionField 写回真身。
 func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit, justArmed, ok bool) {
 	tArm, tGap := trailCfg()
-	if tArm <= 0 || tGap <= 0 || pos == nil || pos.EntryPrice <= 0 || price <= 0 {
+	if pos == nil || pos.EntryPrice <= 0 || price <= 0 {
+		return 0, false, false, false
+	}
+	// [2026-12-04 保证金口径] 独立三键开关; 未启用时 mOn=false, 下面完全走旧路径(逐位不变)。
+	mOn, mArm, mGap := trailMarginCfg()
+	if !mOn && (tArm <= 0 || tGap <= 0) {
 		return 0, false, false, false
 	}
 	// [2026-11-07 p分层TRAIL] 本仓档位覆盖全局: 强信号单(p<=TRAIL_P_SPLIT)开仓时写入 2.5,
@@ -139,13 +144,20 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 	//   (本次 arm 1.25/2.5 -> 7 的迁移硬要求: 在途仓必须立刻用上新机制)。
 	//   对旧配置(全局 1.25 / 档位 1.25 或 2.5)结果逐位不变; 只有全局档被上调时才改变行为。
 	//   恢复仓无法重推档位(OKX 不提供策略分), 故以"当前配置不低于该仓记录"为准。
-	if pos.TrailArmPct > 0 {
+	if !mOn && pos.TrailArmPct > 0 {
 		tArm = trailArmOf(pos.TrailArmPct, tArm)
 	}
 	// [2026-11-28 档位上调] 武装标志按当前生效档位复核: 峰值不足新档 → 清零, 等真正跨线时重新武装。
 	//	不清零会有两个后果: 面板显示"已上膛"但实际不平; 且跨过 10% 时 justArmed 恒 false,
 	//	"[TRAIL] 追踪止损启动"日志永远不会再打一条, 验收时无法确认新档位真的生效。
-	if e.executor != nil && shouldResetArmed(pos.TrailArmed, trailPeakPct(pos.Side, pos.EntryPrice, pos.TrailBest), tArm) {
+	// [2026-12-04 保证金口径] 复核也要换单位: 峰值×杠杆 vs 保证金档位
+	resetArm := tArm
+	peakForReset := trailPeakPct(pos.Side, pos.EntryPrice, pos.TrailBest)
+	if mOn {
+		resetArm = mArm
+		peakForReset *= effectiveLeverage(pos)
+	}
+	if e.executor != nil && shouldResetArmed(pos.TrailArmed, peakForReset, resetArm) {
 		pos.TrailArmed = false
 		resetFn := e.executor.UpdatePositionField
 		if pos.Shadow {
@@ -160,13 +172,24 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 		}
 	}
 	prevBestBefore := pos.TrailBest // 落盘节流基准: UpdatePositionField 之后真身已被改写
-	newBest, newArmed, lvlAbs, hitAbs := trailDecide(pos.Side, pos.EntryPrice,
-		pos.TrailBest, pos.TrailArmed, price, tArm, tGap)
-	// [2026-11-24] 盈利回撤模式: 平仓线改吃"峰值浮盈的百分比", 其余(best/armed 推进)与 abs 完全一致。
-	//   实测 abs 0.1% 小于 tick 跳价 → 实盘退化成固定止盈; rel 让赢单均值 +1.25%→+2.15%。
-	lvl, hit = lvlAbs, hitAbs
-	if relMode, relGap := trailRelCfg(); relMode {
-		lvl, hit = trailDecideRel(pos.Side, pos.EntryPrice, newBest, newArmed, price, tArm, relGap)
+	// [2026-12-04 保证金口径] 独立分支: 武装/回撤都按「浮盈÷保证金」, 杠杆取本仓真实值。
+	// 开关关闭时走下面原路径, 与改动前逐位一致。
+	var newBest float64
+	var newArmed bool
+	if mOn {
+		newBest, newArmed, lvl, hit = trailDecideMargin(pos.Side, pos.EntryPrice, pos.TrailBest,
+			pos.TrailArmed, price, mArm, mGap, effectiveLeverage(pos))
+	} else {
+		var lvlAbs float64
+		var hitAbs bool
+		newBest, newArmed, lvlAbs, hitAbs = trailDecide(pos.Side, pos.EntryPrice,
+			pos.TrailBest, pos.TrailArmed, price, tArm, tGap)
+		// [2026-11-24] 盈利回撤模式: 平仓线改吃"峰值浮盈的百分比", 其余(best/armed 推进)与 abs 完全一致。
+		//   实测 abs 0.1% 小于 tick 跳价 → 实盘退化成固定止盈; rel 让赢单均值 +1.25%→+2.15%。
+		lvl, hit = lvlAbs, hitAbs
+		if relMode, relGap := trailRelCfg(); relMode {
+			lvl, hit = trailDecideRel(pos.Side, pos.EntryPrice, newBest, newArmed, price, tArm, relGap)
+		}
 	}
 	best := newBest
 	armed := newArmed
@@ -243,7 +266,13 @@ func (e *Engine) trailStep(pos *trade.Position, price float64) (lvl float64, hit
 			// 无新成交窗口内重启即丢 armed/best → 影子 TRAIL 静默退回未武装, 验证口径漂移。
 			e.executor.SaveShadowPosState()
 		} else {
-			e.executor.SaveTrailState(pos.Symbol, best, armed, tArm)
+			saveArm := tArm
+			if mOn {
+				// [2026-12-04 保证金口径] 本仓档位字段是价格口径的旧值, 存下去会被下次启动当价格读;
+				// 存 0 = 走全局配置, 由 TRAIL_ARM_MARGIN_PCT 统一决定。
+				saveArm = 0
+			}
+			e.executor.SaveTrailState(pos.Symbol, best, armed, saveArm)
 		}
 	}
 	return lvl, hit, justArmed, true
@@ -315,6 +344,109 @@ func trailRelDynCfg() (r0, k, lo, hi float64) {
 		relDynHi = envFloat("TRAIL_REL_DYN_HI", 0)
 	})
 	return relDynR0, relDynK, relDynLo, relDynHi
+}
+
+// ===== [2026-12-04] 保证金口径 TRAIL: 武装线/回撤都按「浮盈 ÷ 保证金」算 =====
+//
+// 背景: OKX 面板显示的收益率是 upl/margin(保证金口径), 而系统内的 TRAIL_ARM_PCT /
+// TRAIL_GAP_PCT 一直是「价格涨跌%」口径 —— 同一个 10 在 4x 杠杆下真实含义是保证金 40%,
+// 导致「参数写 10, 实际要赚 40% 保证金才保护」这种双口径误解。
+//
+// 口径关系: 保证金收益率% = 价格涨跌% × 杠杆。逐仓下 margin = 开仓名义/杠杆 时精确成立,
+// 已用 OKX /account/positions 的 upl / margin / uplRatio 实测三个仓逐位验证(差 0.000)。
+//
+// 设计: **独立三键**, 不复用价格口径的 TRAIL_ARM_PCT / TRAIL_GAP_PCT —— 同一个键在不同
+// 模式下含义不同, 是「回滚时静默跑错」的经典土壤。开关为 0 时本段一行都不生效, 旧行为逐位不变。
+//
+//	TRAIL_MARGIN_MODE=1       启用保证金口径
+//	TRAIL_ARM_MARGIN_PCT=16   保证金收益率达到 16% 才武装
+//	TRAIL_GAP_MARGIN_PP=2.0   从峰值保证金收益率回落 2.0 个百分点平仓
+var (
+	trailMarginOnce sync.Once
+	trailMarginOn   bool
+	trailMarginArm  float64
+	trailMarginGap  float64
+)
+
+// trailMarginCfg 惰性读取保证金口径三键(与 trailCfg 同源: config.json risk 段 -> env)。
+func trailMarginCfg() (on bool, armPct, gapPp float64) {
+	trailMarginOnce.Do(func() {
+		trailMarginOn = envFloat("TRAIL_MARGIN_MODE", 0) > 0
+		trailMarginArm = envFloat("TRAIL_ARM_MARGIN_PCT", 0)
+		trailMarginGap = envFloat("TRAIL_GAP_MARGIN_PP", 0)
+	})
+	if !trailMarginOn || trailMarginArm <= 0 || trailMarginGap <= 0 {
+		return false, 0, 0
+	}
+	return true, trailMarginArm, trailMarginGap
+}
+
+// effectiveLeverage 本仓有效杠杆(把价格涨跌%换算成保证金收益率%的除数)。
+//
+//	优先用「真实保证金」反算 lev = 名义/保证金: 不受 Position.Leverage 记录错误影响
+//	  (实测 O-USDT-SWAP 引擎记 3x 而 OKX 是 4x; 反算 199.86/49.965 = 4.00 自证)。
+//	退化到 Position.Leverage(开仓/同步写入), 最后兜底 1 —— 宁可不武装, 也不能除零。
+func effectiveLeverage(p *trade.Position) float64 {
+	if p == nil {
+		return 1
+	}
+	if p.EntryPrice > 0 && p.Size > 0 && p.CtVal > 0 && p.Margin > 0 {
+		if lev := p.Size * p.EntryPrice * p.CtVal / p.Margin; lev > 0.5 && lev < 200 {
+			return lev
+		}
+	}
+	if p.Leverage > 0 {
+		return float64(p.Leverage)
+	}
+	return 1
+}
+
+// trailDecideMargin 保证金口径的追踪止损判定(纯函数, 表驱动测试可逐项钉死)。
+//
+//	peakMargin = trailPeakPct(entry,best) × lever        峰值保证金收益率(%)
+//	armed      = peakMargin >= armMarginPct
+//	hit        = armed && (peakMargin − 当前保证金收益率) >= gapMarginPp
+//
+// 返回的 lvl 仍是「价格」口径的平仓线 —— 日志/面板/回测照旧按价格展示, 便于和 K 线对齐。
+// 顺序与 trailDecide 严格一致: armed 用更新前的 best, 平仓线用更新后的 best。
+func trailDecideMargin(side string, entry, best float64, armed bool, price,
+	armMarginPct, gapMarginPp, lever float64) (newBest float64, newArmed bool, lvl float64, hit bool) {
+	if entry <= 0 || lever <= 0 || armMarginPct <= 0 || gapMarginPp <= 0 {
+		return best, armed, 0, false
+	}
+	prevBest := best
+	if prevBest <= 0 {
+		prevBest = entry
+	}
+	newArmed = armed
+	if !newArmed {
+		newArmed = trailPeakPct(side, entry, prevBest)*lever >= armMarginPct
+	}
+	newBest = prevBest
+	if side == "buy" {
+		if price > newBest {
+			newBest = price
+		}
+	} else if price < newBest {
+		newBest = price
+	}
+	peakMargin := trailPeakPct(side, entry, newBest) * lever
+	if peakMargin < 0 {
+		peakMargin = 0
+	}
+	keepMargin := peakMargin - gapMarginPp
+	if keepMargin < 0 {
+		keepMargin = 0
+	}
+	keepPx := keepMargin / lever
+	if side == "buy" {
+		lvl = entry * (1.0 + keepPx/100.0)
+		hit = newArmed && price <= lvl
+	} else {
+		lvl = entry * (1.0 - keepPx/100.0)
+		hit = newArmed && price >= lvl
+	}
+	return
 }
 
 // relDynPeak 峰值浮盈% -> 生效回撤比例(读全局四键)。未配置时原样返回 fallback(=固定 relGap)。
@@ -416,6 +548,10 @@ func trailDecideRel(side string, entry, best float64, armed bool, price, armPct,
 // [2026-11-28] 动态启用时必须显示动态形态 —— 否则面板/日志仍写 rel30, 而实盘走的是动态
 // 公式, 造成"显示与实盘漂移"(本仓库踩过的同类坑: 面板显示与实盘判断不一致会误导排障)。
 func trailModeTag() string {
+	// [2026-12-04 保证金口径] 优先显示 —— 否则实盘走保证金公式、日志仍写 abs/rel, 属"显示与实盘漂移"。
+	if on, arm, gap := trailMarginCfg(); on {
+		return fmt.Sprintf("margin%.0f%%-gap%.1fpp", arm, gap)
+	}
 	if on, rel := trailRelCfg(); on {
 		if r0, k, lo, hi := trailRelDynCfg(); r0 > 0 && k > 0 && lo > 0 && hi > lo {
 			return fmt.Sprintf("relDyn%.2f-%.2f[lo%.2f]", r0, k, lo)
@@ -430,6 +566,11 @@ func trailModeTag() string {
 // 与 trailStep 的取档逻辑同源, 避免面板与实盘判断不一致。
 // [2026-11-28] 同步 TRAIL 档位迁移: 全局档上调后, 恢复仓必须显示新档, 不能显示开仓时的旧记录。
 func trailArmPctOf(p *trade.Position) float64 {
+	// [2026-12-04 保证金口径] 直接返回保证金% —— 面板展示与判定同单位,
+	// 否则会出现"面板显示 16% 已上膛、实盘按价格 16% 判永不触发"的漂移。
+	if on, arm, _ := trailMarginCfg(); on {
+		return arm
+	}
 	arm, _ := trailCfg()
 	posArm := 0.0
 	if p != nil {
@@ -444,6 +585,13 @@ func trailArmPctOf(p *trade.Position) float64 {
 // 面板把它渲染成绿色 "TRAIL 上膛 10%" —— 而峰值只有 7.8%, 距 10% 还差 2.2pp, 实际根本不会平仓。
 // 显示说一套、实盘做一套是最难排的故障, 所以展示值按判定逻辑反推; 原始标志另存 trailArmedRaw 供排障。
 func trailArmedShown(p *trade.Position) bool {
+	// [2026-12-04 保证金口径] 与 shouldResetArmed 同源: 峰值×杠杆 vs 保证金档位。
+	if on, arm, _ := trailMarginCfg(); on {
+		if p == nil || !p.TrailArmed || arm <= 0 {
+			return false
+		}
+		return trailPeakPct(p.Side, p.EntryPrice, p.TrailBest)*effectiveLeverage(p) >= arm
+	}
 	on, _ := trailRelCfg()
 	return trailArmedShownAt(p, trailArmPctOf(p), on)
 }
