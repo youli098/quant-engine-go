@@ -1255,3 +1255,21 @@ mult = DD_BRAKE_SCALE + (1 - DD_BRAKE_SCALE) * clamp(x, 0, 1)
 1. 2023 年权益贡献 −0.17pp（那年只有 103 笔，样本小）
 2. 2026-10 恶化 0.41pp（救 8 月、伤 10 月，两者幅度接近）
 3. MDD 从 −29.83% 升到 −35.96%——是 s1 峰值更高导致的比率变化，绝对最低权益反而更高（446.62 > 429.79）
+
+## 1.21 加密超额床位 `max_positions_crypto` —— 2026-12-03
+
+### 语义
+- `config.json` 顶层 `max_positions_crypto`（生产 **99**）= **加密币**（非美股/商品代币）可开到的**总持仓数**上限；美股/商品代币仍受 `max_positions`（4）限制。
+- `0` 或 `<=max_positions` = 关闭，行为与改动前**逐位一致**（单测钉 `posForSymbol` / `posLimitForSymbol` / `bedsAvailable` 三组默认档）。
+- 超额只受**保证金**与原有单仓风险闸约束（POSX 0.698 / MAX_RISK_PCT / MAX_NOTIONAL_X_EQUITY / 流动性闸全不变）。
+
+### 生效点（三层都必须改，漏一层=静默失效）
+1. `engine/engine_scan.go` Phase2 满仓闸：`remainingSlots = bedsAvailable(maxPosCeiling(), currentActive)`；`[满仓评估]` 判据同样走 ceiling。
+2. `engine/engine_scan.go` 逐候选复检：`maxPosFor(c.symbol)`（美股 4 / 加密 99）。
+3. `trade/executor.go` `OpenPosition` 最后一道硬闸：`posLimitForSymbol(risk.IsStockToken(sym), e.maxPos, e.maxPosCrypto)`，由 `main.go` 的 `executor.SetMaxPosCrypto(cfg.MaxPositionsCrypto)` 注入。
+
+### 2026-12-03 P0 事故与修法（commit 15c6e94）
+- 17:58 首次上产时只改了 (2) 与 Phase1 快速过滤，**Phase2 仍用 `getDynamicMaxPos()` 算 remainingSlots** → 满 4 床即 `return`，日志每轮 `[满仓评估] 仓位满 4/4` + `[满仓] N个候选未开仓（无空位，B1）`，加密单池零新增（18:23:48 起实证）。
+- 修法：Phase2 与满仓日志改用 `maxPosCeiling()`；执行层同步注入上限（否则即使引擎放行，`OpenPosition` 仍按 4 拒单）。
+- 验收口径（运行时真触发）：满 4 床后出现 `[开仓预算] 本轮开N个 每仓$X (已有4仓 ...)` 且**不再**出现 `[满仓评估] 仓位满 4/4`；美股候选仍被 `[满仓] SYM 开仓前复检槽位已满 4/4` 拦下。
+- 回滚：`config.json` 的 `max_positions_crypto` 置 0 + 重启（无需回滚二进制）。
