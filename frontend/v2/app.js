@@ -461,7 +461,10 @@ function renderPositions() {
   }
   const html = list.map((p) => {
     const isShort = p.side === 'sell';
-    const pn = p.pnlPct || 0;
+        const pn = p.pnlPct || 0;
+        // [2026-12-04 保证金口径] 面板主显示 = 保证金收益率(与 OKX upl/margin 同源 = 价格% × 杠杆),
+        // 价格口径放进 meta 保留与 K 线对账的能力。后端 pnlPct 仍是价格口径, 这里只做显示换算。
+        const pnM = p.lever ? pn * p.lever : pn;
     const hasGeo = !!p.tpPct;
     const tp = Math.abs(p.tpPct || 0) || 1;
     // 进度条: 亏在左 / 盈在右, 满格 = 到 TP
@@ -480,10 +483,14 @@ function renderPositions() {
     if (p.slPct) meta.push(`SL <b>${p.slPct.toFixed(2)}%</b>`);
     if (p.tpPct) meta.push(`TP <b>${p.tpPct.toFixed(1)}%</b>`);
     if (p.trailArmed !== undefined) {
-      const tm = p.trailMode ? ` ${p.trailMode}` : '';
-      const ta = p.trailArmPct ? ` ${p.trailArmPct}%` : '';
-      meta.push(p.trailArmed ? `<span class="trail armed">TRAIL 上膛${ta}${tm}</span>` : `<span class="trail">TRAIL 待机${ta}${tm}</span>`);
-    }
+          // [2026-12-04] 保证金模式下 trailArmPct 是保证金%, 必须标注单位, 否则与旁边价格%混读
+          const isMargin = (p.trailMode || '').indexOf('margin') === 0;
+          const tm = isMargin ? '' : (p.trailMode ? ` ${p.trailMode}` : '');
+          const ta = p.trailArmPct ? (isMargin ? ` 保证金${p.trailArmPct}%` : ` ${p.trailArmPct}%`) : '';
+          meta.push(p.trailArmed ? `<span class="trail armed">TRAIL 上膛${ta}${tm}</span>` : `<span class="trail">TRAIL 待机${ta}${tm}</span>`);
+        }
+        // 价格口径副显示(与 K 线对账用; 主显示已是保证金口径)
+        meta.push(`价格 <b>${pct(pn, 2)}</b>`);
     if (holdMax) meta.push(`持仓 <b>${hold}m</b> / ${holdMax}m`);
 
     return `
@@ -494,8 +501,8 @@ function renderPositions() {
           <span class="lev">${p.lever}x</span>
           <span class="tag ${p.shadow ? '' : 'real'}">${p.shadow ? '影子' : '实盘'}</span>
           <span class="spacer"></span>
-          <span class="pnl ${cls(pn)}">${pct(pn, 2)}</span>
-          <span class="pnlu ${cls(p.pnlUSD)}">${usd(p.pnlUSD)}</span>
+          <span class="pnl ${cls(pnM)}">${pct(pnM, 2)}</span>
+                    <span class="pnlu ${cls(p.pnlUSD)}">${usd(p.pnlUSD)}</span>
         </div>
         ${hasGeo ? `<div class="bar mid"><i style="left:${left}%;width:${w}%;color:${color}"></i></div>` : ''}
         <div class="pos-meta">${meta.map((m) => `<span>${m}</span>`).join('')}</div>
