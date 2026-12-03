@@ -338,6 +338,10 @@ func main() {
 	logInfo("main", "[启动] 创建引擎(拉取合约列表)...")
 	eng = engine.New(client, wsManager, sigEngine, executor, cfg.Symbols, cfg.MaxPositions, 10, cfg.MRFee,
 		cfg.MarginPerPosPct, cfg.MaxAccountLeverage, int(cfg.WSCandidateLimit))
+	// [2026-12-03] 加密超额床位: >0 时加密币可开到该床位数(美股仍受 max_positions)。0=关闭。
+	eng.SetMaxPosCrypto(cfg.MaxPositionsCrypto)
+	logInfo("main", "[配置] 加密超额床位 max_positions_crypto=%d (0=关闭; >0 时加密币可开到该床位数, 美股仍受 max_positions=%d 限制)",
+		cfg.MaxPositionsCrypto, cfg.MaxPositions)
 	// [2026-09-25 实盘恢复] 与上方 client 的启动模式保持一致:
 	//   okx_real.demo=false 时恢复实盘(SetDemoMode 内部会联动 WS 行情源切实盘端点)
 	eng.SetDemoMode(!useReal)

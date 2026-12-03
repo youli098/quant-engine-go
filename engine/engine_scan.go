@@ -26,6 +26,35 @@ import (
 // capLeverageKeepNotional [2026-10-27] 杠杆封顶: 只降杠杆, 按比例加保证金,
 // 名义(=保证金×杠杆)保持不变。效果: 盈亏/回撤分毫不变, 但每仓占用保证金更多、
 // 强平距离拉远(6x→4x 强平距离 ×1.5)。cap<=0 或已低于封顶时原样返回。
+// maxPosFor [2026-12-03] 按币种返回床位数上限: 加密可超额开仓(maxPosCrypto), 美股仍用动态床位。
+// 默认 maxPosCrypto=0 → 所有币种走 base, 与改动前逐位一致。
+// posForSymbol [2026-12-03] 纯函数版: 便于单测。maxCrypto<=base 时所有币种都走 base(行为不变)。
+func posForSymbol(isStock bool, base, maxCrypto int) int {
+	if maxCrypto <= base {
+		return base
+	}
+	if isStock {
+		return base
+	}
+	return maxCrypto
+}
+
+func (e *Engine) maxPosFor(symbol string) int {
+	return posForSymbol(risk.IsStockToken(symbol), e.getDynamicMaxPos(), e.maxPosCrypto)
+}
+
+// maxPosCeiling 快速过滤用的总床位上限(精确判定由 maxPosFor 在下单前复检)。
+func (e *Engine) maxPosCeiling() int {
+	base := e.getDynamicMaxPos()
+	if e.maxPosCrypto > base {
+		return e.maxPosCrypto
+	}
+	return base
+}
+
+// SetMaxPosCrypto [2026-12-03] 由 main 在 New 之后注入 config.max_positions_crypto。
+func (e *Engine) SetMaxPosCrypto(n int) { e.maxPosCrypto = n }
+
 func capLeverageKeepNotional(lever int, margin float64, cap float64) (int, float64) {
 	if cap <= 0 || lever <= 0 || margin <= 0 || float64(lever) <= cap {
 		return lever, margin
@@ -666,7 +695,7 @@ func (e *Engine) scanCycle() {
 
 		// 每次开仓前重新检查持仓数（防止多轮scanCycle累积超开）
 		totalActive := len(e.executor.GetPositions())
-		if totalActive >= e.getDynamicMaxPos() {
+		if totalActive >= e.maxPosCeiling() {
 			break
 		}
 		// [P1-D] 同一时刻复查方向配额: 超配 → continue 跳过该候选(其余方向照常竞争), 不是 break
@@ -981,8 +1010,8 @@ func (e *Engine) scanCycle() {
 					err = fmt.Errorf("引擎停止中, 放弃下单")
 					return
 				}
-				if nPos := len(e.executor.GetPositions()); nPos >= e.getDynamicMaxPos() {
-					err = fmt.Errorf("下单前复检槽位已满(%d/%d), 放弃下单", nPos, e.getDynamicMaxPos())
+				if nPos := len(e.executor.GetPositions()); nPos >= e.maxPosFor(c.symbol) {
+					err = fmt.Errorf("下单前复检槽位已满(%d/%d), 放弃下单", nPos, e.maxPosFor(c.symbol))
 					return
 				}
 				outcome, err = e.executor.OpenPosition(c.sig, lever, size, c.sig.SLPct, c.sig.TPPct, c.price, dynamicMargin, liqOpt)
@@ -1010,8 +1039,8 @@ func (e *Engine) scanCycle() {
 			e.addLog(fmt.Sprintf("[跳过] %s 引擎停止中, 本轮不开仓", c.symbol))
 			break
 		}
-		if nPos := len(e.executor.GetPositions()); nPos >= e.getDynamicMaxPos() {
-			e.addLog(fmt.Sprintf("[满仓] %s 开仓前复检槽位已满 %d/%d, 放弃开仓", c.symbol, nPos, e.getDynamicMaxPos()))
+		if nPos := len(e.executor.GetPositions()); nPos >= e.maxPosFor(c.symbol) {
+			e.addLog(fmt.Sprintf("[满仓] %s 开仓前复检槽位已满 %d/%d, 放弃开仓", c.symbol, nPos, e.maxPosFor(c.symbol)))
 			break
 		}
 		// [2026-11-09 流动性闸] 开仓前用 400 档盘口算「吃满这一单」的往返滑点。

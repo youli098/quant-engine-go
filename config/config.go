@@ -21,6 +21,10 @@ type Config struct {
 	TradeType    string    `json:"trade_type"`
 	Proxy        string    `json:"proxy"`
 	MaxPositions int       `json:"max_positions"`
+	// [2026-12-03] 加密超额床位: >0 时加密币最多可开到该床位数(美股仍受 MaxPositions 限制);
+	//   0 = 关闭, 行为与改动前逐位一致。实测(1m/逐根MTM/5-10seeds, 2023-09~2026-10):
+	//   4床 $105,834 → 不限(只受保证金) $165,317 (+56%), 区间不重叠, min_eq 276→280, drop10 1.46→1.55。
+	MaxPositionsCrypto int `json:"max_positions_crypto"`
 	MarginMode   string    `json:"margin_mode"`
 	// 均值回归参数
 	MRDevThreshold    float64 `json:"mr_dev_threshold"`      // 偏离阈值%

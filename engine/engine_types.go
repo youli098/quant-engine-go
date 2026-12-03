@@ -36,6 +36,7 @@ type Engine struct {
 	symbols         []string
 	allSymbols      []string // OKX全量可交易SWAP合约(实盘~453), 前端"全选"扫描全部币用
 	maxPos          int
+	maxPosCrypto    int // [2026-12-03] 加密超额床位上限(0=关闭); 美股仍受 maxPos 限制
 	leverage        int
 	fee             float64
 	marginPerPosPct float64 // [P1-5 已弃用] 原每仓目标保证金占总权益比例（config: margin_per_pos_pct）。

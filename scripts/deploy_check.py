@@ -342,6 +342,7 @@ REGISTRY = [
     ('risk SL_ABS_CAP(部署钉值)', '6', 'json', 'config.json', 'risk.SL_ABS_CAP=6'),
     ('risk MAX_RISK_PCT(10-28用户拍板仓位0.667->0.80 -> 0.144: 单笔最坏亏(穿仓1.5x)=14.4%权益) == 0.144', '0.144', 'json', 'config.json', 'risk.MAX_RISK_PCT=0.144'),  # 用户要求回到\"几十U保证金\"档, 分仓翻倍
     ('max_positions(部署钉值)', '4', 'json', 'config.json', 'max_positions=4'),
+    ('max_positions_crypto(加密超额床位,美股仍受max_positions)', '99', 'json', 'config.json', 'max_positions_crypto=99'),
     # [2026-11-09 流动性闸] 开仓前查 400 档, 吃满名义的往返滑点; 放行时挂"吃满价"。
     # [2026-11-11 缩单闸] 语义变更: 超线不再拒开 → 缩到线内最大量开小单; 缩完 < liq_min_notional 才拒。
     # 30bp 依据(3年信号流重放 4904 笔, 逐币滑点随单子大小): 缩单(线30) 每笔+0.338% PF1.46 总+4918%
