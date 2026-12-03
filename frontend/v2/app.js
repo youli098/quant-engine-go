@@ -396,7 +396,9 @@ function renderKPI() {
   // 卡3: 持仓/保证金
   $('k3Label').textContent = '持仓 / 保证金';
   const nPos = shadowView ? (s.n ?? (s.positions || []).length) : realPos.length;
-  $('posCount').textContent = nPos + ' / ' + (s.maxPos ?? 4);
+  // [2026-12-03] 只显示当前持仓数: 加密可超额(max_positions_crypto=99)、美股仍 4 床,
+  //   单一「上限」已无意义, 分币种上限在代码里判定, 面板不再展示分母(用户 2026-12-03 要求)。
+  $('posCount').textContent = nPos + ' 仓';
   $('posCount').className = 'kpi-value';
   if (shadowView) {
     $('k3Sub').innerHTML = `占用 ${money(s.marginUsed)} · 峰值权益 ${money(s.peak)}`;
