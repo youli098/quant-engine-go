@@ -480,7 +480,12 @@ function renderPositions() {
     if (p.price) meta.push(`现 <b>${price(p.price)}</b>`);
     if (p.notional) meta.push(`名义 <b>${money(p.notional, 0)}</b>`);
     if (p.margin) meta.push(`保证金 <b>${money(p.margin, 2)}</b>`);
-    if (p.slPct) meta.push(`SL <b>${p.slPct.toFixed(2)}%</b>`);
+    if (p.slPct) {
+      // [2026-12-04 保证金口径] SL 是价格口径(与 OCO 触发价/K线对齐), 但打止损真实亏的是
+      // 保证金% = 价格SL% × 杠杆 —— 4x 下 14% 的 cap 等于亏掉 56% 保证金, 不标出来会被严重低估。
+      const slM = p.lever ? p.slPct * p.lever : 0;
+      meta.push(slM > 0 ? `SL <b>${p.slPct.toFixed(2)}%</b><span style="opacity:.7">(保−${slM.toFixed(0)}%)</span>` : `SL <b>${p.slPct.toFixed(2)}%</b>`);
+    }
     if (p.tpPct) meta.push(`TP <b>${p.tpPct.toFixed(1)}%</b>`);
     if (p.trailArmed !== undefined) {
           // [2026-12-04] 保证金模式下 trailArmPct 是保证金%, 必须标注单位, 否则与旁边价格%混读
