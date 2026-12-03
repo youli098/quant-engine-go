@@ -402,6 +402,15 @@ REGISTRY = [
     ('risk TRAIL_MARGIN_MODE([2026-12-04] 1=保证金口径 0=旧价格口径)', '1', 'json', 'config.json', 'risk.TRAIL_MARGIN_MODE=1'),
     ('risk TRAIL_ARM_MARGIN_PCT(保证金收益率达 16% 武装 = 4x 下价格 4%; 1m 回测覆盖 71%/每笔+0.921%/min_eq 454/连亏2月/分年0.78-1.12; 配对 vs arm10 t=-5.42 显著少赚=用利润换覆盖)', '16', 'json', 'config.json', 'risk.TRAIL_ARM_MARGIN_PCT=16'),
     ('risk TRAIL_GAP_MARGIN_PP(峰值保证金收益率回落 2.0pp 平仓 = 4x 下价格 0.5%; 价格 gap 0.4~0.6 为平台差0.01pp)', '2.0', 'json', 'config.json', 'risk.TRAIL_GAP_MARGIN_PP=2.0'),
+    # [2026-12-04 冷却重扫 · D 配置] 连亏 2->3 笔 + 同币平仓冷却 30->0 分钟。
+    #   口径: 1m / 新仓位公式(实盘同构) / arm4+gap0.5 / HOLD1080 / 按币连亏(实盘无全局 streak) / 5 seeds。
+    #   效果: 期末 78,801(现役 68,732, +14.6%) / min_eq 449.0(+10.3%) / MDD -33.85%(好 1.05pp) /
+    #         月化 14.37%(+0.42pp) / 亏损月 8->6 / 最差月 -28.0%->-25.5%; 每笔 +0.031pp 在检测下限 0.096pp 内 = 非显著。
+    #   ⚠ risk 段的 loss_n / loss_bars 是【死键】(internal/config 注释明写"闸不读"), 真正生效的是这三个 env 名。
+    ('risk LOSS_STREAK_N([12-04] 同币连亏 N 笔 -> 该币停 LOSS_STREAK_CD_H 小时; 2->3)', '3', 'json', 'config.json', 'risk.LOSS_STREAK_N=3'),
+    ('risk LOSS_STREAK_CD_H([12-04] 连亏拉黑时长, 保持 24 小时)', '24', 'json', 'config.json', 'risk.LOSS_STREAK_CD_H=24'),
+    ('risk WIN_REENTRY_CD_MIN([12-04] 盈利平仓后同币冷却分钟; 30->0)', '0', 'json', 'config.json', 'risk.WIN_REENTRY_CD_MIN=0'),
+    ('risk LOSS_REENTRY_CD_MIN([12-04] 亏损平仓后同币冷却分钟; 30->0; 连亏 3 笔的 24h 拉黑仍保留)', '0', 'json', 'config.json', 'risk.LOSS_REENTRY_CD_MIN=0'),
     ('保证金口径纯函数核(武装=价格峰值×杠杆>=arm, 回撤=保证金pp)', 'engine/trail.go:trailDecideMargin', 'grep', 'engine/trail.go', r'func trailDecideMargin\('),
     ('保证金口径有效杠杆(名义/真实保证金反算, 退化 Leverage, 兜底1)', 'engine/trail.go:effectiveLeverage', 'grep', 'engine/trail.go', r'func effectiveLeverage\('),
     ('保证金口径开关读取(trailStep 接入点)', 'engine/trail.go:trailMarginCfg', 'grep', 'engine/trail.go', r'func trailMarginCfg\('),
