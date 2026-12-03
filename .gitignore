@@ -35,3 +35,9 @@ shadow_trades.*.json.tmp
 *.backup_*
 *_bak
 *.bak
+
+# [2026-12-03] 凭据文件绝不入库/绝不推 GitHub (config.json 含 OKX api_key/secret/passphrase)
+config.json
+config.json.bak*
+config.*.bak*
+.env
