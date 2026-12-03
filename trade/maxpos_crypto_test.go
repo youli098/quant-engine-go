@@ -26,3 +26,18 @@ func TestPosLimitForSymbol(t *testing.T) {
 		}
 	}
 }
+
+// [2026-12-04] 实盘/影子共用床位口径: 影子必须跟着加密超额走, 否则第 5 床起对照失真。
+func TestBedLimitForExecutor(t *testing.T) {
+	ex := &Executor{maxPos: 4, maxPosCrypto: 99}
+	if got := ex.bedLimitFor("MEME-USDT-SWAP"); got != 99 {
+		t.Errorf("加密 bedLimitFor=99 want, got %d", got)
+	}
+	if got := ex.bedLimitFor("AAPL-USDT-SWAP"); got != 4 {
+		t.Errorf("美股 bedLimitFor=4 want, got %d", got)
+	}
+	off := &Executor{maxPos: 4, maxPosCrypto: 0}
+	if got := off.bedLimitFor("MEME-USDT-SWAP"); got != 4 {
+		t.Errorf("关闭时加密 bedLimitFor=4 want, got %d", got)
+	}
+}

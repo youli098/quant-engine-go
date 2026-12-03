@@ -67,8 +67,10 @@ func (e *Executor) OpenShadowPosition(symbol, side string, size, price, slPct, t
 	if _, dup := e.shadowPos[symbol]; dup {
 		return fmt.Errorf("影子: %s 已有持仓", symbol)
 	}
-	if len(e.shadowPos) >= e.maxPos {
-		return fmt.Errorf("影子: 满仓 %d/%d", len(e.shadowPos), e.maxPos)
+	// [2026-12-04] 与实盘同口径: 加密可超额(maxPosCrypto), 美股/商品代币仍 maxPos。
+	// 旧实现写死 e.maxPos → 实盘开第 5 床起影子全部跳过, 对照失效(实测 DATA 被跳过)。
+	if lim := e.bedLimitFor(symbol); len(e.shadowPos) >= lim {
+		return fmt.Errorf("影子: 满仓 %d/%d", len(e.shadowPos), lim)
 	}
 	var sl, tp float64
 	if side == "sell" {

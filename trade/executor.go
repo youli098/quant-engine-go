@@ -291,6 +291,13 @@ func (e *Executor) SetMaxPosCrypto(n int) {
 	e.mu.Unlock()
 }
 
+// bedLimitFor [2026-12-04] 单币种床位数上限 —— 实盘 OpenPosition 与影子 OpenShadowPosition 共用同一口径。
+// 不同步的后果(实测 2026-12-04 00:09): 实盘加密已开到 5 床, 影子仍卡 4 床 → `[并行影子跳过] 满仓 4/4`,
+// 两边从第 5 床起再也对不上, 影子对照彻底失真。
+func (e *Executor) bedLimitFor(symbol string) int {
+	return posLimitForSymbol(risk.IsStockToken(symbol), e.maxPos, e.maxPosCrypto)
+}
+
 // posLimitForSymbol [2026-12-03] 纯函数: 单币种床位数上限(与 engine.posForSymbol 同语义)。
 // 美股/商品代币始终走 base; 加密在 maxCrypto>base 时可开到 maxCrypto(总持仓数口径)。
 func posLimitForSymbol(isStock bool, base, maxCrypto int) int {
@@ -1403,7 +1410,8 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	activeCount := len(e.positions)
 	// [2026-12-03] 加密超额床位: 加密币用 maxPosCrypto(总持仓口径), 美股/商品代币仍用 maxPos。
 	// 这是执行层最后一道硬闸; 不同步就会出现「引擎已放行 → OpenPosition 直接拒」的静默失单。
-	posLimit := posLimitForSymbol(risk.IsStockToken(sig.Symbol), e.maxPos, e.maxPosCrypto)
+	// [2026-12-04] 改用 bedLimitFor: 实盘与影子共用同一口径, 防止影子卡在 4 床导致对照失真。
+	posLimit := e.bedLimitFor(sig.Symbol)
 	if activeCount >= posLimit {
 		e.mu.Unlock()
 		if posLimit != e.maxPos {
