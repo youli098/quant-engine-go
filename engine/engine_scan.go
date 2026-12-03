@@ -27,7 +27,7 @@ import (
 // 名义(=保证金×杠杆)保持不变。效果: 盈亏/回撤分毫不变, 但每仓占用保证金更多、
 // 强平距离拉远(6x→4x 强平距离 ×1.5)。cap<=0 或已低于封顶时原样返回。
 // maxPosFor [2026-12-03] 按币种返回床位数上限: 加密可超额开仓(maxPosCrypto), 美股仍用动态床位。
-// 默认 maxPosCrypto=0 → 所有币种走 base, 与改动前逐位一致。
+// 默认 maxPosCrypto=0 → 所有币种都走 base, 与改动前逐位一致。
 // posForSymbol [2026-12-03] 纯函数版: 便于单测。maxCrypto<=base 时所有币种都走 base(行为不变)。
 func posForSymbol(isStock bool, base, maxCrypto int) int {
 	if maxCrypto <= base {
@@ -42,6 +42,10 @@ func posForSymbol(isStock bool, base, maxCrypto int) int {
 func (e *Engine) maxPosFor(symbol string) int {
 	return posForSymbol(risk.IsStockToken(symbol), e.getDynamicMaxPos(), e.maxPosCrypto)
 }
+
+// bedsAvailable [2026-12-03] Phase2 可用床位数 = 总上限 - 当前持仓。纯函数便于单测钉死
+// 「加密超额开启时 满4床 ≠ 无空位」这条 P0: 旧实现用 base(4) 算, 满 4 床即 return, 加密床位永不生效。
+func bedsAvailable(ceiling, active int) int { return ceiling - active }
 
 // maxPosCeiling 快速过滤用的总床位上限(精确判定由 maxPosFor 在下单前复检)。
 func (e *Engine) maxPosCeiling() int {
@@ -323,15 +327,21 @@ func (e *Engine) scanCycle() {
 	// 不排队陈旧信号 —— 回放只在当前 bar 有信号且有空位时成交。
 	// [2026-08-19 修复P2-1] 持仓数仍用 GetPositions()，不把 pending 双计。
 	totalActive := len(e.executor.GetPositions())
-	slotsFullAtStart := totalActive >= e.getDynamicMaxPos()
+	// [2026-12-03 P0] 满仓判据必须走 maxPosCeiling()(加密超额床位上限), 不能再用 getDynamicMaxPos()。
+	//   根因: 加密超额 max_positions_crypto>base 时, 若这里仍按 base(4) 判满, Phase2 会算出
+	//   remainingSlots=0 直接 return(下方 [满仓] 分支), 加密额外床位永远走不到开仓循环
+	//   —— 实测 17:58 上产 max_positions_crypto=99 后, 18:23:48 起每轮都是「[满仓评估] 仓位满 4/4」
+	//   +「[满仓] N个候选未开仓（无空位，B1）」, 单池零新增。精确到币种的判定仍由 maxPosFor 在下单前复检。
+	bedCeil := e.maxPosCeiling()
+	slotsFullAtStart := totalActive >= bedCeil
 	if slotsFullAtStart {
 		if !e.lastWasFull {
 			e.addLog(fmt.Sprintf("[满仓评估] 仓位满 %d/%d，本轮只评估不开仓（B1对齐回放）",
-				totalActive, e.getDynamicMaxPos()))
+				totalActive, bedCeil))
 			e.lastWasFull = true
 		}
 	} else if e.lastWasFull {
-		e.addLog(fmt.Sprintf("[恢复] 仓位未满 %d/%d，恢复开仓", totalActive, e.getDynamicMaxPos()))
+		e.addLog(fmt.Sprintf("[恢复] 仓位未满 %d/%d，恢复开仓", totalActive, bedCeil))
 		e.lastWasFull = false
 	}
 	// 可用余额不足以开最低仓：仍可评估（保持与回放的信号覆盖），但 Phase2 禁止开仓。
@@ -548,7 +558,9 @@ func (e *Engine) scanCycle() {
 	e.addLog(fmt.Sprintf("[排序后] %d个信号: %s", len(candidates), orderStr))
 	// Phase2 开仓闸: 以评估结束时的实时持仓为准（Phase1 期间可能已平仓）
 	currentActive := len(e.executor.GetPositions())
-	remainingSlots := e.getDynamicMaxPos() - currentActive
+	// [2026-12-03 P0] 同上: 用 ceiling —— 加密可超额时「4床已满」不等于「无空位」。
+	//   逐候选仍在下单前用 maxPosFor(c.symbol) 复检(美股/商品代币 4 床封顶不变)。
+	remainingSlots := bedsAvailable(e.maxPosCeiling(), currentActive)
 	if remainingSlots <= 0 {
 		if len(candidates) > 0 {
 			e.addLog(fmt.Sprintf("[满仓] %d个候选未开仓（无空位，B1）", len(candidates)))

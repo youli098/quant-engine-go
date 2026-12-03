@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"quant-engine/internal/risk"
 	"quant-engine/okx"
 	"quant-engine/signal"
 	"regexp"
@@ -86,7 +87,10 @@ type Executor struct {
 	dailyHaltDay   string               // [日亏熔断 2026-10-12] 熔断触发日 "2006-01-02"(CST, ""=未熔断), 随 risk_state.json 落盘
 	_cooldownSnap  atomic.Value         // [2026-08-18 Fix] 冷却/黑名单快照（atomic无锁读取，消除data race）
 	maxPos         int
-	fee            float64
+	// [2026-12-03] 加密超额床位: >maxPos 时加密币(非美股/商品代币)可开到该总数上限; 0/<=maxPos=关闭(行为不变)。
+	// 与 engine.posForSymbol 同口径; 两处必须同步, 否则引擎放行→执行层硬拒(实测 17:58 上产后加密单全被这一步吃掉)。
+	maxPosCrypto int
+	fee          float64
 	// [2026-10-26 纯影子·占床] 影子账本累计(受 e.mu 保护): 交易笔数/合计%/胜负毛额
 	shadowClosed    int
 	shadowPnlSum    float64
@@ -156,13 +160,13 @@ type Position struct {
 	EntryATR   float64 // 入场时ATR%（动态持仓用）
 	// [2026-11-28 P0 观测列] 开仓时刻的截面/执行观测值, 平仓时随成交落 trades.db 的 10 个观测列。
 	//   纯记账: 不参与任何交易决策。恢复仓/手动仓拿不到 → 保持零值, 落库时判 SigScore!=0 才写。
-	SigP      float64 // 信号 p (lr_short: 1 - score)
-	SigScore  float64 // 信号 score(=conf); 0 = 本仓没有观测值(恢复仓/手动仓)
-	VolRatio  float64 // 信号 bar 5m 成交额 / 前 12 根中位(同日志 vol= 字段)
-	DevBp     float64 // (信号价/最后已收盘Close − 1)*1e4(同日志 偏离= 字段)
-	LagS      float64 // 手上 5m bar 收盘到下单的秒数(同日志 滞后= 字段)
-	CacheAgeS float64 // 5m 缓存上次刷新完成到下单的秒数(同日志 缓存龄= 字段)
-	LowestPnl float64 // 持仓期最大浮亏%(<=0; 0=从没浮亏过)。只在内存/落库, 不参与出场判定
+	SigP       float64 // 信号 p (lr_short: 1 - score)
+	SigScore   float64 // 信号 score(=conf); 0 = 本仓没有观测值(恢复仓/手动仓)
+	VolRatio   float64 // 信号 bar 5m 成交额 / 前 12 根中位(同日志 vol= 字段)
+	DevBp      float64 // (信号价/最后已收盘Close − 1)*1e4(同日志 偏离= 字段)
+	LagS       float64 // 手上 5m bar 收盘到下单的秒数(同日志 滞后= 字段)
+	CacheAgeS  float64 // 5m 缓存上次刷新完成到下单的秒数(同日志 缓存龄= 字段)
+	LowestPnl  float64 // 持仓期最大浮亏%(<=0; 0=从没浮亏过)。只在内存/落库, 不参与出场判定
 	HighestPnl float64 // 最高盈利%
 	// ExtremesInit [2026-11-29 P3-3] HighestPnl/LowestPnl 是否已用首个观测值初始化。
 	//   旧实现两个字段初值都是 0, 一笔【全程浮亏】的单 HighestPnl 会恒为 0.00%,
@@ -273,9 +277,27 @@ func NewExecutor(client *okx.Client, maxPos int, fee float64, defaultSLPct, defa
 		recentCloses:    make(map[string]int64),
 		makerFailUntil:  make(map[string]time.Time),
 	}
+
 	// [10-09] 启动恢复冷却/连亏/黑名单(重启不清零)
 	e.LoadRiskState()
 	return e
+}
+
+// SetMaxPosCrypto [2026-12-03] 加密超额床位上限: >maxPos 时加密币(非美股/商品代币)可开到该总数;
+// 0 或 <=maxPos = 关闭(行为与改动前逐位一致)。必须与 engine.SetMaxPosCrypto 同源, 否则引擎放行→执行层硬拒。
+func (e *Executor) SetMaxPosCrypto(n int) {
+	e.mu.Lock()
+	e.maxPosCrypto = n
+	e.mu.Unlock()
+}
+
+// posLimitForSymbol [2026-12-03] 纯函数: 单币种床位数上限(与 engine.posForSymbol 同语义)。
+// 美股/商品代币始终走 base; 加密在 maxCrypto>base 时可开到 maxCrypto(总持仓数口径)。
+func posLimitForSymbol(isStock bool, base, maxCrypto int) int {
+	if isStock || maxCrypto <= base {
+		return base
+	}
+	return maxCrypto
 }
 
 // makerCooldownLeft 返回该币 maker 冷却剩余时间；<=0 表示无冷却。
@@ -1379,8 +1401,14 @@ func (e *Executor) OpenPosition(sig *signal.Signal, leverage int, size float64, 
 	// positions 记录与挂单同锁写入，len(positions) 即为准确占用，无需再加 pendingCount。
 	e.mu.Lock()
 	activeCount := len(e.positions)
-	if activeCount >= e.maxPos {
+	// [2026-12-03] 加密超额床位: 加密币用 maxPosCrypto(总持仓口径), 美股/商品代币仍用 maxPos。
+	// 这是执行层最后一道硬闸; 不同步就会出现「引擎已放行 → OpenPosition 直接拒」的静默失单。
+	posLimit := posLimitForSymbol(risk.IsStockToken(sig.Symbol), e.maxPos, e.maxPosCrypto)
+	if activeCount >= posLimit {
 		e.mu.Unlock()
+		if posLimit != e.maxPos {
+			return out, fmt.Errorf("持仓或挂单已满(%d/%d, 加密上限%d)", activeCount, posLimit, e.maxPosCrypto)
+		}
 		return out, fmt.Errorf("持仓或挂单已满(%d/%d)", activeCount, e.maxPos)
 	}
 	if _, ok := e.positions[sig.Symbol]; ok {

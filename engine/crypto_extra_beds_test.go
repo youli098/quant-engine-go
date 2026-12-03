@@ -43,3 +43,20 @@ func TestMaxPosCeilingLogic(t *testing.T) {
 		}
 	}
 }
+
+// [2026-12-03 P0] Phase2 可用床位必须按 ceiling 算: 超额开启时 4 床已满仍应有空位。
+// 旧实现用 base(4)-active → 满4床=0 → return, 加密额外床位永远不生效。
+func TestBedsAvailable(t *testing.T) {
+	cases := []struct{ ceiling, active, want int }{
+		{99, 4, 95}, // 加密超额: 满4床仍有空位
+		{99, 8, 91},
+		{4, 4, 0}, // 关闭时与旧行为一致
+		{4, 3, 1},
+		{5, 4, 1},
+	}
+	for _, c := range cases {
+		if got := bedsAvailable(c.ceiling, c.active); got != c.want {
+			t.Errorf("bedsAvailable(ceiling=%d,active=%d)=%d want %d", c.ceiling, c.active, got, c.want)
+		}
+	}
+}

@@ -340,6 +340,9 @@ func main() {
 		cfg.MarginPerPosPct, cfg.MaxAccountLeverage, int(cfg.WSCandidateLimit))
 	// [2026-12-03] 加密超额床位: >0 时加密币可开到该床位数(美股仍受 max_positions)。0=关闭。
 	eng.SetMaxPosCrypto(cfg.MaxPositionsCrypto)
+	// [2026-12-03 P0] 执行层必须同步拿到同一个上限: OpenPosition 里的「持仓或挂单已满」是最后一道
+	// 硬闸, 只改 engine 会出现「引擎放行→执行层静默拒单」(加密超额床位实测就是这样失效的)。
+	executor.SetMaxPosCrypto(cfg.MaxPositionsCrypto)
 	logInfo("main", "[配置] 加密超额床位 max_positions_crypto=%d (0=关闭; >0 时加密币可开到该床位数, 美股仍受 max_positions=%d 限制)",
 		cfg.MaxPositionsCrypto, cfg.MaxPositions)
 	// [2026-09-25 实盘恢复] 与上方 client 的启动模式保持一致:
