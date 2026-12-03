@@ -121,7 +121,7 @@
     "chase_short_on": true,
     "btc_up_pause_short_on": false,
     "loss_cooldown_on": true,
-    "us_open_block": "21:00-23:00",
+    "us_open_block": "",
     "us_open_block_summer": "",
     "us_open_block_winter": "",
     "us_open_block_weekend": "",
