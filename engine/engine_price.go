@@ -168,8 +168,16 @@ func (e *Engine) checkL1Stops() {
 				pnl = (1 - trailPx/posCopy.EntryPrice)
 			}
 			holdMin := time.Since(posCopy.EntryTime).Minutes()
-			e.addLog(fmt.Sprintf("[监控] %s %s 入%s 现%s 盈亏%.2f%% 最高%.2f%% 持仓%.0f分 SL=%s TP=%s",
-				sym, posCopy.Side, priceStr(posCopy.EntryPrice), priceStr(trailPx), pnl*100, posCopy.HighestPnl, holdMin, priceStr(posCopy.StopLoss), priceStr(posCopy.TakeProfit)))
+			// [2026-12-04 保证金口径] 同时输出保证金口径 —— 否则日志(价格%)与面板/OKX(保证金%)
+			// 差一个杠杆倍数, 排障时要手算。保线 = 峰值保证金 - gap, 就是当前的 TRAIL 平仓线。
+			lev := effectiveLeverage(&posCopy)
+			marginCol := fmt.Sprintf(" 保盈亏%.2f%% 保最高%.2f%%", pnl*100*lev, posCopy.HighestPnl*lev)
+			if on, mArm, mGap := trailMarginCfg(); on {
+				marginCol = fmt.Sprintf(" 保盈亏%.2f%% 保最高%.2f%% 保线%.2f%%(arm%.0f/gap%.1f)",
+					pnl*100*lev, posCopy.HighestPnl*lev, posCopy.HighestPnl*lev-mGap, mArm, mGap)
+			}
+			e.addLog(fmt.Sprintf("[监控] %s %s 入%s 现%s 盈亏%.2f%% 最高%.2f%%%s 持仓%.0f分 SL=%s TP=%s",
+				sym, posCopy.Side, priceStr(posCopy.EntryPrice), priceStr(trailPx), pnl*100, posCopy.HighestPnl, marginCol, holdMin, priceStr(posCopy.StopLoss), priceStr(posCopy.TakeProfit)))
 		}
 		e.checkPositionPriceEx(&posCopy, md.Price, trailPx, trailPx)
 	}
