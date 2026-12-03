@@ -692,7 +692,12 @@ function renderTrades() {
   // 50 条可完整覆盖 11-19 起的全部成交(目前 36 笔), 再往前点「全部」看。
   body.innerHTML = merged.slice(0, 50).map((t) => {
     const pnl = parseFloat(t.pnl);
-    const pp = parseFloat(t.pnl_pct);
+        const pp = parseFloat(t.pnl_pct);
+        // [2026-12-04 保证金口径] 成交列表主显示保证金收益率(= 价格% × 该笔实际杠杆), 与 OKX 一致;
+        // leverage 缺失/为 0 的旧记录退回价格口径并标注, 避免两种口径混在一起看不出来。
+        const levT = parseFloat(t.leverage) || 0;
+        const ppM = levT > 0 ? pp * levT : pp;
+        const ppTitle = levT > 0 ? `保证金口径 = 价格 ${pct(pp, 2)} × ${levT}x` : '价格口径(该笔无杠杆记录)';
     const isShort = t.side === 'sell';
     const isShadow = t._src === 'shadow';
     const tstr = (t.exit_time || '').replace(/^20\d\d-/, '').slice(0, 14);
@@ -703,7 +708,7 @@ function renderTrades() {
       <td>${(t.symbol || '').replace('-USDT-SWAP', '')}</td>
       <td><span class="side ${isShort ? 'short' : 'long'}" style="font-size:10.5px">${isShort ? '空' : '多'}</span></td>
       <td class="r ${cls(pnl)}">${nf(pnl, 2)}</td>
-      <td class="r ${cls(pp)}">${pct(pp, 2)}</td>
+            <td class="r ${cls(ppM)}" title="${ppTitle}">${pct(ppM, 2)}${levT > 0 ? '' : '*'}</td>
       <td class="reason">${reason}</td>
     </tr>`;
   }).join('');

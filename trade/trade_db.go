@@ -203,18 +203,18 @@ type TradeObs struct {
 
 // tradeRecord 落库字段集 — 量纲写死在字段名上, 不再靠调用方口头约定。
 type tradeRecord struct {
-	Symbol, Side           string
-	EntryPrice, ExitPrice  float64
-	Size                   float64
-	PnL, PnlPct            float64
-	CloseReason            string
-	Leverage               int
-	FeeAmount              float64  // USDT 金额(OKX fee 口径, 含符号); 未知=0
-	FeeRate                *float64 // 费率(小数, 如 0.0004); 未知=nil → 落 NULL
-	EntryTime, ExitTime    time.Time
+	Symbol, Side              string
+	EntryPrice, ExitPrice     float64
+	Size                      float64
+	PnL, PnlPct               float64
+	CloseReason               string
+	Leverage                  int
+	FeeAmount                 float64  // USDT 金额(OKX fee 口径, 含符号); 未知=0
+	FeeRate                   *float64 // 费率(小数, 如 0.0004); 未知=nil → 落 NULL
+	EntryTime, ExitTime       time.Time
 	Version, Account, CfgHash string
-	IsSystem               int
-	Obs                    *TradeObs // [2026-11-28 P0] 开仓观测值; nil → 10 列全 NULL
+	IsSystem                  int
+	Obs                       *TradeObs // [2026-11-28 P0] 开仓观测值; nil → 10 列全 NULL
 }
 
 // obsVals 观测列的绑定参数: obs 为 nil 时 10 个 NULL(不写 0 冒充真值)。
@@ -345,7 +345,7 @@ func (t *TradeDB) GetRecentTrades(limit int, account string) ([]map[string]inter
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	where, args := statsFilter(account)
-	q := `SELECT symbol, side, entry_price, exit_price, pnl, pnl_pct, close_reason, exit_time, account, version FROM trades` +
+	q := `SELECT symbol, side, entry_price, exit_price, pnl, pnl_pct, close_reason, exit_time, account, version, leverage FROM trades` +
 		where + ` ORDER BY id DESC LIMIT ?`
 	rows, err := t.db.Query(q, append(args, limit)...)
 	if err != nil {
@@ -356,8 +356,11 @@ func (t *TradeDB) GetRecentTrades(limit int, account string) ([]map[string]inter
 	for rows.Next() {
 		var sym, side, reason, acct, ver string
 		var entry, exit, pnl, pnlPct float64
+		var lev int
 		var exitTime time.Time
-		if err := rows.Scan(&sym, &side, &entry, &exit, &pnl, &pnlPct, &reason, &exitTime, &acct, &ver); err != nil {
+		// [2026-12-04 保证金口径] 补查 leverage 列 —— 前端成交列表要用 价格% × 杠杆 换算成保证金口径
+		// (与 OKX 面板一致)。此前 SQL 不含该列, 前端只能显示价格口径。
+		if err := rows.Scan(&sym, &side, &entry, &exit, &pnl, &pnlPct, &reason, &exitTime, &acct, &ver, &lev); err != nil {
 			continue
 		}
 		trades = append(trades, map[string]interface{}{
@@ -366,6 +369,7 @@ func (t *TradeDB) GetRecentTrades(limit int, account string) ([]map[string]inter
 			"pnl_pct": fmt.Sprintf("%.2f", pnlPct), "close_reason": reason,
 			"exit_time": exitTime.Format("2006-01-02 15:04:05"),
 			"account":   acct, "version": ver,
+			"leverage": lev,
 		})
 	}
 	return trades, nil
