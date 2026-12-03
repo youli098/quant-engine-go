@@ -762,17 +762,27 @@ func applyRiskConfig(cfg *config.Config) {
 	}
 	// [TRAIL 2026-10-28] 启动即打印追踪止损开关状态。缺这两行时无法从日志判断 TRAIL 到底有没有生效 —— 参数缺省=0=关闭, 而关闭状态下不会产生任何 [TRAIL] 业务日志, 等于静默。
 	trailArmEnv, trailGapEnv := os.Getenv("TRAIL_ARM_PCT"), os.Getenv("TRAIL_GAP_PCT")
-	if trailArmEnv == "" || trailArmEnv == "0" || trailGapEnv == "" || trailGapEnv == "0" {
+	// [2026-12-04 保证金口径] 下面两行(启用状态 + p分层)原先无条件读价格口径旧键, 在保证金模式下会打出
+	// 「浮盈达10%后启动/回落0.1%即平」和「强单用10%启动线」—— 与上一行「保证金口径 margin16%-gap2.0pp」
+	// 自相矛盾, 属"日志与实盘漂移"。保证金模式下改打真实生效值, 并明说价格键不参与。
+	if mOnV, _ := strconv.ParseFloat(os.Getenv("TRAIL_MARGIN_MODE"), 64); mOnV > 0 {
+		mArm, _ := strconv.ParseFloat(os.Getenv("TRAIL_ARM_MARGIN_PCT"), 64)
+		mGap, _ := strconv.ParseFloat(os.Getenv("TRAIL_GAP_MARGIN_PP"), 64)
+		logWarn("main", "[配置] 追踪止损 TRAIL=启用【保证金口径】保证金浮盈达 %.1f%% 后启动 / 从峰值保证金回落 %.1f 个百分点即平(价格口径键 TRAIL_ARM_PCT=%s TRAIL_GAP_PCT=%s 不参与)",
+			mArm, mGap, trailArmEnv, trailGapEnv)
+		logInfo("main", "[配置] TRAIL p分层=保证金模式下不生效 (TRAIL_P_SPLIT=%q TRAIL_ARM_PCT_STRONG=%q 均为价格口径旧键; 要分层请等保证金口径的 strong 档实现)",
+			os.Getenv("TRAIL_P_SPLIT"), os.Getenv("TRAIL_ARM_PCT_STRONG"))
+	} else if trailArmEnv == "" || trailArmEnv == "0" || trailGapEnv == "" || trailGapEnv == "0" {
 		logInfo("main", "[配置] 追踪止损 TRAIL=关闭 (TRAIL_ARM_PCT=%q TRAIL_GAP_PCT=%q; 在 config.json risk 段加这两个键即启用, 无需重新编译)", trailArmEnv, trailGapEnv)
 	} else {
 		logWarn("main", "[配置] 追踪止损 TRAIL=启用 浮盈达%s%%后启动/从最优价回落%s%%即平 —— 实盘仓与影子仓同一份实现", trailArmEnv, trailGapEnv)
-	}
-	// [2026-11-07 p分层TRAIL] 分层档位必须进启动日志(日志验收真值点; 缺这行=无法判断分层是否生效)
-	splitEnv, strongEnv := os.Getenv("TRAIL_P_SPLIT"), os.Getenv("TRAIL_ARM_PCT_STRONG")
-	if splitEnv == "" || splitEnv == "0" || strongEnv == "" || strongEnv == "0" {
-		logInfo("main", "[配置] TRAIL p分层=关闭 (TRAIL_P_SPLIT=%q TRAIL_ARM_PCT_STRONG=%q; 在 config.json risk 段配置两键即启用)", splitEnv, strongEnv)
-	} else {
-		logWarn("main", "[配置] TRAIL p分层=启用 LR信号 p<=%s 的强单用 %s%%启动线(让利润跑), 其余单维持 %s%% —— 实盘仓与影子仓同一份实现", splitEnv, strongEnv, trailArmEnv)
+		// [2026-11-07 p分层TRAIL] 分层档位必须进启动日志(日志验收真值点; 缺这行=无法判断分层是否生效)
+		splitEnv, strongEnv := os.Getenv("TRAIL_P_SPLIT"), os.Getenv("TRAIL_ARM_PCT_STRONG")
+		if splitEnv == "" || splitEnv == "0" || strongEnv == "" || strongEnv == "0" {
+			logInfo("main", "[配置] TRAIL p分层=关闭 (TRAIL_P_SPLIT=%q TRAIL_ARM_PCT_STRONG=%q; 在 config.json risk 段配置两键即启用)", splitEnv, strongEnv)
+		} else {
+			logWarn("main", "[配置] TRAIL p分层=启用 LR信号 p<=%s 的强单用 %s%%启动线(让利润跑), 其余单维持 %s%% —— 实盘仓与影子仓同一份实现", splitEnv, strongEnv, trailArmEnv)
+		}
 	}
 	// [2026-11-24] TRAIL 出场模式: abs(绝对回撤) / rel(盈利回撤 峰值百分比)
 	// [2026-11-28] 动态回撤启用时必须打印动态公式 —— 否则启动日志写死"30%"而实盘走动态公式,

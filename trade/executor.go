@@ -1141,7 +1141,8 @@ func (e *Executor) recordTradeEx(muHeld bool, pos *Position, exitPrice, pnl floa
 }
 
 // sigDevBp [2026-11-28 P0 观测列] 入场偏离 bp。与 engine.openLagFields 的「偏离=」字段同一公式:
-//   (信号价 / 最后已收盘Close(RefPx) − 1) × 1e4。抽成纯函数, 让日志与落库两处不可能漂移。
+//
+//	(信号价 / 最后已收盘Close(RefPx) − 1) × 1e4。抽成纯函数, 让日志与落库两处不可能漂移。
 func sigDevBp(sig *signal.Signal) float64 {
 	if sig == nil || sig.RefPx <= 0 {
 		return 0
@@ -1150,7 +1151,8 @@ func sigDevBp(sig *signal.Signal) float64 {
 }
 
 // tradeObsOf [2026-11-28 P0 观测列] 从持仓取观测值; 没有观测值(恢复仓/手动仓)返回 nil → 落库 10 列全 NULL。
-//   判定标记: SigScore==0 = 本仓不是"扫描层自动开的仓"。
+//
+//	判定标记: SigScore==0 = 本仓不是"扫描层自动开的仓"。
 func tradeObsOf(pos *Position) *TradeObs {
 	if pos == nil || pos.SigScore == 0 {
 		return nil
