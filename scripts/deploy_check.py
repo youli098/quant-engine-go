@@ -400,7 +400,7 @@ REGISTRY = [
     # [2026-12-04 保证金口径 TRAIL] 独立三键: 武装线/回撤都按「浮盈÷保证金」算, 与 OKX 面板 uplRatio 同源。
     # 开关为 0 时旧价格口径逐位不变; 杠杆优先用「名义/真实保证金」反算(不受 Position.Leverage 记录错误影响)。
     ('risk TRAIL_MARGIN_MODE([2026-12-04] 1=保证金口径 0=旧价格口径)', '1', 'json', 'config.json', 'risk.TRAIL_MARGIN_MODE=1'),
-    ('risk TRAIL_ARM_MARGIN_PCT(保证金收益率达 16% 武装 = 4x 下价格 4%; 1m 回测覆盖 71%/每笔+0.921%/min_eq 454/连亏2月/分年0.78-1.12; 配对 vs arm10 t=-5.42 显著少赚=用利润换覆盖)', '16', 'json', 'config.json', 'risk.TRAIL_ARM_MARGIN_PCT=16'),
+    ('risk TRAIL_ARM_MARGIN_PCT(保证金收益率达 40% 武装 = 4x 下价格 10%; 3年1m skip=5 干净口径: arm10 每笔+1.532%/期末183252/最低295.3/PF1.58 vs arm4 +0.734%/46781/354.8/PF1.39; 实盘窗口 11-19~12-01 arm10 -18.4% vs arm4 -29.3%; 2026-12-04 由 16 改回 40)', '40', 'json', 'config.json', 'risk.TRAIL_ARM_MARGIN_PCT=40'),
     ('risk TRAIL_GAP_MARGIN_PP(峰值保证金收益率回落 2.0pp 平仓 = 4x 下价格 0.5%; 价格 gap 0.4~0.6 为平台差0.01pp)', '2.0', 'json', 'config.json', 'risk.TRAIL_GAP_MARGIN_PP=2.0'),
     # [2026-12-04 冷却重扫 · D 配置] 连亏 2->3 笔 + 同币平仓冷却 30->0 分钟。
     #   口径: 1m / 新仓位公式(实盘同构) / arm4+gap0.5 / HOLD1080 / 按币连亏(实盘无全局 streak) / 5 seeds。
