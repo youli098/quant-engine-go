@@ -37,15 +37,19 @@ func TestFlexGatesLiveFile(t *testing.T) {
 	if rc.UsOpenBlockSummer != "" || rc.UsOpenBlockWinter != "" || rc.UsOpenBlockWeekend != "" {
 		t.Fatalf("加密侧宵禁应已解除(11-07 三键全空): %q %q %q", rc.UsOpenBlockSummer, rc.UsOpenBlockWinter, rc.UsOpenBlockWeekend)
 	}
-	// [2026-10-11 美股放开] 全天禁已摘, 换钉新状态: 夏/冬令/周末窗 + 灾难闸 (加密闸不动)
-	if rc.UsOpenStockBlock != "" {
-		t.Fatalf("美股币全天禁应已摘除(改用新窗): %q", rc.UsOpenStockBlock)
+	// [2026-12-06 美股代币全关] 23/5 隔夜盘上线前夜关闭美股代币(三窗全 00:00-24:00)。
+	//   依据(12-06 实盘核查): 股票腿实盘 43 笔 -53.15U(每笔 -0.28%) vs 加密 158 笔 -203.26U(-0.32%)
+	//   = 无超额; 周一 10:00 起隔夜盘(10:00-17:00 北京)从死盘变活盘, 模型未见过; 且每日 09:00-10:00
+	//   暂停窗落在原放行区; 美股代币信号量大(近三天 200+), 会与加密抢保证金(余额仅够 ~4 仓)。
+	//   撤销方式: 三键改回 "20:00-07:00"(见 .bak_before_stockoff_1206)。
+	if rc.UsOpenStockBlock != "00:00-24:00" {
+		t.Fatalf("美股代币应全天禁开(12-06 关闭): %q", rc.UsOpenStockBlock)
 	}
-	if rc.UsOpenStockBlockSummer != "20:00-07:00" {
-		t.Fatalf("美股币夏令窗未生效(10-24包A 20点): %q", rc.UsOpenStockBlockSummer)
+	if rc.UsOpenStockBlockSummer != "00:00-24:00" {
+		t.Fatalf("美股币夏令窗应全天禁(12-06): %q", rc.UsOpenStockBlockSummer)
 	}
-	if rc.UsOpenStockBlockWinter != "20:00-07:00" {
-		t.Fatalf("美股币冬令窗未生效(10-19收工提前): %q", rc.UsOpenStockBlockWinter)
+	if rc.UsOpenStockBlockWinter != "00:00-24:00" {
+		t.Fatalf("美股币冬令窗应全天禁(12-06): %q", rc.UsOpenStockBlockWinter)
 	}
 	if rc.UsOpenStockBlockWeekend != "00:00-24:00" {
 		t.Fatalf("美股币周末全禁未生效: %q", rc.UsOpenStockBlockWeekend)

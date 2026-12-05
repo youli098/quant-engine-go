@@ -530,12 +530,12 @@ REGISTRY = [
     ('IOC tif=ioc下发', 'ok', 'grep', 'okx/client.go', r'body\["timeInForce"\] = tif'),
     ('maker分支默认关', 'ok', 'grep', 'trade/executor.go', r'envFloat\("MAKER_OPEN", 0\)'),
     ('IOC滑点窗存在', 'ok', 'grep', 'trade/executor.go', r'ENTRY_IOC_CAP_PCT'),
-    ('美股币全天禁已摘', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": ""'),
-    ('美股币夏令窗20:00-07:00(10-23 收工统一22:00)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "20:00-07:00"'),
-    ('美股币冬令窗20:00-07:00(10-23统一)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "20:00-07:00"'),
+    ('[12-06 美股代币全关] 全天禁(23/5 隔夜盘上线前关闭)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block": "00:00-24:00"'),
+    ('美股币夏令窗全天禁(12-06 起)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_summer": "00:00-24:00"'),
+    ('美股币冬令窗全天禁(12-06 起)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_winter": "00:00-24:00"'),
     ('美股币周末全禁', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_stock_block_weekend": "00:00-24:00"'),
     ('灾难闸带拒60-70%(10-19重判: 毒带两臂皆负, 80%+带被误拦)', 'ok', 'grep', 'configs/config.flex.json', r'"stock_panic_breadth_pct": 0.7,\s*"stock_panic_breadth_low_pct": 0.6'),
-    ('[11-07 加密夜开] 宵禁全键解除(只解加密侧; 美股币仍被 us_open_stock_block 20:00-07:00/周末全天 关死, 夜拉闸3%保留)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": ""'),
+    ('[11-07 加密夜开] 宵禁全键解除(只解加密侧; 美股币由 us_open_stock_block 全天 关死(12-06 起), 夜拉闸3%保留)', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_summer": ""'),
     ('[11-07] 宵禁冬令窗已清空', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_winter": ""'),
     ('[11-07] 宵禁周末窗已清空', 'ok', 'grep', 'configs/config.flex.json', r'"us_open_block_weekend": ""'),
     ('pack 金标准保护(BTC条目原样)', 'models/model_pack_mtf7b.json', 'grep', 'models/model_pack_mtf7b.json', r'"b": 0\.26294995'),
@@ -676,9 +676,9 @@ FLEX_GATES_EXPECTED = {
     'us_open_block_summer': '',  # [11-07 加密夜开] 23-06 宵禁解除(只解加密侧): 夜单+0.65%/笔三年同向/剔尾反转/双配置同号, 12月10胜1平1负; 美股币仍由 us_open_stock_block 关死; 夜拉闸3%保留
     'us_open_block_winter': '',  # [11-07] 同步
     'us_open_block_weekend': '',
-    'us_open_stock_block': '',  # [2026-10-11 美股放开] 全天禁已摘, 改三窗自动
-    'us_open_stock_block_summer': '20:00-07:00',   # 夏令窗(07:00-20:00可开), DST自动 [10-19 收工提前: 21点入场10月-1.98U/笔+SHAZ 21:15进场21:33开盘针扫死-42U]
-    'us_open_stock_block_winter': '20:00-07:00',   # 冬令窗(07:00-21:00可开) [10-19 同步提前]
+    'us_open_stock_block': '00:00-24:00',  # [2026-12-06 美股代币全关] 23/5 隔夜盘(北京 12-07 10:00)上线前关闭: 股票腿实盘无超额(43笔-53.15U/-0.28% vs 加密-0.32%), 新时段模型未见过, 且抢保证金(余额仅够~4仓)
+    'us_open_stock_block_summer': '00:00-24:00',   # [12-06 全关] 原 20:00-07:00(07:00-20:00可开); 回滚见 config.flex.json.bak_before_stockoff_1206
+    'us_open_stock_block_winter': '00:00-24:00',   # [12-06 全关] 原 20:00-07:00
     'us_open_stock_block_weekend': '00:00-24:00',  # [10-11 判决] 周末美股停开(薄盘口尾部风险>机器薄利)
     'stock_panic_breadth_pct': 0.7,                # [灾难闸 10-19 带拒] 毒带上沿: 只禁(0.6,0.7]带, 两头放行
     'stock_panic_breadth_low_pct': 0.6,           # [灾难闸 10-19 带拒] 毒带下沿(重判表60-70%两臂皆负)
