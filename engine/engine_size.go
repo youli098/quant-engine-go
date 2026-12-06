@@ -10,6 +10,33 @@ import (
 )
 
 func (e *Engine) calcDynamicLeverage(sig *signal.Signal, balance float64, openPos int) int {
+	// ===== [2026-12-06 用户拍板 · 杠杆固定档] =====
+	// 线上统一 LEVER_FIX(默认 4x)，与回测「实盘同构」SIZE_LEVER=4 逐位对齐
+	//   (12-04 1m/5seeds 实测: 期末 $71,082 / 最低权益 $441 / MDD −33.85% / 每笔 +0.920%)。
+	// 语义边界(改前必读):
+	//   ① 本层只做"选档"，不做风险封顶 —— 止损放不下的单由 trade/executor.go 的
+	//     openLeverageCap(SL%/mmr) 在执行层二次封顶(例: 极端接多 SL=25% 会被落回 3x，
+	//     4x 的强平距 23% 装不下 25% 止损)。删掉那层封顶才是真事故。
+	//   ② 仍受合约自身上限约束(maxLeverOf: 部分新币/股票代币只有 3x/10x)。
+	//   ③ 杠杆同时是仓位因子(名义 = 保证金×杠杆): 固定 4x 会把第 5 单起的名义放大
+	//     33%~100% —— 这是被验证过的加仓口径，不是装饰性改动。
+	//   回滚: 环境变量 LEVER_FIX=0 → 走下方旧动态公式(余额/持仓数/波动率三因子)，逐位不变。
+	if fix := envFloat("LEVER_FIX", 4); fix > 0 {
+		lev := int(math.Round(fix))
+		if lev < 2 {
+			lev = 2
+		}
+		if lev > 15 { // 与动态档硬顶同源，防非法配置把杠杆抬过 15
+			lev = 15
+		}
+		if sig != nil {
+			if instLever := e.maxLeverOf(sig.Symbol); instLever >= 1 && float64(lev) > instLever {
+				lev = int(instLever)
+			}
+		}
+		return lev
+	}
+	// ===== 以下为 LEVER_FIX=0 的旧动态公式(2026-08~12 生产口径，勿删) =====
 	// 余额因子：钱越少杠杆越低(防小资金归零); 大资金更敢玩(本金厚, 单笔亏1%伤不筋骨)
 	balFactor := 1.0
 	if balance < 3 {

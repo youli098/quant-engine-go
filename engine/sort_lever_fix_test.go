@@ -129,6 +129,7 @@ func TestNormDeviation(t *testing.T) {
 
 // TestCalcDynamicLeverage_ATR 验证波动率因子：ATR越高杠杆越低; ATR缺失(≤0)≠低波动。
 func TestCalcDynamicLeverage_ATR(t *testing.T) {
+	t.Setenv("LEVER_FIX", "0") // [2026-12-06] 本用例验证旧动态公式, 必须显式关闭固定档
 	e := &Engine{}
 	baseSig := func(atr float64) *signal.Signal {
 		return &signal.Signal{Score: 0.7, AtrPct: atr}
@@ -158,6 +159,7 @@ func TestCalcDynamicLeverage_ATR(t *testing.T) {
 // TestCalcDynamicLeverage_MissingATRUsesFloor 缺失 ATR 真的接在 ATR_LEVER_FLOOR 旋钮上:
 //   floor 调低→杠杆降, 调高(≤1)→杠杆升; floor>1 的非法配置不得变成杠杆放大器。
 func TestCalcDynamicLeverage_MissingATRUsesFloor(t *testing.T) {
+	t.Setenv("LEVER_FIX", "0") // [2026-12-06] 验证旧动态公式
 	e := &Engine{}
 	sig := &signal.Signal{Score: 0.7, AtrPct: 0}
 	bal := 50.0
@@ -250,5 +252,48 @@ func TestPerTradeRiskGate_RejectsWhenCutTooSmall(t *testing.T) {
 	e2 := mkGateEngine(1, 1, 1)
 	if _, ok := e2.perTradeRiskGate(gateSym, 6, 1, 10, 100, 5, 100, 1000); ok {
 		t.Error("风险缩仓后名义低于 minNotional 必须拒开")
+	}
+}
+
+// TestCalcDynamicLeverage_FixedMode [2026-12-06 用户拍板] 杠杆固定档：
+//   LEVER_FIX>0(默认 4) → 与余额/持仓数/波动率全部解耦，恒返回该档
+//   (仍受合约上限 maxLeverOf 与 15 硬顶夹取)；LEVER_FIX=0 → 回滚旧动态公式
+//   (逐位不变，由 TestCalcDynamicLeverage_ATR / _MissingATRUsesFloor 守护)。
+//   注意：止损放不下的降档不在本层 —— 由 trade.openLeverageCap(SL%/mmr) 在执行层封顶，
+//   删掉那层才是事故(4x 强平距 23% 装不下 SL=25%)。
+func TestCalcDynamicLeverage_FixedMode(t *testing.T) {
+	e := &Engine{}
+	// 1) 默认档(环境变量为空 → 默认 4)：任何 ATR/余额/持仓数组合都必须是 4
+	t.Setenv("LEVER_FIX", "")
+	for _, atr := range []float64{0, 0.3, 1.0, 3.0, 8.0} {
+		for _, bal := range []float64{1, 20, 200, 5000} {
+			for _, op := range []int{0, 3, 4, 9} {
+				if got := e.calcDynamicLeverage(&signal.Signal{Score: 0.3, AtrPct: atr}, bal, op); got != 4 {
+					t.Fatalf("固定档失效: atr=%v bal=%v pos=%v got=%d want=4", atr, bal, op, got)
+				}
+			}
+		}
+	}
+	// 2) 显式档位
+	t.Setenv("LEVER_FIX", "7")
+	if got := e.calcDynamicLeverage(&signal.Signal{Score: 0.3, AtrPct: 1}, 200, 2); got != 7 {
+		t.Errorf("LEVER_FIX=7 应返回 7, got=%d", got)
+	}
+	// 3) 非法高值 → 硬顶 15(不得变成杠杆放大器)
+	t.Setenv("LEVER_FIX", "20")
+	if got := e.calcDynamicLeverage(&signal.Signal{Score: 0.3, AtrPct: 1}, 200, 0); got != 15 {
+		t.Errorf("LEVER_FIX=20 应夹到 15, got=%d", got)
+	}
+	// 4) 合约自身上限夹取(只有 3x 的标的不能给 4x，否则 SetLeverage 报 59102)
+	le := &Engine{_instrumentsCache: []okx.Instrument{
+		{InstID: "STK-USDT-SWAP", Lever: 3, CtVal: 1, LotSz: 1},
+	}}
+	t.Setenv("LEVER_FIX", "4")
+	if got := le.calcDynamicLeverage(&signal.Signal{Symbol: "STK-USDT-SWAP", Score: 0.3, AtrPct: 1}, 200, 0); got != 3 {
+		t.Errorf("合约上限 3x 应夹到 3, got=%d", got)
+	}
+	// 5) nil 信号不得 panic(Conviction=0 语义)
+	if got := e.calcDynamicLeverage(nil, 200, 0); got != 4 {
+		t.Errorf("nil 信号应返回固定档 4, got=%d", got)
 	}
 }

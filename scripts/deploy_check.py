@@ -378,6 +378,9 @@ REGISTRY = [
     ('杠杆4-15动态档起点', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'4\.0 \+ 11\.0\*conviction'),
     ('杠杆硬顶15(高确定性档)', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'maxLeverHard = 15\.0'),
     ('杠杆conviction分档在岗', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'lever := 4\.0 \+ 11\.0\*conviction'),
+    # [2026-12-06 用户拍板] 杠杆固定档: 线上统一 4x 与回测「实盘同构」SIZE_LEVER=4 对齐;
+    #   =0 回滚旧动态公式(逐位不变); 止损放不下的单仍由 trade.openLeverageCap 执行层封顶。
+    ('杠杆固定档 LEVER_FIX 默认4(线上↔回测SIZE_LEVER=4 对齐, =0回滚动态)', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'envFloat\("LEVER_FIX", 4\)'),
     ('止损保证金保障在岗(铁律:止损不收窄)', 'trade/executor.go', 'grep', 'trade/executor.go', r'EnsureStopMargin\(e\.client'),
     ('旧钳链废止(止损不再被强平距收窄)', 'trade/executor.go', 'grep', 'trade/executor.go', r'防线①废止说明'),
     ('S3 双涨裁判在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'upBoth := ctx\.Btc30dOK && ctx\.Btc30dChg > 0 && ctx\.Coin30dOK'),
