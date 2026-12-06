@@ -751,6 +751,14 @@ func applyRiskConfig(cfg *config.Config) {
 		applied = append(applied, fmt.Sprintf("%s=%s", k, sv))
 	}
 	logInfo("main", "[配置] risk 段生效 %d 项: %s", len(applied), strings.Join(applied, " "))
+	// [2026-12-06 用户拍板] 杠杆固定档 —— 启动唯一验收真值点(改口径/回滚都以本行为准)。
+	//   LEVER_FIX>0(默认4): calcDynamicLeverage 与余额/持仓数/波动率三因子解耦, 直接返回该档;
+	//   止损放不下的单仍由 trade/executor.go 的 openLeverageCap(SL%,mmr) 在执行层封顶(SL25%→3x)。
+	if lfv := os.Getenv("LEVER_FIX"); lfv != "" {
+		logInfo("main", "[配置] 杠杆档 LEVER_FIX=%s (0=回退旧动态公式 4~15x; 止损放不下的单由执行层封顶)", lfv)
+	} else {
+		logInfo("main", "[配置] 杠杆档 LEVER_FIX=4 (默认固定4x; 0=回退旧动态公式 4~15x; 止损放不下的单由执行层封顶)")
+	}
 	// [2026-12-04 保证金口径] 启动即打印 —— 这是唯一验收真值点。
 	//   保证金模式下 TRAIL_ARM_PCT / TRAIL_GAP_PCT / TRAIL_REL_* / TRAIL_P_SPLIT 全部不参与判定,
 	//   若只靠下面那几行价格口径日志, 会把"已切到保证金口径"看成一堆互相矛盾的旧参数。

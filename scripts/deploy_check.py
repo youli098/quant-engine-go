@@ -381,6 +381,7 @@ REGISTRY = [
     # [2026-12-06 用户拍板] 杠杆固定档: 线上统一 4x 与回测「实盘同构」SIZE_LEVER=4 对齐;
     #   =0 回滚旧动态公式(逐位不变); 止损放不下的单仍由 trade.openLeverageCap 执行层封顶。
     ('杠杆固定档 LEVER_FIX 默认4(线上↔回测SIZE_LEVER=4 对齐, =0回滚动态)', 'engine/engine_size.go', 'grep', 'engine/engine_size.go', r'envFloat\("LEVER_FIX", 4\)'),
+    ('启动打印杠杆档 LEVER_FIX(运行时验收真值点)', 'main.go', 'grep', 'main.go', r'杠杆档 LEVER_FIX='),
     ('止损保证金保障在岗(铁律:止损不收窄)', 'trade/executor.go', 'grep', 'trade/executor.go', r'EnsureStopMargin\(e\.client'),
     ('旧钳链废止(止损不再被强平距收窄)', 'trade/executor.go', 'grep', 'trade/executor.go', r'防线①废止说明'),
     ('S3 双涨裁判在岗', 'internal/strategies/lr_short/strategy.go', 'grep', 'internal/strategies/lr_short/strategy.go', r'upBoth := ctx\.Btc30dOK && ctx\.Btc30dChg > 0 && ctx\.Coin30dOK'),
