@@ -556,6 +556,14 @@ func (e *Engine) scanCycle() {
 		orderStr += fmt.Sprintf("%s%s(%.1f%%) ", candidates[i].sig.Symbol, map[bool]string{true: "空", false: "多"}[candidates[i].sig.Direction == "sell"], candidates[i].sig.Deviation)
 	}
 	e.addLog(fmt.Sprintf("[排序后] %d个信号: %s", len(candidates), orderStr))
+	// [2026-12-08] 暂停开仓(PAUSE_ENTRY): 只停新仓, 持仓管理(SL/TP/TRAIL/超时)与平仓完全不受影响。
+	// 放在排序日志之后: 暂停期仍能看到"本可以开哪些单", 用于事后对照。
+	if e.entryPaused() {
+		if len(candidates) > 0 {
+			e.addLog(fmt.Sprintf("[暂停开仓] PAUSE_ENTRY 生效: %d个候选全部跳过(不开新仓; 持仓照常管理)", len(candidates)))
+		}
+		return
+	}
 	// Phase2 开仓闸: 以评估结束时的实时持仓为准（Phase1 期间可能已平仓）
 	currentActive := len(e.executor.GetPositions())
 	// [2026-12-03 P0] 同上: 用 ceiling —— 加密可超额时「4床已满」不等于「无空位」。
