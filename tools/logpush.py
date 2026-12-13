@@ -6,7 +6,7 @@ import argparse, json, os, time, urllib.request
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--url', default='http://192.168.31.252:18765')
-ap.add_argument('--token', default='<REDACTED>')
+ap.add_argument('--token', default=os.environ.get('LOGSITE_TOKEN', ''))
 ap.add_argument('--log', default='C:/Users/A/Desktop/text/quant-engine-go-v2-refactor/engine.log')
 ap.add_argument('--backfill', type=int, default=800)
 a = ap.parse_args()
