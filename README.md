@@ -2,6 +2,10 @@
 
 OKX 永续合约（USDT-SWAP）量化交易系统：**单进程 Go 实盘引擎 + Python 训练管线 + 跨语言特征逐位校验**。实盘运行中（Ubuntu 24.04 · systemd）。
 
+> **公开版本说明**：本仓库是**代码评审用途的公开快照** —— 已移除训练好的模型文件（`model_pack_*.json`）、实盘配置（`config.json`，由 `config.example.json` 空占位替代）与真实成交账本；clone 后无法直接运行，不是发行包。
+>
+> **架构文档**：[`reports/architecture_20261007.html`](reports/architecture_20261007.html) —— 10 章节，含模块划分、数据流与关键路径；下载后用浏览器打开。
+
 **当前策略（2026-12-03）＝ `lr_short` 空头**：7 维 LogisticRegression（`model_pack_A_1024.json`）与 14 维 v4（`models/model_pack_v4_1027.json`）双模型集成，`score = 0.5×(A+v4)`、`p = 1 − score`；`p < thr(0.36)` 出空信号，5m 收盘触发。出场＝TRAIL（arm 10%，relDyn 宽度）＋ SL（16×ATR，帽 14%）＋ 超时（1080 min）三层，服务端 OCO 托底。
 
 > **文档时间线**：本页 §0~§3 为 2026-12-03 生产真值；**§3B 起为 2026-08/09 均值回归（MR）时代的存档，该策略代码已下线**，仅作历史与踩坑参考。
